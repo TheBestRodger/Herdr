@@ -1,6 +1,7 @@
 // Derived from Herdr App 0.1.18, defaults/mods/pane/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr } from "./language.js";
+import { deepSeekColor, deepSeekIconPath, isDeepSeek } from "./projects.js";
 // A pane's header, for layouts that frame their panes:
 //   { "tab": "active", "pane": { "header": { "content": { "mod": "pane" } } } }
 // Shows the program's icon (the app's program table), the agent's name or
@@ -9,7 +10,7 @@ import { tr } from "./language.js";
 
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout } from "herdr";
+import { panes, props, run, spaces, theme, home, layout } from "herdr";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -63,8 +64,12 @@ export default class Pane {
     const t = theme();
     const p = this.me();
     if (!p) return div();
-    const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || tr("shell");
-    const pic = icon(p.program, 14, t.dim);
+    const tab = spaces().flatMap(s => s.tabs).find(t => t.id === p.tab);
+    const deepseek = isDeepSeek({ tab, pane: p });
+    const name = p.name || (deepseek ? "DeepSeek" : null) || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || tr("shell");
+    const pic = deepseek
+      ? svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)
+      : icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
     const bottom = paneFrame(layout())?.header?.position === "bottom";

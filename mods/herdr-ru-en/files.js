@@ -1,10 +1,12 @@
 // Derived from Herdr App 0.1.18, defaults/mods/files/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr } from "./language.js";
-// A lazy file browser for the focused pane's folder, with bounded read-only previews.
+// A lazy file browser for the selected project's folder, with bounded read-only previews.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { projectLocation as location } from "./projects.js";
+import { watchFolder, theme, settings, window, props } from "herdr";
+import { projectExec as exec, projectRead as readTextFile } from "./ssh.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -50,12 +52,6 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
   return null;
 }
 
-function location() {
-  const space = spaces().find(s => s.active), f = focused();
-  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
-  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
-}
 const key = () => JSON.stringify(location());
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;

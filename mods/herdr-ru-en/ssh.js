@@ -1,0 +1,56 @@
+import { exec, readTextFile, window } from "herdr";
+
+export function sshTarget(value) {
+  const match = /^(?:([a-z0-9_][a-z0-9_.-]*)@)?([a-z0-9_][a-z0-9_.-]*|\[[a-f0-9:]+\])(?::([0-9]{1,5}))?$/i.exec(value);
+  if (!match || (match[3] && (Number(match[3]) < 1 || Number(match[3]) > 65535))) return null;
+  return match[3] || match[2].startsWith("[") ? "ssh://" + value : value;
+}
+
+function quote(value) {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+function command(argv) {
+  return argv.map(quote).join(" ");
+}
+
+function sshProgram() {
+  return window()?.platform === "windows" ? "ssh.exe" : "ssh";
+}
+
+export function sshShell(target, folder) {
+  const remote = folder
+    ? command(["sh", "-c", 'cd "$1" && exec "${SHELL:-/bin/sh}" -i', "sh", folder])
+    : null;
+  return [sshProgram(), "-t", "--", sshTarget(target), ...(remote ? [remote] : [])];
+}
+
+// For programmatic reads, SSH uses the user's normal config and known hosts.
+export async function sshExec(target, argv, { cwd, timeout = 15000 } = {}) {
+  const destination = sshTarget(target);
+  if (!destination) throw new Error("Invalid SSH address");
+  const marker = "herdr-ssh-output\0";
+  const remote = ["sh", "-c",
+    'if [ -n "$1" ]; then cd "$1" || exit; fi; shift; printf "herdr-ssh-output\\0"; exec "$@"', "sh", cwd ?? "", ...argv];
+  const result = await exec(sshProgram(), ["-n", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+    "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=8", "--", destination, command(remote)], { timeout });
+  if (result.code === 255) throw new Error(result.stderr.trim() || "SSH connection failed");
+  const start = result.stdout.indexOf(marker);
+  if (start < 0 && result.code === 0) throw new Error("Missing SSH command output");
+  return { ...result, stdout: start < 0 ? "" : result.stdout.slice(start + marker.length) };
+}
+
+export const sshLocation = target => "ssh:" + target;
+export const sshHost = on => on?.startsWith("ssh:") ? on.slice(4) : null;
+
+export function projectExec(program, args, { cwd, on, timeout } = {}) {
+  const target = sshHost(on);
+  return target ? sshExec(target, [program, ...args], { cwd, timeout }) : exec(program, args, { cwd, on, timeout });
+}
+
+export async function projectRead(path, { on } = {}) {
+  const target = sshHost(on);
+  if (!target) return readTextFile(path, { on });
+  const result = await sshExec(target, ["sh", "-c", 'test -f "$1" && head -c 1048577 "$1"', "sh", path]);
+  return result.code === 0 && result.stdout.length <= 1048576 ? result.stdout : null;
+}

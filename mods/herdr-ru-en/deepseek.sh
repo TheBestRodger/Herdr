@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -eu
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+settings=${2:-}
+if [[ -z "$settings" ]]; then
+    script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+    settings="$script_dir/deepseek-settings.json"
+fi
 if ! command -v claude >/dev/null 2>&1; then
     printf '%s\n' 'DeepSeek requires Claude Code (https://claude.com/download).' >&2
     exit 1
@@ -23,4 +27,4 @@ export CLAUDE_CONFIG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-customs/de
 export ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
 export ANTHROPIC_AUTH_TOKEN="$key" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 unset key
-exec claude --setting-sources user --settings "$script_dir/deepseek-settings.json" --model 'deepseek-flash[1m]' --name DeepSeek
+exec claude --setting-sources user --settings "$settings" --model 'deepseek-flash[1m]' --name DeepSeek

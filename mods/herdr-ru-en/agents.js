@@ -6,6 +6,7 @@ import { tr, language } from "./language.js";
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { deepSeekColor, deepSeekIconPath, isDeepSeek, projectName, unreportedAgentTabs } from "./projects.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -64,7 +65,7 @@ const kidStatus = (k, listed) => {
 };
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
-  { id: "grouped", label: "Grouped by space", icon: "layers" },
+  { id: "grouped", label: "Tab order", icon: "layers" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
@@ -189,7 +190,9 @@ export default class Agents {
   subRow(t, s, shown, compact) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
-    const pic = icon(k.program, 14, t.foreground);
+    const pic = isDeepSeek({ agent: k })
+      ? svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)
+      : icon(k.program, 14, t.foreground);
     const on = k.address === shown;
     return h_flex()
       .id(`sub-${k.address}`)
@@ -228,13 +231,16 @@ export default class Agents {
     if (props()?.sortMenu) return this.sortMenu(t);
     const collapsed = narrow();
     const sort = sortOf();
-    let list = agents();
-    this.listed = new Map(list.map((a) => [a.address, a.status]));
+    const allAgents = agents();
+    this.listed = new Map(allAgents.map((a) => [a.address, a.status]));
     const all = terminals();
     this.migratePins(all);
     const shown = focused()?.agent;
     const now = Date.now();
-    this.track(list, now);
+    this.track(allAgents, now);
+    const space = spaces().find(s => s.active);
+    let list = allAgents.filter(a => a.space === space?.id);
+    const unreported = unreportedAgentTabs(space, list);
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
@@ -290,23 +296,19 @@ export default class Agents {
     // otherwise read the same.
     // Read the pane snapshot once: every host read copies the whole list into JS.
     const leads = leadPanes(panes());
-    const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
+    const tabs = new Map((space?.tabs ?? []).map(tab => [tab.id, tab]));
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
       const many = tabCounts.get(a.tab) > 1;
       return [a.address, tab ? title(many ? { ...tab, named: false } : tab, many ? a : leads.get(a.tab)) : (a.title || a.program?.name || "")];
     }));
     const label = (a) => labels.get(a.address);
-    const detail = new Map(list.map(a => [a.address, /^\d+$/.test(label(a)) ? null : label(a)]));
-    const seen = {};
-    for (const a of list) { const k = `${a.space_name}\u0000${detail.get(a.address) ?? ""}`; seen[k] = (seen[k] ?? 0) + 1; }
-    for (const a of list) {
-      if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
-    }
-
     const row = (a, i, subs = []) => {
-      const pic = icon(a.program, 16, t.foreground);
-      const more = detail.get(a.address);
+      const pic = isDeepSeek({ tab: tabs.get(a.tab), agent: a })
+        ? svg(deepSeekIconPath).size(16).flex_none().text_color(deepSeekColor)
+        : icon(a.program, 16, t.foreground);
+      const detail = label(a);
+      const name = detail && !/^\d+$/.test(detail) ? detail : a.program?.name || a.title || a.address;
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
       if (collapsed) {
@@ -345,10 +347,6 @@ export default class Agents {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
-      // Under a space header the space goes without saying; an automatic tab number says nothing.
-      // Without a space header above (priority, pinned) the row names its space.
-      const full = byPriority || isPinned;
-      const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -372,9 +370,7 @@ export default class Agents {
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
           })).child(pic)))
-        .child(h_flex().flex_1().min_w(0).gap(5).items_center()
-          .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
-          .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
+        .child(div().flex_1().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).child(name))
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
@@ -389,7 +385,7 @@ export default class Agents {
       const r = rankOf(a) || RANK.idle;
       const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
-      else groups.push({ id, label: byPriority ? tr(SECTION[r]) : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
+      else groups.push({ id, label: byPriority ? tr(SECTION[r]) : projectName(space), status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
 
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
@@ -422,6 +418,18 @@ export default class Agents {
     const rows = collapsed
       ? list.flatMap(withKids)
       : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+    for (const tab of unreported) {
+      const lead = leads.get(tab.id);
+      const pic = isDeepSeek({ tab, pane: lead })
+        ? svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)
+        : icon(lead?.program, 14, t.dim) ?? svg("mods/workspace-chrome/terminal.svg").size(14).text_color(t.dim);
+      rows.push(h_flex().id("agent-tab-" + tab.id).h(collapsed ? 26 : 30).px(8).gap(8).rounded(7).flex_none()
+        .items_center().cursor_pointer().hover(style => style.bg(t.hover))
+        .when(tab.active, el => el.bg(t.selected)).tooltip(tab.name + " · " + tr("Open tab"))
+        .on_click(() => run("tab.select", { id: tab.id }))
+        .when(!collapsed, el => el.child(pic))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(collapsed ? String(tab.index) : tab.name)));
+    }
 
     return v_flex()
       .size_full()
@@ -440,7 +448,7 @@ export default class Agents {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child(tr("Agents")))
+            .child(div().text_size(11.5).font_medium().text_color(t.dim).child(tr("Project agents")))
             .child(
               div()
                 .id("ag-sort")
@@ -453,8 +461,8 @@ export default class Agents {
             ),
         ),
       )
-      .when(list.length === 0 && !collapsed, (el) =>
-        el.child(div().px(12).text_size(12).text_color(t.dim).child(tr("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not."))),
+      .when(rows.length === 0 && !collapsed, (el) =>
+        el.child(div().px(12).text_size(12).text_color(t.dim).child(tr("Choose an agent above the terminal to open its tab."))),
       )
       .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
       .when(collapsed, (el) =>

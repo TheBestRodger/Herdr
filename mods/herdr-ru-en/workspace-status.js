@@ -1,9 +1,11 @@
 // Derived from Herdr App 0.1.18, defaults/mods/workspace-status/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr, language, counted } from "./language.js";
+import { sshProject, unreportedAgentTabs } from "./projects.js";
+import { Subscriptions } from "./subscriptions.js";
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys } from "herdr";
+import { spaces, agents, theme, run, window, keys, settings } from "herdr";
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -53,6 +55,11 @@ function formatShortcut(keys, mac) {
 }
 
 export default class WorkspaceStatus {
+  init(options, cx) {
+    this.quotas = new Subscriptions(options, cx);
+    this.width = 1200;
+  }
+
   // The palette key as actually bound, not a hardcoded one; without a
   // binding the hint stays useful ("commands") instead of lying.
   hint(t) {
@@ -62,17 +69,26 @@ export default class WorkspaceStatus {
   }
 
   render() {
+    if (this.quotas.details) return this.quotas.panel();
     const t = theme();
     const space = spaces().find(s => s.active);
-    const list = agents();
+    const ssh = sshProject(space);
+    const host = space?.machine ?? ssh?.target;
+    const list = agents().filter(agent => agent.space === space?.id);
+    const count = list.length + unreportedAgentTabs(space, list).length;
     const needs = list.filter(a => a.status === "blocked").length;
-    const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
-    return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
-      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? tr("This computer")))
-      .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
-      .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(counted(list.length, "agent", "agents", "агент", "агента", "агентов"))
+    const label = (icon, text) => h_flex().min_w(0).gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none()).child(div().max_w(160).truncate().child(text));
+    return h_flex().size_full().min_w(0).px(this.width < 600 ? 6 : 14).gap(this.width < 790 ? 7 : 12).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+      .on_size_change((size, cx) => {
+        const width = Math.round(size.width / settings().zoom);
+        if (width !== this.width) { this.width = width; cx.notify(); }
+      })
+      .child(label(host ? "server" : "monitor", host ?? tr("This computer")))
+      .when(!ssh && Boolean(space?.branch) && this.width >= 430, el => el.child(label("branch", space.branch)))
+      .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(counted(count, "agent", "agents", "агент", "агента", "агентов"))
         .when(needs > 0, el => el.child(div().text_color(t.blocked).child(language() === "ru" ? `· ждут ответа: ${needs}` : `· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
-      .child(div().flex_1())
-      .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));
+      .child(this.quotas.strip(t, this.width, Boolean(space?.machine)))
+      .when(this.width < 790, el => el.child(div().flex_1()))
+      .child(div().id("palette").flex_none().text_color(t.dim).tooltip(this.hint(t)).on_click(() => run("app.palette")).child(this.width < 600 ? "⋯" : this.hint(t)));
   }
 }

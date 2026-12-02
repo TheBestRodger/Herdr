@@ -2,15 +2,17 @@
 
 A bilingual version of Herdr's standard workspace. A two-segment language control sits between the side-panel buttons and the window controls. Select Русский or English to translate the workspace in place. The selected language survives a restart. The first launch uses Russian.
 
-![Herdr toolbar in both languages and the three agent launchers](preview.png)
+![Herdr project folder control, bilingual toolbar and four agent launchers](preview.png)
 
 ## What you see
 
-The sidebar lists spaces and agents, with settings and machines at the bottom. The 42-pixel tab bar holds the scrollable tab list, the plus button, Files, Changes and the two language choices. The selected segment uses the theme's solid background and foreground. The main area shows the active tab and its panes. Files and Changes share a collapsible panel on the right. The status bar shows the machine, branch, agent count and command shortcut.
+The sidebar lists projects by folder and agent sessions in the selected project, with settings and machines at the bottom. Each named launcher tab is visible while waiting for authentication. When its client reports status, the same tab appears in the live agent list. The 42-pixel tab bar holds the scrollable tab list, the plus button, Files, Changes and the two language choices. The main area shows the active tab and its panes. Files and Changes share a collapsible panel on the right. The status bar shows the machine, branch, project agent count and command shortcut.
 
 ## How it behaves
 
-- The 36-pixel row below the tabs launches Codex, AGY and DeepSeek by name in a new tab in the current directory. Each launch is user initiated.
+- **Projects → Open folder** opens the local system picker. A new folder creates a named Herdr space. Selecting an open folder returns to its tabs. Old unnamed home spaces keep their terminals and display numbered home-session labels.
+- **Projects → Server** lists SSH hosts and connected Herdr machines. Selecting one opens a folder browser at its home directory. Enter an absolute path or browse subfolders, then choose **Open folder**. Reopening the same host and folder returns to its tabs. An ordinary SSH project starts with an SSH terminal, uses SSH for Files and Changes, and gives local agents the host and directory as context.
+- The 36-pixel **Add agent** row opens Codex, AGY, DeepSeek or Claude in a new tab at the project's root. If a folder has yet to be selected, clicking an agent opens the picker. Cancelling leaves the current tabs in place. Files, Changes and subsequent agent launches follow the selected project when a shell changes directory.
 - DeepSeek runs Claude Code with DeepSeek Flash and DeepSeek's Anthropic-compatible endpoint. Windows asks for a key in the terminal and saves it with user-scoped DPAPI. Shift-clicking the button opens the replacement prompt. Unix accepts an environment key or prompts with echo off for that session. Remote spaces resolve their own DeepSeek program.
 
 - Click either language to update the visible layout, including an open Files or Changes panel. The same file and terminal stay selected. The commit editor keeps its draft while the placeholder changes language.
@@ -28,7 +30,7 @@ The adapted standard panels use Herdr's file and folder watchers, agent discover
 
 ## Compatibility
 
-The launcher is implemented in `launchers.js`; the DeepSeek commands, model settings and credential prompt ship beside it under `mods/herdr-ru-en/`. Codex starts with `--no-daemon`, AGY starts with `agy`, and the DeepSeek client uses a dedicated per-user configuration directory. The workstation supplies the three clients.
+`projects.js` resolves the selected folder and reuses an open local space by its path. `launchers.js` opens Codex with `--no-daemon`, AGY with `agy`, and Claude with `claude`. The workstation supplies these three clients. The DeepSeek launcher and model settings ship alongside them under `mods/herdr-ru-en/` and use a separate Claude Code configuration.
 
 Use Herdr App 0.1.18 as the reference. The command palette, search picker, global Settings and system dialogs belong to the host app. New upstream panel behavior can be incorporated by updating the corresponding source file identified in its header.
 
@@ -39,3 +41,4 @@ Use Herdr App 0.1.18 as the reference. The command palette, search picker, globa
 3. Open Changes. Its heading, empty state and commit controls follow the same language choice. File contents and typed commit text survive a switch.
 4. Switch away from the layout and back. The selected language is restored. The previous layout is also selectable in Settings.
 5. Each named launcher opens a matching tab. A first Windows DeepSeek launch with no configured key displays a masked prompt. A later launch with a saved key goes directly to the client.
+6. Open two different project folders with the same final directory name. Switch between them and reopen each one through the picker. Each project keeps its own tabs, file tree and agent list. Opening an agent after changing directory inside a shell still starts it at the project root.

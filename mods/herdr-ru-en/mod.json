@@ -1,4 +1,16 @@
 {
   "place": "none",
-  "title": "Herdr RU/EN"
+  "title": "Herdr RU/EN",
+  "palette": [
+    {
+      "title": "Open project folder / Открыть папку проекта",
+      "command": "herdr-ru-en.open-project",
+      "words": "project folder папка проект"
+    },
+    {
+      "title": "Choose server / Выбрать сервер",
+      "command": "herdr-ru-en.choose-server",
+      "words": "ssh server machine сервер подключение"
+    }
+  ]
 }

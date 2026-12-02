@@ -1,5 +1,6 @@
 // Derived from Herdr App 0.1.18, defaults/mods/new-menu/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
+import { deepSeekColor, deepSeekIconPath, inProject, openProjectTab, sshProject, terminalTabOptions } from "./projects.js";
 import { tr } from "./language.js";
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -80,33 +81,40 @@ export default class NewMenu {
     const t = theme();
     return h_flex().id(id).h(31).px(9).gap(10).rounded(7).items_center().flex_none()
       .text_color(enabled ? t.foreground : t.dim).when(enabled, el => el.hover(s => s.bg(t.selected)))
-      .on_click(() => { if (enabled) { closeOverlay(props().overlay); action(); } })
+      .on_click((_e, cx) => { if (enabled) action(cx); })
       .child(icon).child(div().flex_1().child(name)).child(div().text_size(11).text_color(t.dim).child(hint));
   }
   render() {
     const t = theme();
     const space = spaces().find(s => s.active);
-    const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run });
+    const worktrees = Boolean(space) && !sshProject(space);
+    const overlay = props()?.overlay;
+    const dismiss = () => closeOverlay(overlay);
+    const afterClose = action => () => { dismiss(); action(); };
+    const startAgent = (agent, cx) => inProject(cx, project => openProjectTab(project, { name: agent.name, argv: agent.run }), dismiss);
     const installed = this.agents.filter(a => a.installed);
     const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
     return v_flex().min_h(0).w_full().h(Math.min(491, 167 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
-      .on_key_down((e) => {
+      .on_key_down((e, cx) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
         const agent = /^[1-9]$/.test(e.key) ? installed[Number(e.key) - 1] : null;
         if (!agent) return;
-        closeOverlay(props().overlay);
-        startAgent(agent);
+        startAgent(agent, cx);
       })
-      .child(this.row("terminal", svg("icons/shell.svg").size(14), tr("Terminal"), () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
+      .child(this.row("terminal", svg("icons/shell.svg").size(14), tr("Terminal"), afterClose(() => run("tab.new", terminalTabOptions(space))), shortcut("tab.new")))
       .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child(tr("Start an agent")))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
-        .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
-          () => startAgent(a), a.installed ? (i < 9 ? String(i + 1) : "") : tr("not installed"), a.installed)))
+        .children(choices.map((a, i) => this.row(a.key,
+          a.key === "deepseek"
+            ? svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)
+            : (a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14)),
+          a.name,
+          cx => startAgent(a, cx), a.installed ? (i < 9 ? String(i + 1) : "") : tr("not installed"), a.installed)))
         .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? tr("Could not check installed agents") : tr("Checking installed agents…")))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
-      .child(this.row("space", div().w(14).child("+"), tr("New space"), () => run("space.new"), shortcut("space.new")))
-      .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), tr("New worktree…"), () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } }), "", Boolean(space)))
-      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), tr("Open worktree…"), () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)));
+      .child(this.row("space", div().w(14).child("+"), tr("Open folder"), afterClose(() => run("herdr-ru-en.open-project"))))
+      .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), tr("New worktree…"), afterClose(() => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: space?.folder || panes().find(p => p.focused)?.cwd, action: "new" } })), "", worktrees))
+      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), tr("Open worktree…"), afterClose(() => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: space?.folder || panes().find(p => p.focused)?.cwd, action: "open" } })), "", worktrees));
   }
 }
