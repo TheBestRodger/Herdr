@@ -4,6 +4,7 @@ import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay,
 import { language, tr } from "./language.js";
 import { chooseServer } from "./servers.js";
 import { activeSpace, agentPresets, chooseProject, inProject, isHomeSession, openProjectTab, rememberSshSpaces, sshProject } from "./projects.js";
+import { openOrchestration } from "./orchestration.js";
 import {
   CONFIGURABLE_AGENTS,
   buildAgentArgs,
@@ -20,6 +21,23 @@ function openOptions(agentId) {
     height: 430,
     props: { part: "agentOptions", agent: agentId },
   });
+}
+
+export function localDeepSeekArgs(opts, replaceKey = false) {
+  const dir = appHome() + "/mods/herdr-ru-en";
+  const model = opts.model || "deepseek-flash[1m]";
+  const effort = opts.effort && opts.effort !== "default" ? opts.effort : "";
+  const permission = opts.permission && opts.permission !== "default" ? opts.permission : "";
+  return window()?.platform === "windows"
+    ? [
+        "powershell.exe", "-NoLogo", "-NoProfile", "-File", dir + "/deepseek.ps1",
+        "-UiLanguage", language(),
+        "-Model", model,
+        ...(effort ? ["-Effort", effort] : []),
+        ...(permission === "full" ? ["-SkipPermissions"] : permission ? ["-PermissionMode", permission] : []),
+        ...(replaceKey ? ["-ReplaceKey"] : []),
+      ]
+    : ["bash", dir + "/deepseek.sh", language(), "", model, effort, permission];
 }
 
 export function startAgent(agentOrId, replaceKey, cx) {
@@ -68,18 +86,7 @@ export function startAgent(agentOrId, replaceKey, cx) {
       return;
     }
 
-    const dir = appHome() + "/mods/herdr-ru-en";
-    const argv = window()?.platform === "windows"
-      ? [
-          "powershell.exe", "-NoLogo", "-NoProfile", "-File", dir + "/deepseek.ps1",
-          "-UiLanguage", language(),
-          "-Model", model,
-          ...(effort ? ["-Effort", effort] : []),
-          ...(permission === "full" ? ["-SkipPermissions"] : permission ? ["-PermissionMode", permission] : []),
-          ...(replaceKey ? ["-ReplaceKey"] : []),
-        ]
-      : ["bash", dir + "/deepseek.sh", language(), "", model, effort, permission];
-    open(argv);
+    open(localDeepSeekArgs(opts, replaceKey));
   });
 }
 
@@ -91,6 +98,7 @@ export default class Launchers {
         const command = await nextCommand();
         if (command === "open-project") chooseProject(task);
         if (command === "choose-server") chooseServer();
+        if (command === "orchestration") openOrchestration(task);
       }
     });
   }
@@ -105,7 +113,7 @@ export default class Launchers {
     return h_flex().size_full().min_w(0).items_center().gap(6).px(10)
       .bg(t.chrome).border_b(1).border_color(t.border)
       .on_size_change((size, cx) => {
-        const compact = size.width / settings().zoom < 460;
+        const compact = size.width / settings().zoom < 570;
         if (this.compact !== compact) { this.compact = compact; cx.notify(); }
       })
       .when(!this.compact, el => el.child(div().flex_none().pr(4).text_size(11.5).text_color(t.muted).child(tr("Add agent"))))
@@ -159,6 +167,13 @@ export default class Launchers {
               .child("▾")
           );
       }))
+      .when(!this.compact, el => el.child(
+        Button.new("launch-orchestration").tab_index(0).h(25).px(9).flex_none()
+          .items_center().justify_center().rounded(6).border_1().border_color(t.border)
+          .bg(t.surface).text_color(t.foreground).text_size(12).font_medium().cursor_pointer()
+          .hover(style => style.bg(t.hover)).on_click((_e, cx) => openOrchestration(cx))
+          .child(tr("Orchestration")),
+      ))
       .when(Boolean(folder || host) && !this.compact, el => {
         const location = [host, folder].filter(Boolean).join(" · ");
         return el.child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.muted).tooltip(location).child(location));

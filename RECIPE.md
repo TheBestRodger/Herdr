@@ -18,7 +18,7 @@ The sidebar lists projects by folder and agent sessions in the selected project,
 - Click either language to update the visible layout, including an open Files or Changes panel. The same file and terminal stay selected. The commit editor keeps its draft while the placeholder changes language.
 - Below 530 logical pixels of space in the tab bar, the side-panel buttons use icons with localized tooltips. The language choices remain visible.
 - Working agents show a spinner, blocked agents draw attention, completed agents have a dot and idle agents have a ring. Sort and pin controls keep their normal behavior. Tabs and spaces keep their normal selection, dragging and context menus.
-- The plus menu opens terminals, agents, spaces and worktrees. Files supports browsing and a read-only preview. Changes supports Git diffs and an explicit commit action.
+- The plus menu opens terminals, agents, spaces and worktrees. Files supports browsing and a read-only preview. In Changes, use `+` and `−` to stage and unstage files. Click a file to preview the diff for its group. The top branch selector switches the working branch. The selector in the commit graph browses local and remote branch history independently.
 
 ## Built from
 
@@ -26,7 +26,7 @@ The sidebar lists projects by folder and agent sessions in the selected project,
 
 `language.js` contains the dictionary and plural forms. The switch stores the choice under `herdr-customs.ru-en.language` using Herdr's shared state. Mounted panels read that state while drawing. Program names, paths, branch names and terminal output come directly from Herdr. Icons and colors come from the installed app and its theme.
 
-The adapted standard panels use Herdr's file and folder watchers, agent discovery, shell commands for directory listings, Git for status and diffs, and herdr-core for machine and terminal actions. Committing uses the standard Changes behavior of staging all changes in the active repository and committing with the entered message.
+The adapted standard panels use Herdr's file and folder watchers, agent discovery, shell commands for directory listings, Git for status and diffs, and herdr-core for machine and terminal actions. Commit saves the Git index with the entered message. Unstaged edits stay in the working tree for a later commit.
 
 ## Compatibility
 
