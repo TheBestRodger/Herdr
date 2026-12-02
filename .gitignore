@@ -1,0 +1,4 @@
+# Herdr generates editor support and local layout state in an installed profile.
+mods/*/*.d.ts
+mods/*/jsconfig.json
+layouts/.state/

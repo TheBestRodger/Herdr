@@ -1,0 +1,58 @@
+[CmdletBinding()]
+param([string]$AppHome)
+
+$ErrorActionPreference = 'Stop'
+if (-not $AppHome) {
+    if ($env:HERDR_APP_HOME) { $AppHome = $env:HERDR_APP_HOME }
+    elseif ($env:XDG_CONFIG_HOME) { $AppHome = Join-Path $env:XDG_CONFIG_HOME 'herdr-app' }
+    else { $AppHome = Join-Path $env:USERPROFILE '.config\herdr-app' }
+}
+$packageName = 'herdr-ru-en'
+$modSource = Join-Path $PSScriptRoot "mods\$packageName"
+$modTarget = Join-Path $AppHome "mods\$packageName"
+$layouts = Join-Path $AppHome 'layouts'
+$layoutName = "$packageName.json"
+$manifest = Join-Path $modTarget 'mod.json'
+$layoutTarget = Join-Path $layouts $layoutName
+
+# Preserve another layout or mod that happens to use our filename.
+foreach ($file in @($manifest, $layoutTarget)) {
+    if (Test-Path -LiteralPath $file) {
+        $current = Get-Content -Raw -Encoding UTF8 -LiteralPath $file | ConvertFrom-Json
+        if ($current.title -ne 'Herdr RU/EN') { throw "This name is in use: $file" }
+    }
+}
+if ((Test-Path -LiteralPath $modTarget) -and -not (Test-Path -LiteralPath $manifest) -and
+    @(Get-ChildItem -Force -LiteralPath $modTarget).Count -gt 0) {
+    throw "A mod folder with this name already exists: $modTarget"
+}
+
+function Install-File([string]$Source, [string]$Target) {
+    if ((Test-Path -LiteralPath $Target) -and
+        (Get-FileHash -LiteralPath $Target).Hash -eq (Get-FileHash -LiteralPath $Source).Hash) { return }
+    # Publish complete files so the running window can reload them immediately.
+    $pending = Join-Path ([IO.Path]::GetDirectoryName($Target)) ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::Copy($Source, $pending)
+        if ([IO.File]::Exists($Target)) { [IO.File]::Replace($pending, $Target, [NullString]::Value) }
+        else { [IO.File]::Move($pending, $Target) }
+    }
+    finally { if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) } }
+}
+
+[IO.Directory]::CreateDirectory($modTarget) | Out-Null
+[IO.Directory]::CreateDirectory($layouts) | Out-Null
+Install-File (Join-Path $modSource 'mod.json') $manifest
+foreach ($file in @('deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json')) {
+    Install-File (Join-Path $modSource $file) (Join-Path $modTarget $file)
+}
+foreach ($file in (Get-ChildItem -LiteralPath $modSource -Filter '*.js' -File | Where-Object Name -ne 'main.js')) {
+    Install-File $file.FullName (Join-Path $modTarget $file.Name)
+}
+Install-File (Join-Path $modSource 'main.js') (Join-Path $modTarget 'main.js')
+$thumbnail = Join-Path $PSScriptRoot "layouts\$packageName.png"
+if (Test-Path -LiteralPath $thumbnail) {
+    Install-File $thumbnail (Join-Path $layouts "$packageName.png")
+}
+Install-File (Join-Path (Join-Path $PSScriptRoot 'layouts') $layoutName) $layoutTarget
+Write-Output 'Installed Herdr RU/EN. Select it in Settings > Look.'

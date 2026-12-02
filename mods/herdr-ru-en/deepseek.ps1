@@ -1,0 +1,75 @@
+﻿[CmdletBinding()]
+param(
+    [ValidateSet('ru', 'en')][string]$UiLanguage = 'ru',
+    [switch]$ReplaceKey
+)
+
+$ErrorActionPreference = 'Stop'
+function Message([string]$Russian, [string]$English) {
+    if ($UiLanguage -eq 'ru') { return $Russian }
+    return $English
+}
+
+$command = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$client = if ($command) { $command.Source } else { Join-Path $env:USERPROFILE '.local\bin\claude.exe' }
+if (-not [IO.File]::Exists($client)) {
+    throw (Message 'Для DeepSeek нужен Claude Code. Установите его с https://claude.com/download.' 'DeepSeek needs Claude Code. Install it from https://claude.com/download.')
+}
+
+$stateDir = Join-Path $env:LOCALAPPDATA 'HerdrCustoms\DeepSeek'
+$keyFile = Join-Path $stateDir 'api-key.dpapi'
+$secret = $null
+$apiKey = $null
+
+try {
+    if (-not $ReplaceKey) {
+        if ([IO.File]::Exists($keyFile)) {
+            try { $secret = ConvertTo-SecureString -String ([IO.File]::ReadAllText($keyFile)) }
+            catch { Write-Host (Message 'Windows не смог прочитать сохранённый ключ. Введите его ещё раз.' 'Windows could not read the saved key. Enter it again.') }
+        }
+        if (-not $secret) {
+            $apiKey = $env:DEEPSEEK_API_KEY
+            if (-not $apiKey) { $apiKey = [Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY', 'User') }
+        }
+    }
+
+    if (-not $secret -and [string]::IsNullOrWhiteSpace($apiKey)) {
+        Write-Host 'DeepSeek Flash'
+        Write-Host (Message 'Вставьте ключ DeepSeek API и нажмите Enter. Windows сохранит его для следующих запусков.' 'Paste your DeepSeek API key and press Enter. Windows will save it for your next session.')
+        $secret = Read-Host -Prompt 'DeepSeek API key' -AsSecureString
+        if (-not $secret -or $secret.Length -eq 0) { return }
+        $apiKey = [Net.NetworkCredential]::new('', $secret).Password.Trim()
+        if (-not $apiKey) { return }
+        [IO.Directory]::CreateDirectory($stateDir) | Out-Null
+        $pending = Join-Path $stateDir ([Guid]::NewGuid().ToString('N') + '.tmp')
+        try {
+            [IO.File]::WriteAllText($pending, (ConvertFrom-SecureString $secret))
+            try { [IO.File]::Move($pending, $keyFile) }
+            catch [IO.IOException] {
+                if (-not [IO.File]::Exists($keyFile)) { throw }
+                [IO.File]::Replace($pending, $keyFile, [NullString]::Value)
+            }
+        }
+        finally { if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) } }
+    }
+
+    if (-not $apiKey) { $apiKey = [Net.NetworkCredential]::new('', $secret).Password }
+    # This process is dedicated to DeepSeek. Keep other provider credentials out of its client.
+    foreach ($name in @('ANTHROPIC_API_KEY','ANTHROPIC_CUSTOM_HEADERS','CLAUDE_CODE_OAUTH_TOKEN',
+                         'CLAUDE_CODE_USE_BEDROCK','CLAUDE_CODE_USE_VERTEX','CLAUDE_CODE_USE_FOUNDRY')) {
+        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    }
+    $env:CLAUDE_CONFIG_DIR = Join-Path $stateDir 'client'
+    $env:ANTHROPIC_BASE_URL = 'https://api.deepseek.com/anthropic'
+    $env:ANTHROPIC_AUTH_TOKEN = $apiKey.Trim()
+    $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
+    $apiKey = $null
+    Write-Host (Message 'Открываю DeepSeek Flash…' 'Opening DeepSeek Flash…')
+    & $client --setting-sources user --settings (Join-Path $PSScriptRoot 'deepseek-settings.json') --model 'deepseek-flash[1m]' --name DeepSeek
+    exit $LASTEXITCODE
+}
+finally {
+    if ($secret) { $secret.Dispose() }
+    $apiKey = $null
+    [Environment]::SetEnvironmentVariable('ANTHROPIC_AUTH_TOKEN', $null, 'Process')
+}

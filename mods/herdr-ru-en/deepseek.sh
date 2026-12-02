@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -eu
+
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+if ! command -v claude >/dev/null 2>&1; then
+    printf '%s\n' 'DeepSeek requires Claude Code (https://claude.com/download).' >&2
+    exit 1
+fi
+key=${DEEPSEEK_API_KEY:-}
+if [[ -z "$key" ]]; then
+    if [[ ${1:-en} == ru ]]; then
+        printf '%s' 'Вставьте ключ DeepSeek API и нажмите Enter: ' >/dev/tty
+    else
+        printf '%s' 'Paste your DeepSeek API key and press Enter: ' >/dev/tty
+    fi
+    IFS= read -rs key </dev/tty || exit 1
+    printf '\n' >/dev/tty
+fi
+[[ -n "$key" ]] || exit 0
+unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN
+unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
+export CLAUDE_CONFIG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-customs/deepseek"
+export ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
+export ANTHROPIC_AUTH_TOKEN="$key" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+unset key
+exec claude --setting-sources user --settings "$script_dir/deepseek-settings.json" --model 'deepseek-flash[1m]' --name DeepSeek

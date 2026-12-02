@@ -1,0 +1,12 @@
+Herdr RU/EN
+
+The window layout and the panel implementations in mods/herdr-ru-en are
+adapted from Herdr App 0.1.18, originally distributed by the Herdr project
+under Apache License 2.0. Upstream: https://github.com/herdrdev/herdr-app
+
+layouts/herdr-ru-en.json derives from defaults/layouts/main.json. The names
+in the header of each adapted JavaScript file identify its upstream source.
+The layout routes its panels to the bundled mod. The panels add bilingual
+labels, a persistent language selector, and compact toolbar controls.
+
+Icons, fonts and other runtime assets are provided by the installed Herdr App.

@@ -1,0 +1,32 @@
+import { View } from "gpui-kit";
+import { props } from "herdr";
+import Tabs from "./tabs.js";
+import Launchers from "./launchers.js";
+import Spaces from "./spaces.js";
+import Agents from "./agents.js";
+import Chrome from "./workspace-chrome.js";
+import Status from "./workspace-status.js";
+import Pane from "./pane.js";
+import Files from "./files.js";
+import Changes from "./changes.js";
+import NewMenu from "./new-menu.js";
+import Menu from "./menu.js";
+
+const panels = { tabs: Tabs, launchers: Launchers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
+  pane: Pane, files: Files, changes: Changes, newMenu: NewMenu, menu: Menu };
+
+export default class BilingualWorkspace extends View {
+  init(initialProps, cx) {
+    const options = props() ?? initialProps ?? {};
+    // Herdr supplies a tab/target for the terminal menu, and a pane for pane headers.
+    const part = options.part ?? (options.target ? "menu" : options.pane ? "pane" : "tabs");
+    const Panel = panels[part];
+    if (!Panel) throw new Error(`Unknown Herdr RU/EN panel: ${part}`);
+    this.panel = new Panel();
+    this.panel.init?.(options, cx);
+  }
+
+  render(cx) {
+    return this.panel.render(cx);
+  }
+}
