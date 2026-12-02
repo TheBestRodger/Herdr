@@ -11,6 +11,11 @@
       "title": "Choose server / Выбрать сервер",
       "command": "herdr-ru-en.choose-server",
       "words": "ssh server machine сервер подключение"
+    },
+    {
+      "title": "Orchestration / Оркестрация",
+      "command": "herdr-ru-en.orchestration",
+      "words": "agents team review test implement агенты команда ревью тесты"
     }
   ]
 }

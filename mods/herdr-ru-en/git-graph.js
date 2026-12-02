@@ -7,17 +7,19 @@ export const LOG_FORMAT = "%x1e%H%x1f%h%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s";
 export function parseRefs(raw) {
   if (!raw || !raw.trim()) return [];
   const refs = [];
-  for (const part of raw.split(",").map(s => s.trim()).filter(Boolean)) {
+  for (const part of raw.trim().split(", ").filter(Boolean)) {
     if (part.startsWith("HEAD -> ")) {
-      refs.push({ kind: "head", name: part.slice(8).trim(), isHead: true });
+      refs.push({ kind: "head", name: part.slice(8).replace(/^refs\/heads\//, ""), isHead: true });
     } else if (part === "HEAD") {
       refs.push({ kind: "head", name: "HEAD", isHead: true });
     } else if (part.startsWith("tag: ")) {
-      refs.push({ kind: "tag", name: part.slice(5).trim(), isHead: false });
-    } else if (part.includes("/")) {
-      refs.push({ kind: "remote", name: part, isHead: false });
+      refs.push({ kind: "tag", name: part.slice(5).replace(/^refs\/tags\//, ""), isHead: false });
+    } else if (part.startsWith("refs/remotes/")) {
+      refs.push({ kind: "remote", name: part.slice("refs/remotes/".length), isHead: false });
+    } else if (part.startsWith("refs/heads/")) {
+      refs.push({ kind: "branch", name: part.slice("refs/heads/".length), isHead: false });
     } else {
-      refs.push({ kind: "branch", name: part, isHead: false });
+      refs.push({ kind: part.includes("/") ? "remote" : "branch", name: part, isHead: false });
     }
   }
   return refs;

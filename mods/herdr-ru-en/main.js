@@ -3,6 +3,7 @@ import { props } from "herdr";
 import Tabs from "./tabs.js";
 import Launchers from "./launchers.js";
 import AgentOptionsPopup from "./agent-options.js";
+import Orchestration from "./orchestration.js";
 import Servers from "./servers.js";
 import Spaces from "./spaces.js";
 import Agents from "./agents.js";
@@ -15,7 +16,7 @@ import NewMenu from "./new-menu.js";
 import Menu from "./menu.js";
 
 const panels = { tabs: Tabs, launchers: Launchers, agentOptions: AgentOptionsPopup, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
-  pane: Pane, files: Files, changes: Changes, newMenu: NewMenu, menu: Menu };
+  pane: Pane, files: Files, changes: Changes, newMenu: NewMenu, menu: Menu, orchestration: Orchestration };
 
 export default class BilingualWorkspace extends View {
   init(initialProps, cx) {
@@ -30,5 +31,9 @@ export default class BilingualWorkspace extends View {
 
   render(cx) {
     return this.panel.render(cx);
+  }
+
+  close(cx) {
+    this.panel.close?.(cx);
   }
 }
