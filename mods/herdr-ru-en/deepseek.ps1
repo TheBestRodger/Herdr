@@ -5,7 +5,8 @@ param(
     [string]$Model = 'deepseek-flash[1m]',
     [string]$Effort = '',
     [string]$PermissionMode = '',
-    [switch]$SkipPermissions
+    [switch]$SkipPermissions,
+    [string]$InitialPrompt = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,6 +74,13 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($Effort)) { $cliArgs += @('--effort', $Effort) }
     if ($SkipPermissions) { $cliArgs += '--dangerously-skip-permissions' }
     elseif (-not [string]::IsNullOrWhiteSpace($PermissionMode)) { $cliArgs += @('--permission-mode', $PermissionMode) }
+    if ($InitialPrompt) {
+        # Windows PowerShell's native argument binder forwards literal quotes only when escaped.
+        if ($PSVersionTable.PSVersion.Major -lt 7 -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
+            $InitialPrompt = $InitialPrompt -replace '(\\*)"', '$1$1\"'
+        }
+        $cliArgs += @('--', $InitialPrompt)
+    }
     Write-Host (Message "Открываю DeepSeek ($Model)…" "Opening DeepSeek ($Model)…")
     & $client @cliArgs
     exit $LASTEXITCODE

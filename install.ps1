@@ -46,6 +46,9 @@ Install-File (Join-Path $modSource 'mod.json') $manifest
 foreach ($file in @('deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg', 'quota-reader.cjs')) {
     Install-File (Join-Path $modSource $file) (Join-Path $modTarget $file)
 }
+$skill = 'skills\herdr-orchestration'
+[IO.Directory]::CreateDirectory((Join-Path $modTarget $skill)) | Out-Null
+Install-File (Join-Path $modSource "$skill\SKILL.md") (Join-Path $modTarget "$skill\SKILL.md")
 foreach ($file in (Get-ChildItem -LiteralPath $modSource -Filter '*.js' -File | Where-Object Name -ne 'main.js')) {
     Install-File $file.FullName (Join-Path $modTarget $file.Name)
 }

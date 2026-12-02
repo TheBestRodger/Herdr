@@ -24,6 +24,16 @@
 
 На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. Для удалённого пространства кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
 
+## Оркестрация агентов
+
+1. Откройте локальный проект и выберите **+ → Оркестрация**. В широком окне эта кнопка также видна в строке **Добавить агента**.
+2. Для уже написанного кода выберите **Ревью → исправление → тесты**, назначьте **AGY** ревьюером, **Codex** исполнителем, а тестировщика выберите отдельно. Для новой задачи используйте **Реализация → ревью → тесты**. В обоих режимах исполнитель разбирает замечания до запуска тестировщика.
+3. Опишите, какие изменения проверить или сделать, какие файлы входят в задачу и как проверить результат. Нажмите **Запустить команду**.
+
+Исполнитель ведёт задачу в новой вкладке и запускает выбранных помощников через `hc` в той же папке проекта. Вкладка исполнителя показывает ход работы и итог. Ревьюер сообщает замечания, а тестировщик указывает команды и их результаты. Если выбрано **Без тестов**, исполнитель пропускает отдельный запуск тестировщика. Выбор режима и ролей сохраняется для следующего запуска.
+
+Нужны установленные CLI выбранных агентов и их обычный вход. Если агент запрашивает вход или разрешение, откройте его терминал из списка **Агенты проекта**. Навык [herdr-orchestration](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md) поставляется вместе с макетом.
+
 ## Установка в Windows
 
 1. Установите настольный [Herdr App](https://herdr.dev/) и откройте его хотя бы один раз. Макет проверен с версией 0.1.18.
@@ -41,6 +51,8 @@ Under **Projects**, choose **Open folder** and select the directory containing y
 Choose **Server**, select an SSH host or enter `user@host`, browse to a Linux directory, and choose **Open folder**. The project opens an SSH terminal in that folder. Files and Changes use SSH, and local agents get the remote host and path as context.
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
+
+For a local project, choose **+ → Orchestration**. Pick a mode, an implementer, a reviewer and an optional tester. Enter the task and choose **Run team**. The implementer coordinates separate interactive review and test sessions through Herdr Core.
 
 Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile.
 
