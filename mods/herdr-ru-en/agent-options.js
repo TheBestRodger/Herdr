@@ -1,0 +1,288 @@
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { closeOverlay, shared, setShared, theme } from "herdr";
+import { tr } from "./language.js";
+import { startAgent } from "./launchers.js";
+
+const OPTIONS_KEY = "herdr-customs.ru-en.agent-options";
+
+export const CONFIGURABLE_AGENTS = new Set(["agy", "deepseek", "codex"]);
+
+export const AGENT_SCHEMAS = {
+  agy: {
+    name: "AGY",
+    models: [
+      { id: "default", label: "Default" },
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+      { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+      { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
+      { id: "gemini-pro-orchestrator-neon", label: "Orchestrator Neon" },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] },
+      { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: ["low", "medium", "high"] },
+    ],
+    efforts: [
+      { id: "default", label: "Default" },
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium" },
+      { id: "high", label: "High" },
+      { id: "xhigh", label: "XHigh" },
+      { id: "max", label: "Max" },
+    ],
+    permissions: [
+      { id: "default", label: "Standard" },
+      { id: "plan", label: "Plan only" },
+      { id: "accept-edits", label: "Accept edits" },
+      { id: "auto", label: "Auto" },
+      { id: "full", label: "Full access", danger: true },
+    ],
+  },
+  deepseek: {
+    name: "DeepSeek",
+    models: [
+      { id: "deepseek-flash[1m]", label: "Flash 1M" },
+      { id: "deepseek-flash", label: "Flash" },
+      { id: "deepseek-chat", label: "Chat" },
+      { id: "deepseek-reasoner", label: "Reasoner" },
+    ],
+    efforts: [
+      { id: "default", label: "Default" },
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium" },
+      { id: "high", label: "High" },
+      { id: "xhigh", label: "XHigh" },
+      { id: "max", label: "Max" },
+    ],
+    permissions: [
+      { id: "default", label: "Standard" },
+      { id: "plan", label: "Plan only" },
+      { id: "acceptEdits", label: "Accept edits" },
+      { id: "auto", label: "Auto" },
+      { id: "full", label: "Full access", danger: true },
+    ],
+  },
+  codex: {
+    name: "Codex",
+    models: [
+      { id: "default", label: "Default" },
+      { id: "gpt-5.4", label: "GPT-5.4" },
+      { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
+      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
+      { id: "gpt-5.2-codex", label: "GPT-5.2 Codex" },
+      { id: "gpt-5.1-codex-max", label: "GPT-5.1 Max" },
+      { id: "o3", label: "o3" },
+      { id: "o4-mini", label: "o4-mini" },
+    ],
+    efforts: [
+      { id: "default", label: "Default" },
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium" },
+      { id: "high", label: "High" },
+      { id: "xhigh", label: "XHigh" },
+    ],
+    permissions: [
+      { id: "default", label: "Standard" },
+      { id: "read-only", label: "Read-only" },
+      { id: "workspace", label: "Workspace" },
+      { id: "auto", label: "Auto" },
+      { id: "full", label: "Full access", danger: true },
+    ],
+  },
+};
+
+export function defaultAgentOptions(agentId) {
+  const schema = AGENT_SCHEMAS[agentId];
+  if (!schema) return { model: "default", effort: "default", permission: "default" };
+  return {
+    model: schema.models[0].id,
+    effort: schema.efforts[0].id,
+    permission: schema.permissions[0].id,
+  };
+}
+
+export function getAgentOptions(agentId) {
+  const defaults = defaultAgentOptions(agentId);
+  const schema = AGENT_SCHEMAS[agentId];
+  if (!schema) return defaults;
+  const all = shared(OPTIONS_KEY);
+  const saved = all && typeof all === "object" ? all[agentId] : null;
+  if (!saved || typeof saved !== "object") return defaults;
+  const valid = (list, val, fallback) => list.some(item => item.id === val) ? val : fallback;
+  return {
+    model: valid(schema.models, saved.model, defaults.model),
+    effort: valid(schema.efforts, saved.effort, defaults.effort),
+    permission: valid(schema.permissions, saved.permission, defaults.permission),
+  };
+}
+
+export function setAgentOptions(agentId, patch) {
+  const all = shared(OPTIONS_KEY);
+  const base = all && typeof all === "object" ? all : {};
+  const next = { ...getAgentOptions(agentId), ...patch };
+  setShared(OPTIONS_KEY, { ...base, [agentId]: next });
+  return next;
+}
+
+export function hasCustomOptions(agentId) {
+  if (!CONFIGURABLE_AGENTS.has(agentId)) return false;
+  const cur = getAgentOptions(agentId);
+  const def = defaultAgentOptions(agentId);
+  return cur.model !== def.model || cur.effort !== def.effort || cur.permission !== def.permission;
+}
+
+export function describeAgentOptions(agentId, opts = getAgentOptions(agentId)) {
+  const schema = AGENT_SCHEMAS[agentId];
+  if (!schema) return "";
+  const def = defaultAgentOptions(agentId);
+  const parts = [];
+  if (opts.model !== def.model) {
+    const m = schema.models.find(x => x.id === opts.model);
+    if (m) parts.push(tr(m.label));
+  }
+  if (opts.effort !== def.effort) {
+    const e = schema.efforts.find(x => x.id === opts.effort);
+    if (e) parts.push(tr(e.label));
+  }
+  if (opts.permission !== def.permission) {
+    const p = schema.permissions.find(x => x.id === opts.permission);
+    if (p) parts.push(tr(p.label));
+  }
+  return parts.join(" · ");
+}
+
+function resolveAgyModel(modelId, effort) {
+  const entry = AGENT_SCHEMAS.agy.models.find(m => m.id === modelId);
+  if (!entry || modelId === "default") return null;
+  if (!entry.efforts) return modelId;
+  const wanted = effort === "default" ? "medium" : effort;
+  if (entry.efforts.includes(wanted)) return `${modelId}-${wanted}`;
+  return `${modelId}-${entry.efforts[entry.efforts.length - 1]}`;
+}
+
+export function buildAgentArgs(agentId, opts = getAgentOptions(agentId)) {
+  if (agentId === "agy") {
+    const args = ["agy"];
+    const resolvedModel = resolveAgyModel(opts.model, opts.effort);
+    if (resolvedModel) args.push("--model", resolvedModel);
+    if (opts.effort && opts.effort !== "default") args.push("--effort", opts.effort);
+    if (opts.permission === "full") args.push("--dangerously-skip-permissions");
+    else if (opts.permission && opts.permission !== "default") args.push("--mode", opts.permission);
+    return args;
+  }
+
+  if (agentId === "codex") {
+    const args = ["codex", "--no-daemon"];
+    if (opts.model && opts.model !== "default") args.push("-m", opts.model);
+    if (opts.effort && opts.effort !== "default") args.push("-c", `model_reasoning_effort="${opts.effort}"`);
+    if (opts.permission === "read-only") args.push("-s", "read-only", "-a", "on-request");
+    else if (opts.permission === "workspace") args.push("-s", "workspace-write", "-a", "on-request");
+    else if (opts.permission === "auto") args.push("--approve-for-me");
+    else if (opts.permission === "full") args.push("--dangerously-bypass-approvals-and-sandbox");
+    return args;
+  }
+
+  if (agentId === "deepseek") {
+    const args = ["--model", opts.model || "deepseek-flash[1m]"];
+    if (opts.effort && opts.effort !== "default") args.push("--effort", opts.effort);
+    if (opts.permission === "full") args.push("--dangerously-skip-permissions");
+    else if (opts.permission && opts.permission !== "default") args.push("--permission-mode", opts.permission);
+    return args;
+  }
+
+  return null;
+}
+
+export default class AgentOptionsPopup {
+  init(options, cx) {
+    this.agentId = CONFIGURABLE_AGENTS.has(options?.agent) ? options.agent : "agy";
+    this.handle = cx.focus_handle();
+  }
+
+  render() {
+    const t = theme();
+    const schema = AGENT_SCHEMAS[this.agentId];
+    const opts = getAgentOptions(this.agentId);
+    const custom = hasCustomOptions(this.agentId);
+    const preview = (buildAgentArgs(this.agentId, opts) ?? []).join(" ");
+
+    const chip = (id, label, active, danger, onClick) => {
+      const activeBg = danger ? t.ansi1 + "28" : t.selected;
+      const activeBorder = danger ? t.ansi1 : t.accent;
+      const activeFg = danger ? t.ansi1 : t.foreground;
+      return div()
+        .id(id)
+        .h(26)
+        .px(9)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(6)
+        .border(1)
+        .border_color(active ? activeBorder : t.border)
+        .bg(active ? activeBg : t.surface)
+        .text_size(11.5)
+        .text_color(active ? activeFg : danger ? t.muted : t.muted)
+        .cursor_pointer()
+        .hover(s => s.bg(active ? activeBg : t.hover).text_color(danger ? t.ansi1 : t.foreground))
+        .on_click(onClick)
+        .child(tr(label));
+    };
+
+    const section = (title, items, field) => v_flex().gap(6)
+      .child(div().text_size(11).font_medium().text_color(t.muted).child(tr(title)))
+      .child(h_flex().flex_wrap().gap(5)
+        .children(items.map(item =>
+          chip(
+            `opt-${this.agentId}-${field}-${item.id}`,
+            item.label,
+            opts[field] === item.id,
+            Boolean(item.danger),
+            (_e, cx) => { setAgentOptions(this.agentId, { [field]: item.id }); cx.notify(); }
+          )
+        )));
+
+    return v_flex()
+      .id("agent-options-popup")
+      .size_full()
+      .bg(t.popover ?? t.background)
+      .text_color(t.foreground)
+      .rounded(10)
+      .border_1()
+      .border_color(t.border)
+      .overflow_hidden()
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { closeOverlay(); cx.stop_propagation(); }
+      })
+      // Header
+      .child(h_flex().h(38).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
+        .child(div().font_semibold().text_size(13).child(`${schema.name} · ${tr("Options")}`))
+        .child(div().flex_1())
+        .when(custom, el => el.child(
+          div().id("opt-reset").px(7).py(2).rounded(5).text_size(11).text_color(t.muted).cursor_pointer()
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { setAgentOptions(this.agentId, defaultAgentOptions(this.agentId)); cx.notify(); })
+            .child(tr("Reset"))
+        ))
+        .child(div().id("opt-close").size(22).flex().items_center().justify_center().rounded(5).text_size(14)
+          .text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click(() => closeOverlay()).child("×")))
+      // Body
+      .child(v_flex().id("agent-options-body").flex_1().min_h(0).overflow_y_scroll().p(12).gap(14)
+        .child(section("Model", schema.models, "model"))
+        .child(section("Depth", schema.efforts, "effort"))
+        .child(section("Permissions", schema.permissions, "permission")))
+      // Footer: preview + launch
+      .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border).bg(t.raised)
+        .child(div().w_full().truncate().text_size(10.5).text_color(t.dim).tooltip(preview).child(preview))
+        .child(h_flex().gap(8).justify_end()
+          .child(div().id("opt-done").h(28).px(12).flex().items_center().rounded(6).border_1().border_color(t.border)
+            .bg(t.surface).text_size(12).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
+            .on_click(() => closeOverlay()).child(tr("Done")))
+          .child(
+            div().id("opt-launch").h(28).px(12).flex().items_center().rounded(6)
+              .bg(t.solid).text_size(12).text_color(t.solid_foreground).font_medium().cursor_pointer()
+              .on_click((_e, cx) => { const id = this.agentId; closeOverlay(); startAgent(id, false, cx); })
+              .child(`${tr("Launch")} ${schema.name}`)
+          )));
+  }
+}

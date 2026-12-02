@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -eu
 
+ui_lang=${1:-en}
 settings=${2:-}
+model=${3:-deepseek-flash[1m]}
+effort=${4:-}
+perm=${5:-}
 if [[ -z "$settings" ]]; then
     script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
     settings="$script_dir/deepseek-settings.json"
@@ -12,7 +16,7 @@ if ! command -v claude >/dev/null 2>&1; then
 fi
 key=${DEEPSEEK_API_KEY:-}
 if [[ -z "$key" ]]; then
-    if [[ ${1:-en} == ru ]]; then
+    if [[ "$ui_lang" == ru ]]; then
         printf '%s' 'Вставьте ключ DeepSeek API и нажмите Enter: ' >/dev/tty
     else
         printf '%s' 'Paste your DeepSeek API key and press Enter: ' >/dev/tty
@@ -27,4 +31,8 @@ export CLAUDE_CONFIG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-customs/de
 export ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic
 export ANTHROPIC_AUTH_TOKEN="$key" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 unset key
-exec claude --setting-sources user --settings "$settings" --model 'deepseek-flash[1m]' --name DeepSeek
+args=(--setting-sources user --settings "$settings" --model "$model" --name DeepSeek)
+if [[ -n "$effort" ]]; then args+=(--effort "$effort"); fi
+if [[ "$perm" == "full" ]]; then args+=(--dangerously-skip-permissions);
+elif [[ -n "$perm" && "$perm" != "default" ]]; then args+=(--permission-mode "$perm"); fi
+exec claude "${args[@]}"

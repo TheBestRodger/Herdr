@@ -1,7 +1,11 @@
 ﻿[CmdletBinding()]
 param(
     [ValidateSet('ru', 'en')][string]$UiLanguage = 'ru',
-    [switch]$ReplaceKey
+    [switch]$ReplaceKey,
+    [string]$Model = 'deepseek-flash[1m]',
+    [string]$Effort = '',
+    [string]$PermissionMode = '',
+    [switch]$SkipPermissions
 )
 
 $ErrorActionPreference = 'Stop'
@@ -64,8 +68,13 @@ try {
     $env:ANTHROPIC_AUTH_TOKEN = $apiKey.Trim()
     $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
     $apiKey = $null
-    Write-Host (Message 'Открываю DeepSeek Flash…' 'Opening DeepSeek Flash…')
-    & $client --setting-sources user --settings (Join-Path $PSScriptRoot 'deepseek-settings.json') --model 'deepseek-flash[1m]' --name DeepSeek
+    if ([string]::IsNullOrWhiteSpace($Model)) { $Model = 'deepseek-flash[1m]' }
+    $cliArgs = @('--setting-sources', 'user', '--settings', (Join-Path $PSScriptRoot 'deepseek-settings.json'), '--model', $Model, '--name', 'DeepSeek')
+    if (-not [string]::IsNullOrWhiteSpace($Effort)) { $cliArgs += @('--effort', $Effort) }
+    if ($SkipPermissions) { $cliArgs += '--dangerously-skip-permissions' }
+    elseif (-not [string]::IsNullOrWhiteSpace($PermissionMode)) { $cliArgs += @('--permission-mode', $PermissionMode) }
+    Write-Host (Message "Открываю DeepSeek ($Model)…" "Opening DeepSeek ($Model)…")
+    & $client @cliArgs
     exit $LASTEXITCODE
 }
 finally {

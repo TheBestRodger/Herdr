@@ -2,6 +2,7 @@ import { View } from "gpui-kit";
 import { props } from "herdr";
 import Tabs from "./tabs.js";
 import Launchers from "./launchers.js";
+import AgentOptionsPopup from "./agent-options.js";
 import Servers from "./servers.js";
 import Spaces from "./spaces.js";
 import Agents from "./agents.js";
@@ -13,7 +14,7 @@ import Changes from "./changes.js";
 import NewMenu from "./new-menu.js";
 import Menu from "./menu.js";
 
-const panels = { tabs: Tabs, launchers: Launchers, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
+const panels = { tabs: Tabs, launchers: Launchers, agentOptions: AgentOptionsPopup, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
   pane: Pane, files: Files, changes: Changes, newMenu: NewMenu, menu: Menu };
 
 export default class BilingualWorkspace extends View {
