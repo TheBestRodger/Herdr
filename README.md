@@ -12,7 +12,11 @@
 2. В строке **Добавить агента** нажмите **Codex**, **AGY**, **DeepSeek** или **Claude**. Каждый щелчок открывает отдельную вкладку в корне выбранного проекта. Так несколько агентов могут работать с одними файлами. Если нажать кнопку агента из старой домашней сессии, сначала откроется выбор папки.
 3. Нажмите **Файлы**, чтобы посмотреть содержимое папки. При переключении проекта меняются его вкладки, список агентов и дерево файлов. Переход в другой каталог внутри терминала сохраняет выбранную папку проекта.
 
-Для проекта на Linux-сервере нажмите **Сервер** рядом с **Открыть папку**. Выберите SSH-подключение из `~/.ssh/config` или введите `user@host`. Проводник начинает с домашней папки на сервере. Можно перейти по вложенным папкам или ввести абсолютный путь и нажать **Открыть папку**. Herdr откроет SSH-терминал в этой папке, а **Файлы** и **Изменения** будут читать выбранный сервер. Кнопки агентов запускают локальные клиенты и передают им адрес и путь для работы через SSH. Для просмотра нужен SSH-вход по ключу с уже подтверждённым ключом хоста. Первый вход можно выполнить через **Открыть SSH-терминал**.
+Для проекта на Linux-сервере нажмите **Сервер** рядом с **Открыть папку**. Выберите SSH-подключение из `~/.ssh/config` или введите `user@host`. Проводник начинает с домашней папки на сервере. Можно перейти по вложенным папкам или ввести абсолютный путь и нажать **Открыть папку**. Herdr откроет SSH-терминал в этой папке, а **Файлы** и **Изменения** будут читать выбранный сервер. Для просмотра нужен SSH-вход по ключу с уже подтверждённым ключом хоста. Первый вход можно выполнить через **Открыть SSH-терминал**.
+
+Чтобы дать агентам доступ к SSH-проекту, поставьте галочку **Разрешить SSH агентам** над терминалом. Herdr сохранит выбор для этого пространства. Новые агенты запускаются на вашем компьютере. Они получают адрес и путь к проекту и используют ваш SSH-клиент для команд на сервере. Установите нужные CLI на компьютере, где работает Herdr. Чтобы применить выбор, откройте новую вкладку агента.
+
+Для локального Codex галочка включает сетевой доступ в песочнице на время нового сеанса. В стандартном режиме локальные файлы доступны для чтения. Права на сервере определяет учётная запись SSH.
 
 Раздел **Машины Herdr** показывает подключённые через herdr-core серверы. Для них выбор папки открывает пространство на самом сервере.
 
@@ -22,7 +26,7 @@
 
 При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. **Shift + щелчок по DeepSeek** позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
-На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. Для удалённого пространства кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
+На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. В пространстве из раздела **Машины Herdr** кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
 
 ## Оркестрация агентов
 
@@ -30,13 +34,11 @@
 2. Для уже написанного кода выберите **Ревью → исправление → тесты**, назначьте **AGY** ревьюером, **Codex** исполнителем, а тестировщика выберите отдельно. Для новой задачи используйте **Реализация → ревью → тесты**. В обоих режимах исполнитель разбирает замечания до запуска тестировщика.
 3. Опишите, какие изменения проверить или сделать, какие файлы входят в задачу и как проверить результат. Нажмите **Запустить команду**.
 
-Исполнитель ведёт задачу в новой вкладке и запускает выбранных помощников через `hc` в той же папке проекта. Вкладка исполнителя показывает ход работы и итог. Ревьюер сообщает замечания, а тестировщик указывает команды и их результаты. Если выбрано **Без тестов**, исполнитель пропускает отдельный запуск тестировщика. Выбор режима и ролей сохраняется для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
+Исполнитель ведёт задачу в новой вкладке и запускает выбранных помощников через `hc`. Вкладка исполнителя показывает ход работы и итог. Ревьюер сообщает замечания, а тестировщик указывает команды и их результаты. Если выбрано **Без тестов**, исполнитель пропускает отдельный запуск тестировщика. Выбор режима и ролей сохраняется для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
 
 Нужны установленные CLI выбранных агентов и их обычный вход. Если агент запрашивает вход или разрешение, откройте его терминал из списка **Агенты проекта**. Навык [herdr-orchestration](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md) поставляется вместе с макетом.
 
-В удалённом проекте все роли запускаются на сервере в выбранной папке. На сервере должны быть установлены Herdr Core (`hc`) и CLI выбранных агентов. Для DeepSeek на сервере используются Bash, Claude Code и серверный `DEEPSEEK_API_KEY` или ввод ключа в терминале. Ролевые навыки передаются вместе с задачей.
-
-Для машины из раздела **Машины Herdr** терминалы агентов доступны в приложении. При обычном SSH новая вкладка подключается к терминалу исполнителя. Терминалы помощников можно открыть из другого SSH-сеанса на том же сервере через `hc ls` и `hc attach <имя>`. [Herdr Core](https://github.com/herdrdev/herdr-core#install)
+В SSH-проекте с включённой галочкой **Разрешить SSH агентам** все роли запускаются локально. Исполнитель и помощники работают с выбранной папкой через SSH. В пространстве из раздела **Машины Herdr** роли запускаются на этой машине, где должны быть установлены Herdr Core (`hc`) и нужные CLI. [Herdr Core](https://github.com/herdrdev/herdr-core#install)
 
 Herdr автоматически подбирает навык по роли. Можно назначить любой из доступных CLI.
 
@@ -58,11 +60,11 @@ Herdr автоматически подбирает навык по роли. М
 
 Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Add agent** row. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
 
-Choose **Server**, select an SSH host or enter `user@host`, browse to a Linux directory, and choose **Open folder**. The project opens an SSH terminal in that folder. Files and Changes use SSH, and local agents get the remote host and path as context.
+Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 
-In a local or server project, choose **+ → Orchestration**. Pick a mode, an implementer, a reviewer and an optional tester. Enter the task and choose **Run team**. Server projects run all selected roles on the server and require Herdr Core and the selected agent CLIs there.
+In a local or server project, choose **+ → Orchestration**. Pick a mode, an implementer, a reviewer and an optional tester. Enter the task and choose **Run team**. All roles work from your computer via SSH in an SSH project. A space on a connected Herdr machine runs the roles through that machine's Herdr Core.
 
 Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile.
 

@@ -158,7 +158,7 @@ function resolveAgyModel(modelId, effort) {
   return `${modelId}-${entry.efforts[entry.efforts.length - 1]}`;
 }
 
-export function buildAgentArgs(agentId, opts = getAgentOptions(agentId)) {
+export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh = false } = {}) {
   if (agentId === "agy") {
     const args = ["agy"];
     const resolvedModel = resolveAgyModel(opts.model, opts.effort);
@@ -173,6 +173,14 @@ export function buildAgentArgs(agentId, opts = getAgentOptions(agentId)) {
     const args = ["codex", "--no-daemon"];
     if (opts.model && opts.model !== "default") args.push("-m", opts.model);
     if (opts.effort && opts.effort !== "default") args.push("-c", `model_reasoning_effort="${opts.effort}"`);
+    if (ssh && opts.permission !== "full") {
+      const base = ["workspace", "auto"].includes(opts.permission) ? ":workspace" : ":read-only";
+      args.push("-c", "default_permissions=herdr-ssh", "-c", `permissions.herdr-ssh.extends=${base}`,
+        "-c", "permissions.herdr-ssh.network.enabled=true");
+      if (opts.permission !== "default") args.push("-a", "on-request");
+      if (opts.permission === "auto") args.push("-c", "approvals_reviewer=auto_review");
+      return args;
+    }
     if (opts.permission === "read-only") args.push("-s", "read-only", "-a", "on-request");
     else if (opts.permission === "workspace") args.push("-s", "workspace-write", "-a", "on-request");
     else if (opts.permission === "auto") args.push("--approve-for-me");
@@ -281,7 +289,7 @@ export default class AgentOptionsPopup {
           .child(
             div().id("opt-launch").h(28).px(12).flex().items_center().rounded(6)
               .bg(t.solid).text_size(12).text_color(t.solid_foreground).font_medium().cursor_pointer()
-              .on_click((_e, cx) => { const id = this.agentId; closeOverlay(); startAgent(id, false, cx); })
+              .on_click((_e, cx) => startAgent(this.agentId, false, cx, () => closeOverlay()))
               .child(`${tr("Launch")} ${schema.name}`)
           )));
   }

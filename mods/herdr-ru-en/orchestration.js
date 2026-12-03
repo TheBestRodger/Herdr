@@ -1,11 +1,14 @@
 import { div } from "gpui-kit";
 import { Button, h_flex, Textarea, TextareaState, v_flex } from "gpui-base";
-import { appHome, closeOverlay, home, notify, openOverlay, readTextFile, run, shared, setShared, spaces, theme, window } from "herdr";
+import { appHome, closeOverlay, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
 import { buildAgentArgs, getAgentOptions } from "./agent-options.js";
 import { language, tr } from "./language.js";
 import { localDeepSeekArgs, remoteDeepSeekArgs } from "./launchers.js";
-import { agentPresets, inProject, openProjectTab, sshProject } from "./projects.js";
-import { sshTerminalCommand } from "./ssh.js";
+import {
+  agentLaunchArgs, agentPresets, inProject, openProjectTab, requireSshAgentAccess,
+  sshAgentWorkspace, sshProject, sshProjectInstructions,
+} from "./projects.js";
+import { sshTarget } from "./ssh.js";
 
 const preferencesKey = "herdr-customs.ru-en.orchestration";
 const skillNames = {
@@ -26,40 +29,17 @@ const permission = {
   claude: { implement: "acceptEdits", review: "plan", test: "default" },
 };
 
-function agentArgs(id, role, remote) {
+function agentArgs(id, role, { remote, ssh }) {
   const opts = { ...getAgentOptions(id), permission: permission[id][role] };
   if (id === "deepseek") return remote ? remoteDeepSeekArgs(opts) : localDeepSeekArgs(opts);
   if (id === "claude") return ["claude", "--permission-mode", opts.permission];
-  return buildAgentArgs(id, opts);
+  return buildAgentArgs(id, opts, { ssh });
 }
-
-function withPrompt(id, argv, prompt) {
-  if (id === "agy") return [...argv, "--prompt-interactive", prompt];
-  if (id === "deepseek") return [...argv, ...(argv[0] === "bash" ? [] : ["-InitialPrompt"]), prompt];
-  return [...argv, "--", prompt];
-}
-
-function windowsLaunchArgs([command, ...args]) {
-  // Carry the arguments through Herdr's interactive PowerShell as a single safe token.
-  const bytes = encodeURIComponent(JSON.stringify({ command, args }))
-    .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-  return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
-    appHome() + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchData", btoa(bytes)];
-}
-
-// Plain SSH spaces have a local terminal. Host the lead in the server's own
-// Core so it can start helpers and the SSH tab can attach interactively.
-const attachSshLead = [
-  'if ! command -v hc >/dev/null 2>&1; then PATH="$HOME/.local/bin:$PATH"; export PATH; fi',
-  'if ! command -v hc >/dev/null 2>&1; then printf "%s\\n" "$2" >&2; exit 127; fi',
-  'folder="$1"; shift 2',
-  'name="orch-$(date +%s)-$$"',
-  'hc run --bg --no-parent --name "$name" --cwd "$folder" -- "$@" && exec hc attach "$name"',
-].join("; ");
 
 export function openOrchestration(cx) {
   inProject(cx, ({ space, folder }) => {
     const ssh = sshProject(space);
+    if (!requireSshAgentAccess(ssh, tr("Orchestration"))) return;
     const projectFolder = ssh?.folder ?? folder;
     if (!projectFolder) {
       notify({ title: tr("Orchestration"), body: tr("Orchestration needs a project folder.") });
@@ -127,9 +107,9 @@ export default class Orchestration {
         if (this.closed) return;
         this.saveDraft(task);
         const { implement, review, test } = roles;
-        const { folder, overlay, machine = null, target = null } = this.project;
-        const server = machine ?? target;
-        const remote = Boolean(server);
+        const { folder, overlay, space: spaceId, machine = null, target = null } = this.project;
+        const remote = Boolean(machine);
+        const launchMode = { remote, ssh: Boolean(target) };
         const required = ["orchestration", "implement", "review", ...(test ? ["test"] : [])];
         const skillsRoot = appHome() + "/mods/herdr-ru-en/skills/";
         const skills = Object.fromEntries(required.map(role => [role, skillsRoot + skillNames[role] + "/SKILL.md"]));
@@ -142,25 +122,32 @@ export default class Orchestration {
           return;
         }
         const helper = async (id, role) => ({
-          id, argv: await agentArgs(id, role, remote),
+          id, argv: await agentArgs(id, role, launchMode),
           ...(remote ? { skillText: content[role] } : { skill: skills[role] }),
         });
         const [lead, reviewer, tester] = await Promise.all([
-          agentArgs(implement, "implement", remote),
+          agentArgs(implement, "implement", launchMode),
           helper(review, "review"),
           test ? helper(test, "test") : null,
         ]);
         if (this.closed) return;
-        const space = spaces().find(space => space.id === this.project.space);
+        const cwd = target ? await sshAgentWorkspace(spaceId) : folder;
+        if (this.closed) return;
+        const space = spaces().find(space => space.id === spaceId);
         const ssh = sshProject(space);
-        if (this.project.space && (!space || (space.machine ?? null) !== machine ||
+        if (spaceId && (!space || (space.machine ?? null) !== machine ||
             (ssh?.target ?? null) !== target || (ssh && ssh.folder !== folder))) {
           this.error = tr("The project is no longer open.");
           return;
         }
+        if (ssh && ssh.allowAgentSsh !== true) {
+          this.error = tr("Allow agent SSH access in this project.");
+          return;
+        }
         const plan = {
-          mode, task, folder, language: language(), implementer: implement, reviewer, tester,
-          ...(remote ? { server, orchestrationSkill: content.orchestration, developerSkill: content.implement } : {}),
+          mode, task, folder: cwd, language: language(), implementer: implement, reviewer, tester,
+          ...(remote ? { server: machine, orchestrationSkill: content.orchestration, developerSkill: content.implement } : {}),
+          ...(ssh ? { ssh: { target: sshTarget(target), directory: folder } } : {}),
         };
         const instruction = remote
           ? "You are running on the project server. Apply orchestrationSkill and developerSkill from the run configuration. " +
@@ -168,18 +155,11 @@ export default class Orchestration {
           : "Read the Herdr orchestration skill at " + JSON.stringify(skills.orchestration) +
           " and the developer skill at " + JSON.stringify(skills.implement) +
           " before acting as the implementer and coordinator. ";
-        const prompt = instruction + "Use the role assignments from this form. " +
+        const sshContext = ssh ? sshProjectInstructions(ssh) + " " : "";
+        const prompt = instruction + sshContext + "Use the role assignments from this form. " +
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
         const name = tr("Orchestration") + " · " + agents[implement].name;
-        const argv = withPrompt(implement, lead, prompt);
-        if (target) {
-          const missingCore = tr("Install Herdr Core (hc) on the SSH server to run orchestration.");
-          run("tab.new", { space: space.id, folder: home(), name,
-            argv: sshTerminalCommand(target, ["sh", "-c", attachSshLead, "sh", folder, missingCore, ...argv]) });
-        } else {
-          openProjectTab({ space, folder }, { name,
-            argv: !remote && window()?.platform === "windows" ? windowsLaunchArgs(argv) : argv });
-        }
+        openProjectTab({ space, folder: cwd }, { name, argv: agentLaunchArgs(implement, lead, prompt, { local: !remote }) });
         setShared(preferencesKey, { mode, ...roles });
         closeOverlay(overlay);
       } catch (error) {

@@ -1,7 +1,8 @@
 // Derived from Herdr App 0.1.18, defaults/mods/new-menu/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
-import { deepSeekColor, deepSeekIconPath, inProject, openProjectTab, sshProject, terminalTabOptions } from "./projects.js";
+import { agentPresets, deepSeekColor, deepSeekIconPath, inProject, openProjectTab, sshProject, terminalTabOptions } from "./projects.js";
 import { tr } from "./language.js";
+import { startAgent as startPreset } from "./launchers.js";
 import { openOrchestration } from "./orchestration.js";
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -64,11 +65,14 @@ function shortcut(name) {
 
 export default class NewMenu {
   init(_props, cx) {
-    const machine = spaces().find(s => s.active)?.machine;
-    const where = machine ?? "";
-    this.agents = shared(KNOWN)?.[where] ?? [];
+    const space = spaces().find(s => s.active);
     this.handle = cx.focus_handle();
     this.handle.focus();
+    this.agents = [];
+    if (sshProject(space)) return;
+    const machine = space?.machine;
+    const where = machine ?? "";
+    this.agents = shared(KNOWN)?.[where] ?? [];
     cx.spawn(async cx => {
       try {
         this.agents = await knownAgents({ on: machine });
@@ -88,18 +92,26 @@ export default class NewMenu {
   render() {
     const t = theme();
     const space = spaces().find(s => s.active);
-    const worktrees = Boolean(space) && !sshProject(space);
+    const ssh = sshProject(space);
+    const worktrees = Boolean(space) && !ssh;
     const overlay = props()?.overlay;
     const dismiss = () => closeOverlay(overlay);
     const afterClose = action => () => { dismiss(); action(); };
-    const startAgent = (agent, cx) => inProject(cx, project => openProjectTab(project, { name: agent.name, argv: agent.run }), dismiss);
+    const startAgent = (agent, cx) => {
+      if (ssh) {
+        startPreset(agent, false, cx, dismiss);
+        return;
+      }
+      inProject(cx, project => openProjectTab(project, { name: agent.name, argv: agent.run }), dismiss);
+    };
     const installed = this.agents.filter(a => a.installed);
-    const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
+    const launchable = ssh ? agentPresets : installed;
+    const choices = ssh || this.failed ? launchable : [...launchable, ...this.agents.filter(a => !a.installed).slice(0, 2)];
     return v_flex().min_h(0).w_full().h(Math.min(491, 198 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
-        const agent = /^[1-9]$/.test(e.key) ? installed[Number(e.key) - 1] : null;
+        const agent = /^[1-9]$/.test(e.key) ? launchable[Number(e.key) - 1] : null;
         if (!agent) return;
         startAgent(agent, cx);
       })
@@ -110,13 +122,17 @@ export default class NewMenu {
       }))
       .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child(tr("Start an agent")))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
-        .children(choices.map((a, i) => this.row(a.key,
-          a.key === "deepseek"
+        .children(choices.map((agent, index) => {
+          const key = agent.key ?? agent.id;
+          const enabled = Boolean(ssh || agent.installed);
+          const hint = enabled ? (index < 9 ? String(index + 1) : "") : tr("not installed");
+          const icon = key === "deepseek"
             ? svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)
-            : (a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14)),
-          a.name,
-          cx => startAgent(a, cx), a.installed ? (i < 9 ? String(i + 1) : "") : tr("not installed"), a.installed)))
-        .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? tr("Could not check installed agents") : tr("Checking installed agents…")))))
+            : ssh ? svg("icons/shell.svg").size(14)
+              : agent.tint ? svg(agent.icon).size(14).text_color(t.foreground) : image(agent.icon).size(14);
+          return this.row(key, icon, agent.name, cx => startAgent(agent, cx), hint, enabled);
+        }))
+        .when(!ssh && (this.failed || this.agents.length === 0), el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? tr("Could not check installed agents") : tr("Checking installed agents…")))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), tr("Open folder"), afterClose(() => run("herdr-ru-en.open-project"))))
       .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), tr("New worktree…"), afterClose(() => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: space?.folder || panes().find(p => p.focused)?.cwd, action: "new" } })), "", worktrees))

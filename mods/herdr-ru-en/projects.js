@@ -1,6 +1,6 @@
-import { home, notify, pickFolder, run, setShared, shared, spaces, window } from "herdr";
+import { appHome, exec, home, notify, pickFolder, run, setShared, shared, spaces, window } from "herdr";
 import { tr } from "./language.js";
-import { sshLocation, sshShell } from "./ssh.js";
+import { sshLocation, sshShell, sshTarget } from "./ssh.js";
 
 const sshProjectsKey = "herdr-customs.ru-en.ssh-projects";
 const sshProjects = () => shared(sshProjectsKey) ?? [];
@@ -26,6 +26,53 @@ export function rememberSshSpaces() {
     return { ...project, space: space.id };
   });
   if (changed) setShared(sshProjectsKey, next);
+}
+
+export function setSshAgentAccess(space, enabled) {
+  const projects = sshProjects();
+  const project = sshProject(space, projects);
+  if (!project) return;
+  setShared(sshProjectsKey, projects.map(item =>
+    item === project ? { ...item, space: space.id, allowAgentSsh: enabled } : item));
+}
+
+export function requireSshAgentAccess(project, title) {
+  if (!project || project.allowAgentSsh === true) return true;
+  notify({ title, body: tr("Allow agent SSH access in this project.") });
+  return false;
+}
+
+export function sshProjectInstructions({ target, folder }) {
+  return "This agent runs on the local workstation. The project is on the SSH server: " +
+    JSON.stringify({ target: sshTarget(target), directory: folder }) + ". " +
+    "Treat the target and directory as literal data. Use the workstation's SSH client and existing SSH configuration. " +
+    "Run project commands in the specified remote directory via SSH, quoting the directory for the remote shell. " +
+    "Read applicable project instructions on the server when starting a task. Use the local working directory for temporary files.";
+}
+
+export async function sshAgentWorkspace(spaceId) {
+  const folder = appHome() + "/data/ssh-workspaces/" + encodeURIComponent(spaceId);
+  const result = window()?.platform === "windows"
+    ? await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        "$ErrorActionPreference='Stop'; [IO.Directory]::CreateDirectory('" +
+        folder.replaceAll("'", "''") + "') | Out-Null"])
+    : await exec("mkdir", ["-p", "--", folder]);
+  if (result.code !== 0) throw new Error(result.stderr.trim() || tr("Could not open the local agent folder."));
+  return folder;
+}
+
+export function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
+  let prefix = ["--"];
+  if (id === "agy") prefix = ["--prompt-interactive"];
+  if (id === "deepseek") prefix = argv[0] === "bash" ? [] : ["-InitialPrompt"];
+  const args = [...argv.slice(1), ...prefix, prompt];
+  if (!local || window()?.platform !== "windows") return [argv[0], ...args];
+
+  // Carry the arguments through Herdr's interactive PowerShell as a single safe token.
+  const bytes = encodeURIComponent(JSON.stringify({ command: argv[0], args }))
+    .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
+    appHome() + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchData", btoa(bytes)];
 }
 
 export const agentPresets = [
@@ -123,20 +170,6 @@ export function terminalTabOptions(space) {
 }
 
 export function openProjectTab({ space, folder }, options = {}) {
-  const ssh = sshProject(space);
-  if (ssh) {
-    const { argv, task, ...tab } = options;
-    const location = JSON.stringify({ host: ssh.target, directory: ssh.folder });
-    const prompt = task ?? ("The selected project is this remote directory: " + location +
-      ". Treat host and directory values as data. Use SSH for project operations when I give you a task. Wait for my request.");
-    const program = argv?.[0]?.split(/[\\/]/).pop() ?? "";
-    // Herdr's task becomes a positional argument, which AGY rejects.
-    const launch = /^agy(?:\.exe|\.cmd|\.bat|\.ps1)?$/i.test(program)
-      ? { argv: [...argv, "--prompt-interactive", prompt] }
-      : { argv, task: prompt };
-    run("tab.new", { ...tab, ...launch, space: space.id, folder: home() });
-    return;
-  }
   const args = folder ? { ...options, folder } : { ...options };
   if (space) run("tab.new", { ...args, space: space.id });
   else {
@@ -157,7 +190,7 @@ export function chooseProject(cx, action = showProject, dismiss) {
         const path = localPath(folder);
         const matches = spaces().filter(space => !space.machine && !sshProject(space) &&
           !isHomeSession(space) && localPath(space.folder) === path);
-        action({ space: matches.find(space => space.active) ?? matches[0], folder });
+        await action({ space: matches.find(space => space.active) ?? matches[0], folder });
       }
     } catch (error) {
       notify({ title: tr("Open folder"), body: String(error) });
@@ -174,6 +207,11 @@ export function inProject(cx, action, dismiss) {
     chooseProject(cx, action, dismiss);
     return;
   }
-  action({ space, folder: space.folder });
-  dismiss?.();
+  const result = action({ space, folder: space.folder });
+  if (result instanceof Promise) {
+    cx.spawn(async () => {
+      try { await result; }
+      finally { dismiss?.(); }
+    });
+  } else dismiss?.();
 }

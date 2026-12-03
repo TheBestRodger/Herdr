@@ -25,6 +25,8 @@ Use `hc --skill` for current Herdr Core behavior. Check `HC_TERMINAL_ID` for you
 
 When the configuration has a `server` field, you are already running on that server. Run project commands and launch all helpers through that server's local `hc` in the configured folder. Use the terminal addresses returned by that core. The `server` value is a label for the run.
 
+When the configuration has an `ssh` field, start the helpers through the workstation's `hc` with `folder` as their local working directory. Give each helper the literal `ssh.target` and `ssh.directory` values and instruct it to run project commands via SSH from the workstation. The reviewer keeps the remote project read-only, and the tester runs checks in the remote project directory.
+
 For each helper, use `hc run --bg --json --name <unique-name> --cwd <folder> -- <argv...>`. Choose a short name containing the role and run identifier. Pass the configured argument array and startup prompt as literal arguments. Append the prompt using the client's syntax.
 
 | Client | Append to the configured array |

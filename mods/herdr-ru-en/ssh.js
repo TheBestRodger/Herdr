@@ -27,20 +27,6 @@ export function sshShell(target, folder) {
   return [sshProgram(), "-t", "--", sshTarget(target), ...(remote ? [remote] : [])];
 }
 
-export function sshTerminalCommand(target, argv) {
-  const destination = sshTarget(target);
-  if (!destination) throw new Error("Invalid SSH address");
-  let remote = command(argv);
-  if (window()?.platform === "windows") {
-    // PowerShell 5 drops embedded double quotes when launching native programs.
-    // Decode on the server and give the program the SSH terminal as stdin.
-    const bytes = encodeURIComponent(remote + " </dev/tty\n")
-      .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-    remote = "printf %s " + btoa(bytes) + " | base64 -d | sh";
-  }
-  return [sshProgram(), "-t", "--", destination, remote];
-}
-
 // For programmatic reads, SSH uses the user's normal config and known hosts.
 export async function sshExec(target, argv, { cwd, timeout = 15000 } = {}) {
   const destination = sshTarget(target);
