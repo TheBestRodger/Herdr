@@ -26,13 +26,23 @@
 
 ## Оркестрация агентов
 
-1. Откройте локальный проект и выберите **+ → Оркестрация**. В широком окне эта кнопка также видна в строке **Добавить агента**.
+1. Откройте локальную папку или папку через **Проекты → Сервер**. Выберите **+ → Оркестрация**. В широком окне эта кнопка также видна в строке **Добавить агента**.
 2. Для уже написанного кода выберите **Ревью → исправление → тесты**, назначьте **AGY** ревьюером, **Codex** исполнителем, а тестировщика выберите отдельно. Для новой задачи используйте **Реализация → ревью → тесты**. В обоих режимах исполнитель разбирает замечания до запуска тестировщика.
 3. Опишите, какие изменения проверить или сделать, какие файлы входят в задачу и как проверить результат. Нажмите **Запустить команду**.
 
-Исполнитель ведёт задачу в новой вкладке и запускает выбранных помощников через `hc` в той же папке проекта. Вкладка исполнителя показывает ход работы и итог. Ревьюер сообщает замечания, а тестировщик указывает команды и их результаты. Если выбрано **Без тестов**, исполнитель пропускает отдельный запуск тестировщика. Выбор режима и ролей сохраняется для следующего запуска.
+Исполнитель ведёт задачу в новой вкладке и запускает выбранных помощников через `hc` в той же папке проекта. Вкладка исполнителя показывает ход работы и итог. Ревьюер сообщает замечания, а тестировщик указывает команды и их результаты. Если выбрано **Без тестов**, исполнитель пропускает отдельный запуск тестировщика. Выбор режима и ролей сохраняется для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
 
 Нужны установленные CLI выбранных агентов и их обычный вход. Если агент запрашивает вход или разрешение, откройте его терминал из списка **Агенты проекта**. Навык [herdr-orchestration](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md) поставляется вместе с макетом.
+
+В удалённом проекте все роли запускаются на сервере в выбранной папке. На сервере должны быть установлены Herdr Core (`hc`) и CLI выбранных агентов. Для DeepSeek на сервере используются Bash, Claude Code и серверный `DEEPSEEK_API_KEY` или ввод ключа в терминале. Ролевые навыки передаются вместе с задачей.
+
+Для машины из раздела **Машины Herdr** терминалы агентов доступны в приложении. При обычном SSH новая вкладка подключается к терминалу исполнителя. Терминалы помощников можно открыть из другого SSH-сеанса на том же сервере через `hc ls` и `hc attach <имя>`. [Herdr Core](https://github.com/herdrdev/herdr-core#install)
+
+Herdr автоматически подбирает навык по роли. Можно назначить любой из доступных CLI.
+
+- **Исполнитель** делает небольшие проверяемые изменения и исправляет подтверждённые дефекты. [Навык разработчика](mods/herdr-ru-en/skills/herdr-developer/SKILL.md) · [Incremental Implementation](https://github.com/addyosmani/agent-skills/blob/main/skills/incremental-implementation/SKILL.md)
+- **Ревьюер** проверяет поведение и регрессии, приводит замечания с файлами, строками и условиями воспроизведения. [Навык ревьюера](mods/herdr-ru-en/skills/herdr-reviewer/SKILL.md) · [Google Engineering Practices](https://google.github.io/eng-practices/review/reviewer/looking-for.html)
+- **Тестировщик** проверяет итоговые изменения и сообщает выполненные команды, результаты и причины пропуска. [Навык тестировщика](mods/herdr-ru-en/skills/herdr-tester/SKILL.md) · [Verification Before Completion](https://github.com/obra/superpowers/tree/main/skills/verification-before-completion)
 
 ## Установка в Windows
 
@@ -52,7 +62,7 @@ Choose **Server**, select an SSH host or enter `user@host`, browse to a Linux di
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 
-For a local project, choose **+ → Orchestration**. Pick a mode, an implementer, a reviewer and an optional tester. Enter the task and choose **Run team**. The implementer coordinates separate interactive review and test sessions through Herdr Core.
+In a local or server project, choose **+ → Orchestration**. Pick a mode, an implementer, a reviewer and an optional tester. Enter the task and choose **Run team**. Server projects run all selected roles on the server and require Herdr Core and the selected agent CLIs there.
 
 Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile.
 

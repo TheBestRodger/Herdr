@@ -1,6 +1,6 @@
 ---
 name: herdr-orchestration
-description: Coordinate an implementation, an independent code review, and optional testing by user-selected coding agents in a local Herdr desktop project. Use when launched from the Orchestration form or asked to hand off these roles through Herdr Core.
+description: Coordinate an implementation, independent code review, and optional testing by user-selected coding agents in a local or server project. Use when launched from the Herdr Orchestration form or asked to hand off these roles through Herdr Core.
 ---
 
 # Herdr orchestration
@@ -9,7 +9,9 @@ The implementer is the lead in the current terminal. Keep the assigned reviewer 
 
 ## Plan
 
-Use the form's JSON configuration when provided. It includes the project folder, task, mode, language, implementer, reviewer and optional tester. The reviewer and tester objects contain a client ID and its startup argument array. When invoked in a Herdr session without the form, use the role assignments from the user's request. If the user wants a different implementer from the active client, start the run from the form with that client selected.
+Use the form's JSON configuration when provided. It includes the project folder, task, mode, language, implementer, reviewer and optional tester. The reviewer and tester objects contain a client ID, its startup argument array and either a `skill` path or inline `skillText`. When invoked in a Herdr session without the form, use the role assignments from the user's request and the sibling skill files linked below. If the user wants a different implementer from the active client, start the run from the form with that client selected.
+
+Apply `developerSkill` when included in the run configuration. Otherwise read and apply the [developer skill](../herdr-developer/SKILL.md). Include the helper's inline `skillText` in its startup prompt. If the configuration gives a file path instead, read it and include its guidance. For a run without the form, use the [reviewer skill](../herdr-reviewer/SKILL.md) for review and the [tester skill](../herdr-tester/SKILL.md) for testing. Apply the sequence below when coordinating the roles.
 
 - `review-first` — Have the reviewer inspect the requested code or existing changes before making any edits. Check the findings and fix the ones supported by evidence and within scope.
 - `implement-first` — Implement the task, have the reviewer inspect the resulting changes, then address confirmed findings.
@@ -20,6 +22,8 @@ Preserve unrelated changes in the shared project. Ask the reviewer for concrete 
 ## Launch and hand off
 
 Use `hc --skill` for current Herdr Core behavior. Check `HC_TERMINAL_ID` for your lead terminal address. When running outside Herdr, use **+ → Orchestration** to start a lead in the project.
+
+When the configuration has a `server` field, you are already running on that server. Run project commands and launch all helpers through that server's local `hc` in the configured folder. Use the terminal addresses returned by that core. The `server` value is a label for the run.
 
 For each helper, use `hc run --bg --json --name <unique-name> --cwd <folder> -- <argv...>`. Choose a short name containing the role and run identifier. Pass the configured argument array and startup prompt as literal arguments. Append the prompt using the client's syntax.
 

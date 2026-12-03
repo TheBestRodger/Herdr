@@ -40,6 +40,21 @@ export function localDeepSeekArgs(opts, replaceKey = false) {
     : ["bash", dir + "/deepseek.sh", language(), "", model, effort, permission];
 }
 
+export async function remoteDeepSeekArgs(opts) {
+  const dir = appHome() + "/mods/herdr-ru-en";
+  const [script, config] = await Promise.all([
+    readTextFile(dir + "/deepseek.sh"),
+    readTextFile(dir + "/deepseek-settings.json"),
+  ]);
+  if (!script || !config) throw new Error("DeepSeek launcher files");
+  return [
+    "bash", "-c", script.replace(/\r\n/g, "\n"), "deepseek", language(),
+    JSON.stringify(JSON.parse(config)), opts.model || "deepseek-flash[1m]",
+    opts.effort === "default" ? "" : opts.effort ?? "",
+    opts.permission === "default" ? "" : opts.permission ?? "",
+  ];
+}
+
 export function startAgent(agentOrId, replaceKey, cx) {
   const agent = typeof agentOrId === "string"
     ? agentPresets.find(item => item.id === agentOrId)
@@ -55,10 +70,6 @@ export function startAgent(agentOrId, replaceKey, cx) {
     }
 
     const opts = getAgentOptions("deepseek");
-    const model = opts.model || "deepseek-flash[1m]";
-    const effort = opts.effort && opts.effort !== "default" ? opts.effort : "";
-    const permission = opts.permission && opts.permission !== "default" ? opts.permission : "";
-
     const machine = project.space?.machine;
     if (machine) {
       cx.spawn(async () => {
@@ -72,13 +83,7 @@ export function startAgent(agentOrId, replaceKey, cx) {
             notify({ title: "DeepSeek · " + machine, body: tr("DeepSeek needs Claude Code and Bash or a DeepSeek launcher on this server.") });
             return;
           }
-          const dir = appHome() + "/mods/herdr-ru-en";
-          const [script, config] = await Promise.all([readTextFile(dir + "/deepseek.sh"), readTextFile(dir + "/deepseek-settings.json")]);
-          if (!script || !config) throw new Error("DeepSeek launcher files");
-          open([
-            "bash", "-c", script.replace(/\r\n/g, "\n"), "deepseek",
-            language(), JSON.stringify(JSON.parse(config)), model, effort, permission,
-          ]);
+          open(await remoteDeepSeekArgs(opts));
         } catch {
           notify({ title: "DeepSeek", body: tr("Could not check the remote agents.") });
         }

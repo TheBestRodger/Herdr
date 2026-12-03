@@ -1,9 +1,11 @@
 import { exec, readTextFile, window } from "herdr";
 
 export function sshTarget(value) {
-  const match = /^(?:([a-z0-9_][a-z0-9_.-]*)@)?([a-z0-9_][a-z0-9_.-]*|\[[a-f0-9:]+\])(?::([0-9]{1,5}))?$/i.exec(value);
+  if (typeof value !== "string") return null;
+  const address = value.replace(/^ssh:\/\//i, "");
+  const match = /^(?:([a-z0-9_][a-z0-9_.-]*)@)?([a-z0-9_][a-z0-9_.-]*|\[[a-f0-9:]+\])(?::([0-9]{1,5}))?$/i.exec(address);
   if (!match || (match[3] && (Number(match[3]) < 1 || Number(match[3]) > 65535))) return null;
-  return match[3] || match[2].startsWith("[") ? "ssh://" + value : value;
+  return match[3] || match[2].startsWith("[") ? "ssh://" + address : address;
 }
 
 function quote(value) {
@@ -23,6 +25,20 @@ export function sshShell(target, folder) {
     ? command(["sh", "-c", 'cd "$1" && exec "${SHELL:-/bin/sh}" -i', "sh", folder])
     : null;
   return [sshProgram(), "-t", "--", sshTarget(target), ...(remote ? [remote] : [])];
+}
+
+export function sshTerminalCommand(target, argv) {
+  const destination = sshTarget(target);
+  if (!destination) throw new Error("Invalid SSH address");
+  let remote = command(argv);
+  if (window()?.platform === "windows") {
+    // PowerShell 5 drops embedded double quotes when launching native programs.
+    // Decode on the server and give the program the SSH terminal as stdin.
+    const bytes = encodeURIComponent(remote + " </dev/tty\n")
+      .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    remote = "printf %s " + btoa(bytes) + " | base64 -d | sh";
+  }
+  return [sshProgram(), "-t", "--", destination, remote];
 }
 
 // For programmatic reads, SSH uses the user's normal config and known hosts.

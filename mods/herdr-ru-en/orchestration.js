@@ -1,13 +1,19 @@
 import { div } from "gpui-kit";
 import { Button, h_flex, Textarea, TextareaState, v_flex } from "gpui-base";
-import { appHome, closeOverlay, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
+import { appHome, closeOverlay, home, notify, openOverlay, readTextFile, run, shared, setShared, spaces, theme, window } from "herdr";
 import { buildAgentArgs, getAgentOptions } from "./agent-options.js";
 import { language, tr } from "./language.js";
-import { localDeepSeekArgs } from "./launchers.js";
+import { localDeepSeekArgs, remoteDeepSeekArgs } from "./launchers.js";
 import { agentPresets, inProject, openProjectTab, sshProject } from "./projects.js";
+import { sshTerminalCommand } from "./ssh.js";
 
 const preferencesKey = "herdr-customs.ru-en.orchestration";
-const skillPath = "/mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md";
+const skillNames = {
+  orchestration: "herdr-orchestration",
+  implement: "herdr-developer",
+  review: "herdr-reviewer",
+  test: "herdr-tester",
+};
 const agents = Object.fromEntries(agentPresets.map(agent => [agent.id, agent]));
 const modes = [
   { id: "review-first", label: "Review → Fix → Test" },
@@ -20,9 +26,9 @@ const permission = {
   claude: { implement: "acceptEdits", review: "plan", test: "default" },
 };
 
-function agentArgs(id, role) {
+function agentArgs(id, role, remote) {
   const opts = { ...getAgentOptions(id), permission: permission[id][role] };
-  if (id === "deepseek") return localDeepSeekArgs(opts);
+  if (id === "deepseek") return remote ? remoteDeepSeekArgs(opts) : localDeepSeekArgs(opts);
   if (id === "claude") return ["claude", "--permission-mode", opts.permission];
   return buildAgentArgs(id, opts);
 }
@@ -33,15 +39,36 @@ function withPrompt(id, argv, prompt) {
   return [...argv, "--", prompt];
 }
 
+function windowsLaunchArgs([command, ...args]) {
+  // Carry the arguments through Herdr's interactive PowerShell as a single safe token.
+  const bytes = encodeURIComponent(JSON.stringify({ command, args }))
+    .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
+    appHome() + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchData", btoa(bytes)];
+}
+
+// Plain SSH spaces have a local terminal. Host the lead in the server's own
+// Core so it can start helpers and the SSH tab can attach interactively.
+const attachSshLead = [
+  'if ! command -v hc >/dev/null 2>&1; then PATH="$HOME/.local/bin:$PATH"; export PATH; fi',
+  'if ! command -v hc >/dev/null 2>&1; then printf "%s\\n" "$2" >&2; exit 127; fi',
+  'folder="$1"; shift 2',
+  'name="orch-$(date +%s)-$$"',
+  'hc run --bg --no-parent --name "$name" --cwd "$folder" -- "$@" && exec hc attach "$name"',
+].join("; ");
+
 export function openOrchestration(cx) {
   inProject(cx, ({ space, folder }) => {
-    if (!folder || space?.machine || sshProject(space)) {
-      notify({ title: tr("Orchestration"), body: tr("Orchestration needs a local project folder.") });
+    const ssh = sshProject(space);
+    const projectFolder = ssh?.folder ?? folder;
+    if (!projectFolder) {
+      notify({ title: tr("Orchestration"), body: tr("Orchestration needs a project folder.") });
       return;
     }
     openOverlay({
       mod: "herdr-ru-en", kind: "dialog", width: 548, height: 414,
-      props: { part: "orchestration", space: space?.id, folder },
+      props: { part: "orchestration", space: space?.id, folder: projectFolder,
+        machine: space?.machine ?? null, target: ssh?.target ?? null },
     });
   });
 }
@@ -58,6 +85,9 @@ function chip(id, label, active, onClick) {
 export default class Orchestration {
   init(options) {
     this.project = options;
+    const { machine = null, target = null, folder } = options;
+    this.draftKey = preferencesKey + ".draft." + JSON.stringify([machine, target, folder]);
+    this.savedDraft = shared(this.draftKey) ?? "";
     const saved = shared(preferencesKey) ?? {};
     this.mode = modes.some(mode => mode.id === saved.mode) ? saved.mode : modes[0].id;
     this.roles = {
@@ -65,19 +95,27 @@ export default class Orchestration {
       review: Object.hasOwn(agents, saved.review) ? saved.review : "agy",
       test: saved.test === "" || Object.hasOwn(agents, saved.test) ? saved.test : "codex",
     };
-    this.task = TextareaState.new({ placeholder: tr("Describe the task, files in scope, and how to verify the result."), rows: 4 });
+    this.task = TextareaState.new({ placeholder: tr("Describe the task, files in scope, and how to verify the result."),
+      value: this.savedDraft, rows: 4 });
     this.task.on("change", (_event, task) => task.notify());
     this.task.focus();
   }
 
   close() {
     this.closed = true;
+    this.saveDraft(this.task.value());
     this.task.release();
   }
 
+  saveDraft(task) {
+    if (task === this.savedDraft) return;
+    setShared(this.draftKey, task);
+    this.savedDraft = task;
+  }
+
   launch(cx) {
-    const task = this.task.value().trim();
-    if (!task || this.launching) return;
+    const task = this.task.value();
+    if (!task.trim() || this.launching) return;
     const roles = { ...this.roles };
     const mode = this.mode;
     this.launching = true;
@@ -86,33 +124,62 @@ export default class Orchestration {
 
     cx.spawn(async taskCx => {
       try {
-        const path = appHome() + skillPath;
-        const skill = await readTextFile(path);
         if (this.closed) return;
-        if (!skill) {
-          this.error = tr("The orchestration skill is missing. Run the layout installer again.");
+        this.saveDraft(task);
+        const { implement, review, test } = roles;
+        const { folder, overlay, machine = null, target = null } = this.project;
+        const server = machine ?? target;
+        const remote = Boolean(server);
+        const required = ["orchestration", "implement", "review", ...(test ? ["test"] : [])];
+        const skillsRoot = appHome() + "/mods/herdr-ru-en/skills/";
+        const skills = Object.fromEntries(required.map(role => [role, skillsRoot + skillNames[role] + "/SKILL.md"]));
+        const content = Object.fromEntries(await Promise.all(required.map(async role =>
+          [role, (await readTextFile(skills[role]))?.trim()])));
+        if (this.closed) return;
+        const missing = required.filter(role => !content[role]);
+        if (missing.length) {
+          this.error = tr("Run the layout installer to restore these skills.") + " " + missing.map(role => skillNames[role]).join(", ");
           return;
         }
-        const { folder, overlay } = this.project;
+        const helper = async (id, role) => ({
+          id, argv: await agentArgs(id, role, remote),
+          ...(remote ? { skillText: content[role] } : { skill: skills[role] }),
+        });
+        const [lead, reviewer, tester] = await Promise.all([
+          agentArgs(implement, "implement", remote),
+          helper(review, "review"),
+          test ? helper(test, "test") : null,
+        ]);
+        if (this.closed) return;
         const space = spaces().find(space => space.id === this.project.space);
-        if (this.project.space && !space) {
+        const ssh = sshProject(space);
+        if (this.project.space && (!space || (space.machine ?? null) !== machine ||
+            (ssh?.target ?? null) !== target || (ssh && ssh.folder !== folder))) {
           this.error = tr("The project is no longer open.");
           return;
         }
-        const { implement, review, test } = roles;
-        const helper = (id, role) => ({ id, argv: agentArgs(id, role) });
         const plan = {
-          mode, task, folder, language: language(), implementer: implement,
-          reviewer: helper(review, "review"),
-          tester: test ? helper(test, "test") : null,
+          mode, task, folder, language: language(), implementer: implement, reviewer, tester,
+          ...(remote ? { server, orchestrationSkill: content.orchestration, developerSkill: content.implement } : {}),
         };
-        const prompt = "Read the Herdr orchestration skill at " + JSON.stringify(path) +
-          " and carry it out as the implementer and coordinator. Use the role assignments from this form. " +
+        const instruction = remote
+          ? "You are running on the project server. Apply orchestrationSkill and developerSkill from the run configuration. " +
+            "Run all roles and project operations on this server in the specified folder. The server label is for display. "
+          : "Read the Herdr orchestration skill at " + JSON.stringify(skills.orchestration) +
+          " and the developer skill at " + JSON.stringify(skills.implement) +
+          " before acting as the implementer and coordinator. ";
+        const prompt = instruction + "Use the role assignments from this form. " +
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
-        openProjectTab({ space, folder }, {
-          name: tr("Orchestration") + " · " + agents[implement].name,
-          argv: withPrompt(implement, agentArgs(implement, "implement"), prompt),
-        });
+        const name = tr("Orchestration") + " · " + agents[implement].name;
+        const argv = withPrompt(implement, lead, prompt);
+        if (target) {
+          const missingCore = tr("Install Herdr Core (hc) on the SSH server to run orchestration.");
+          run("tab.new", { space: space.id, folder: home(), name,
+            argv: sshTerminalCommand(target, ["sh", "-c", attachSshLead, "sh", folder, missingCore, ...argv]) });
+        } else {
+          openProjectTab({ space, folder }, { name,
+            argv: !remote && window()?.platform === "windows" ? windowsLaunchArgs(argv) : argv });
+        }
         setShared(preferencesKey, { mode, ...roles });
         closeOverlay(overlay);
       } catch (error) {
@@ -128,7 +195,8 @@ export default class Orchestration {
     const t = theme();
     const choices = role === "test" ? [...agentPresets, { id: "", name: tr("No tester") }] : agentPresets;
     return h_flex().flex_none().items_center().gap(6)
-      .child(div().w(102).flex_none().text_size(12).font_medium().text_color(t.muted).child(tr(label)))
+      .child(div().w(102).flex_none().text_size(12).font_medium().text_color(t.muted)
+        .tooltip(skillNames[role]).child(tr(label)))
       .children(choices.map(({ id, name }) => chip(role + "-" + id, name, this.roles[role] === id,
         (_e, cx) => { this.roles[role] = id; cx.notify(); })));
   }
@@ -136,10 +204,11 @@ export default class Orchestration {
   render() {
     const t = theme();
     const ready = Boolean(this.task.value().trim()) && !this.launching;
+    const location = [this.project.machine ?? this.project.target, this.project.folder].filter(Boolean).join(" · ");
     return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground)
       .child(v_flex().flex_1().min_h(0).overflow_y_scroll().p(16).gap(10)
         .child(div().text_size(18).font_medium().child(tr("Orchestration")))
-        .child(div().truncate().text_size(11).text_color(t.muted).tooltip(this.project.folder ?? "").child(this.project.folder ?? ""))
+        .child(div().truncate().text_size(11).text_color(t.muted).tooltip(location).child(location))
         .child(h_flex().flex_none().gap(6).children(modes.map(({ id, label }) => chip(id, tr(label), this.mode === id,
           (_e, cx) => { this.mode = id; cx.notify(); }))))
         .child(this.roleRow("implement", "Implementer"))
