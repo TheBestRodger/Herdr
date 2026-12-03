@@ -1,7 +1,9 @@
 import { div } from "gpui-kit";
 import { Button, h_flex, Textarea, TextareaState, v_flex } from "gpui-base";
 import { appHome, closeOverlay, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
-import { buildAgentArgs, getAgentOptions } from "./agent-options.js";
+import {
+  AGENT_SCHEMAS, agentOptionLabels, buildAgentArgs, defaultAgentOptions, getAgentOptions, normalizeAgentOptions,
+} from "./agent-options.js";
 import { language, tr } from "./language.js";
 import { localDeepSeekArgs, remoteDeepSeekArgs } from "./launchers.js";
 import {
@@ -22,18 +24,48 @@ const modes = [
   { id: "review-first", label: "Review → Fix → Test" },
   { id: "implement-first", label: "Implement → Review → Test" },
 ];
-const permission = {
+const roleKeys = ["implement", "review", "test"];
+const defaultPermission = {
   codex: { implement: "workspace", review: "read-only", test: "workspace" },
   agy: { implement: "accept-edits", review: "plan", test: "default" },
   deepseek: { implement: "acceptEdits", review: "plan", test: "default" },
   claude: { implement: "acceptEdits", review: "plan", test: "default" },
 };
 
-function agentArgs(id, role, { remote, ssh }) {
-  const opts = { ...getAgentOptions(id), permission: permission[id][role] };
-  if (id === "deepseek") return remote ? remoteDeepSeekArgs(opts) : localDeepSeekArgs(opts);
-  if (id === "claude") return ["claude", "--permission-mode", opts.permission];
-  return buildAgentArgs(id, opts, { ssh });
+function roleDefaults(role, agentId) {
+  const base = defaultAgentOptions(agentId);
+  return normalizeAgentOptions(agentId, { permission: defaultPermission[agentId]?.[role] }, base);
+}
+
+function initialRoleOptions(role, agentId) {
+  const globalOpts = getAgentOptions(agentId);
+  return normalizeAgentOptions(agentId, { permission: defaultPermission[agentId]?.[role] }, globalOpts);
+}
+
+function loadRoleOptions(savedOptions) {
+  const result = { implement: {}, review: {}, test: {} };
+  if (!savedOptions || typeof savedOptions !== "object") return result;
+  for (const role of roleKeys) {
+    const byAgent = savedOptions[role];
+    if (!byAgent || typeof byAgent !== "object") continue;
+    for (const agentId of Object.keys(agents)) {
+      const raw = byAgent[agentId];
+      if (!raw || typeof raw !== "object") continue;
+      result[role][agentId] = normalizeAgentOptions(agentId, raw, initialRoleOptions(role, agentId));
+    }
+  }
+  return result;
+}
+
+function agentArgs(id, opts, { remote, ssh }) {
+  const resolved = normalizeAgentOptions(id, opts);
+  if (id === "deepseek") return remote ? remoteDeepSeekArgs(resolved) : localDeepSeekArgs(resolved);
+  return buildAgentArgs(id, resolved, { ssh });
+}
+
+function previewArgs(id, opts, { ssh }) {
+  const args = buildAgentArgs(id, normalizeAgentOptions(id, opts), { ssh }) ?? [];
+  return id === "deepseek" ? ["deepseek", ...args].join(" ") : args.join(" ");
 }
 
 export function openOrchestration(cx) {
@@ -46,7 +78,7 @@ export function openOrchestration(cx) {
       return;
     }
     openOverlay({
-      mod: "herdr-ru-en", kind: "dialog", width: 548, height: 414,
+      mod: "herdr-ru-en", kind: "dialog", width: 660, height: 560,
       props: { part: "orchestration", space: space?.id, folder: projectFolder,
         machine: space?.machine ?? null, target: ssh?.target ?? null },
     });
@@ -75,6 +107,9 @@ export default class Orchestration {
       review: Object.hasOwn(agents, saved.review) ? saved.review : "agy",
       test: saved.test === "" || Object.hasOwn(agents, saved.test) ? saved.test : "codex",
     };
+    this.roleOptions = loadRoleOptions(saved.options);
+    this.expandedRole = null;
+    this.preferencesDirty = false;
     this.task = TextareaState.new({ placeholder: tr("Describe the task, files in scope, and how to verify the result."),
       value: this.savedDraft, rows: 4 });
     this.task.on("change", (_event, task) => task.notify());
@@ -84,6 +119,7 @@ export default class Orchestration {
   close() {
     this.closed = true;
     this.saveDraft(this.task.value());
+    this.savePreferences();
     this.task.release();
   }
 
@@ -93,11 +129,85 @@ export default class Orchestration {
     this.savedDraft = task;
   }
 
+  serializedOptions() {
+    const options = {};
+    for (const role of roleKeys) {
+      if (Object.keys(this.roleOptions[role]).length) {
+        options[role] = Object.fromEntries(
+          Object.entries(this.roleOptions[role]).map(([id, opts]) => [id, { ...opts }]),
+        );
+      }
+    }
+    return options;
+  }
+
+  savePreferences(force = false, mode = this.mode, roles = this.roles, options = this.serializedOptions()) {
+    if (!force && !this.preferencesDirty) return;
+    setShared(preferencesKey, { mode, ...roles, options });
+    this.preferencesDirty = false;
+  }
+
+  optionsFor(role, agentId) {
+    if (!agentId) return null;
+    const saved = this.roleOptions[role]?.[agentId];
+    return normalizeAgentOptions(agentId, saved, initialRoleOptions(role, agentId));
+  }
+
+  hasCustomRoleOptions(role, agentId) {
+    if (!agentId) return false;
+    const cur = this.optionsFor(role, agentId);
+    const def = roleDefaults(role, agentId);
+    return cur.model !== def.model || cur.effort !== def.effort || cur.permission !== def.permission;
+  }
+
+  selectRoleAgent(role, agentId, cx) {
+    if (this.roles[role] === agentId) return;
+    this.roles[role] = agentId;
+    if (!agentId && this.expandedRole === role) this.expandedRole = null;
+    this.preferencesDirty = true;
+    cx.notify();
+  }
+
+  toggleRole(role, cx) {
+    this.expandedRole = this.expandedRole === role ? null : role;
+    cx.notify();
+  }
+
+  setRoleOption(role, agentId, field, value, cx) {
+    const cur = this.optionsFor(role, agentId);
+    if (!cur || cur[field] === value) return;
+    this.roleOptions[role][agentId] = normalizeAgentOptions(
+      agentId,
+      { ...cur, [field]: value },
+      roleDefaults(role, agentId),
+    );
+    this.preferencesDirty = true;
+    cx.notify();
+  }
+
+  resetRoleOptions(role, agentId, cx) {
+    const def = roleDefaults(role, agentId);
+    const init = initialRoleOptions(role, agentId);
+    if (def.model === init.model && def.effort === init.effort && def.permission === init.permission) {
+      delete this.roleOptions[role][agentId];
+    } else {
+      this.roleOptions[role][agentId] = def;
+    }
+    this.preferencesDirty = true;
+    cx.notify();
+  }
+
   launch(cx) {
     const task = this.task.value();
     if (!task.trim() || this.launching) return;
     const roles = { ...this.roles };
     const mode = this.mode;
+    const savedOptionsSnapshot = this.serializedOptions();
+    const roleOpts = {
+      implement: this.optionsFor("implement", roles.implement),
+      review: this.optionsFor("review", roles.review),
+      test: roles.test ? this.optionsFor("test", roles.test) : null,
+    };
     this.launching = true;
     this.error = "";
     cx.notify();
@@ -122,11 +232,11 @@ export default class Orchestration {
           return;
         }
         const helper = async (id, role) => ({
-          id, argv: await agentArgs(id, role, launchMode),
+          id, argv: await agentArgs(id, roleOpts[role], launchMode),
           ...(remote ? { skillText: content[role] } : { skill: skills[role] }),
         });
         const [lead, reviewer, tester] = await Promise.all([
-          agentArgs(implement, "implement", launchMode),
+          agentArgs(implement, roleOpts.implement, launchMode),
           helper(review, "review"),
           test ? helper(test, "test") : null,
         ]);
@@ -160,7 +270,7 @@ export default class Orchestration {
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
         const name = tr("Orchestration") + " · " + agents[implement].name;
         openProjectTab({ space, folder: cwd }, { name, argv: agentLaunchArgs(implement, lead, prompt, { local: !remote }) });
-        setShared(preferencesKey, { mode, ...roles });
+        this.savePreferences(true, mode, roles, savedOptionsSnapshot);
         closeOverlay(overlay);
       } catch (error) {
         this.error = String(error);
@@ -171,14 +281,90 @@ export default class Orchestration {
     });
   }
 
-  roleRow(role, label) {
+  optionGroup(role, agentId, title, items, field, opts) {
     const t = theme();
+    return v_flex().flex_none().gap(5)
+      .child(div().text_size(11).font_medium().text_color(t.muted).child(tr(title)))
+      .child(h_flex().flex_wrap().gap(5)
+        .children(items.map(item => {
+          const active = opts[field] === item.id;
+          const danger = Boolean(item.danger);
+          const activeBg = danger ? t.ansi1 + "28" : t.selected;
+          const activeBorder = danger ? t.ansi1 : t.accent;
+          const activeFg = danger ? t.ansi1 : t.foreground;
+          return Button.new(`orch-${role}-${agentId}-${field}-${item.id}`).tab_index(0)
+            .h(25).px(8).flex_none().items_center().justify_center().rounded(6).border_1()
+            .border_color(active ? activeBorder : t.border)
+            .bg(active ? activeBg : t.surface)
+            .text_size(11.5).text_color(active ? activeFg : t.muted).cursor_pointer()
+            .hover(s => s.bg(active ? activeBg : t.hover).text_color(danger ? t.ansi1 : t.foreground))
+            .on_click((_e, cx) => this.setRoleOption(role, agentId, field, item.id, cx))
+            .child(tr(item.label));
+        })));
+  }
+
+  roleSection(role, label) {
+    const t = theme();
+    const agentId = this.roles[role];
     const choices = role === "test" ? [...agentPresets, { id: "", name: tr("No tester") }] : agentPresets;
-    return h_flex().flex_none().items_center().gap(6)
-      .child(div().w(102).flex_none().text_size(12).font_medium().text_color(t.muted)
-        .tooltip(skillNames[role]).child(tr(label)))
-      .children(choices.map(({ id, name }) => chip(role + "-" + id, name, this.roles[role] === id,
-        (_e, cx) => { this.roles[role] = id; cx.notify(); })));
+    const expanded = Boolean(agentId) && this.expandedRole === role;
+    const schema = agentId ? AGENT_SCHEMAS[agentId] : null;
+    const opts = agentId ? this.optionsFor(role, agentId) : null;
+    const labels = agentId ? agentOptionLabels(agentId, opts) : null;
+    const defaults = agentId ? roleDefaults(role, agentId) : null;
+    const custom = agentId ? this.hasCustomRoleOptions(role, agentId) : false;
+    const ssh = Boolean(this.project.target);
+    const preview = agentId ? previewArgs(agentId, opts, { ssh }) : "";
+
+    const summaryPill = (caption, value, { accent = false, danger = false } = {}) =>
+      h_flex().h(22).px(7).gap(4).flex_none().items_center().rounded(5).border_1()
+        .border_color(danger ? t.ansi1 : accent ? t.accent : t.border)
+        .bg(danger ? t.ansi1 + "22" : accent ? t.selected : t.surface)
+        .text_size(11)
+        .child(div().text_color(danger ? t.ansi1 : t.dim).child(caption + ":"))
+        .child(div().font_medium().text_color(danger ? t.ansi1 : t.foreground).child(value));
+
+    return v_flex().flex_none().p(10).gap(7).rounded(8).border_1()
+      .border_color(expanded ? t.accent : t.border).bg(t.raised)
+      .child(h_flex().flex_none().items_center().gap(6)
+        .child(div().w(96).flex_none().text_size(12).font_medium().text_color(t.muted)
+          .tooltip(skillNames[role]).child(tr(label)))
+        .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6)
+          .children(choices.map(({ id, name }) => chip(role + "-" + id, name, agentId === id,
+            (_e, cx) => this.selectRoleAgent(role, id, cx))))))
+      .when(Boolean(agentId && schema && labels), el => el.child(
+        Button.new(`orch-toggle-${role}`).tab_index(0).w_full().px(4).py(3).rounded(6)
+          .flex().items_center().gap(6).cursor_pointer().hover(s => s.bg(t.hover))
+          .tooltip(tr("Configure model, reasoning and permissions"))
+          .accessibility_label(`${tr(label)} · ${tr("Configure model, reasoning and permissions")}`)
+          .on_click((_e, cx) => this.toggleRole(role, cx))
+          .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(5)
+            .child(summaryPill(tr("Model"), tr(labels.model.label), { accent: opts.model !== defaults.model }))
+            .child(summaryPill(tr("Reasoning"), tr(labels.effort.label), { accent: opts.effort !== defaults.effort }))
+            .child(summaryPill(tr("Permissions"), tr(labels.permission.label), {
+              accent: opts.permission !== defaults.permission,
+              danger: Boolean(labels.permission.danger),
+            })))
+          .child(div().flex_none().px(3).text_size(11).text_color(expanded ? t.accent : t.dim)
+            .child(expanded ? "▴" : "▾")),
+      ))
+      .when(expanded && Boolean(schema), el => el.child(
+        v_flex().flex_none().pt(8).gap(9).border_t(1).border_color(t.border)
+          .child(this.optionGroup(role, agentId, "Model", schema.models, "model", opts))
+          .child(this.optionGroup(role, agentId, "Reasoning effort", schema.efforts, "effort", opts))
+          .child(this.optionGroup(role, agentId, "Permissions", schema.permissions, "permission", opts))
+          .child(h_flex().flex_none().items_center().gap(8).pt(2)
+            .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim)
+              .tooltip(preview).child(preview))
+            .when(custom, el => el.child(
+              Button.new(`orch-reset-${role}`).tab_index(0).h(22).px(8).flex_none()
+                .items_center().justify_center().rounded(5).border_1().border_color(t.border)
+                .bg(t.surface).text_size(11).text_color(t.muted).cursor_pointer()
+                .hover(s => s.bg(t.hover).text_color(t.foreground))
+                .on_click((_e, cx) => this.resetRoleOptions(role, agentId, cx))
+                .child(tr("Reset")),
+            ))),
+      ));
   }
 
   render() {
@@ -186,14 +372,14 @@ export default class Orchestration {
     const ready = Boolean(this.task.value().trim()) && !this.launching;
     const location = [this.project.machine ?? this.project.target, this.project.folder].filter(Boolean).join(" · ");
     return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground)
-      .child(v_flex().flex_1().min_h(0).overflow_y_scroll().p(16).gap(10)
+      .child(v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(10)
         .child(div().text_size(18).font_medium().child(tr("Orchestration")))
         .child(div().truncate().text_size(11).text_color(t.muted).tooltip(location).child(location))
-        .child(h_flex().flex_none().gap(6).children(modes.map(({ id, label }) => chip(id, tr(label), this.mode === id,
-          (_e, cx) => { this.mode = id; cx.notify(); }))))
-        .child(this.roleRow("implement", "Implementer"))
-        .child(this.roleRow("review", "Reviewer"))
-        .child(this.roleRow("test", "Tester"))
+        .child(h_flex().flex_none().flex_wrap().gap(6).children(modes.map(({ id, label }) => chip(id, tr(label), this.mode === id,
+          (_e, cx) => { if (this.mode === id) return; this.mode = id; this.preferencesDirty = true; cx.notify(); }))))
+        .child(this.roleSection("implement", "Implementer"))
+        .child(this.roleSection("review", "Reviewer"))
+        .child(this.roleSection("test", "Tester"))
         .child(div().text_size(12).font_medium().child(tr("Task")))
         .child(Textarea.new(this.task).w_full().h(90).px(9).py(7).flex_none()
           .rounded(6).border_1().border_color(t.input).bg(t.surface).text_size(13).accessibility_label(tr("Task")))

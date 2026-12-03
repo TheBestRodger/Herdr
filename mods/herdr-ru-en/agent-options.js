@@ -6,7 +6,7 @@ import { startAgent } from "./launchers.js";
 
 const OPTIONS_KEY = "herdr-customs.ru-en.agent-options";
 
-export const CONFIGURABLE_AGENTS = new Set(["agy", "deepseek", "codex"]);
+export const CONFIGURABLE_AGENTS = new Set(["agy", "deepseek", "codex", "claude"]);
 
 export const AGENT_SCHEMAS = {
   agy: {
@@ -87,6 +87,31 @@ export const AGENT_SCHEMAS = {
       { id: "full", label: "Full access", danger: true },
     ],
   },
+  claude: {
+    name: "Claude",
+    models: [
+      { id: "default", label: "Default" },
+      { id: "opus", label: "Opus" },
+      { id: "sonnet", label: "Sonnet" },
+      { id: "haiku", label: "Haiku" },
+      { id: "fable", label: "Fable" },
+    ],
+    efforts: [
+      { id: "default", label: "Default" },
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium" },
+      { id: "high", label: "High" },
+      { id: "xhigh", label: "XHigh" },
+      { id: "max", label: "Max" },
+    ],
+    permissions: [
+      { id: "default", label: "Standard" },
+      { id: "plan", label: "Plan only" },
+      { id: "acceptEdits", label: "Accept edits" },
+      { id: "auto", label: "Auto" },
+      { id: "full", label: "Full access", danger: true },
+    ],
+  },
 };
 
 export function defaultAgentOptions(agentId) {
@@ -99,27 +124,47 @@ export function defaultAgentOptions(agentId) {
   };
 }
 
-export function getAgentOptions(agentId) {
+export function normalizeAgentOptions(agentId, raw, fallback = defaultAgentOptions(agentId)) {
   const defaults = defaultAgentOptions(agentId);
   const schema = AGENT_SCHEMAS[agentId];
   if (!schema) return defaults;
+  const valid = (list, val, fb) => list.some(item => item.id === val) ? val : fb;
+  const base = {
+    model: valid(schema.models, fallback?.model, defaults.model),
+    effort: valid(schema.efforts, fallback?.effort, defaults.effort),
+    permission: valid(schema.permissions, fallback?.permission, defaults.permission),
+  };
+  if (!raw || typeof raw !== "object") return base;
+  return {
+    model: valid(schema.models, raw.model, base.model),
+    effort: valid(schema.efforts, raw.effort, base.effort),
+    permission: valid(schema.permissions, raw.permission, base.permission),
+  };
+}
+
+export function getAgentOptions(agentId) {
   const all = shared(OPTIONS_KEY);
   const saved = all && typeof all === "object" ? all[agentId] : null;
-  if (!saved || typeof saved !== "object") return defaults;
-  const valid = (list, val, fallback) => list.some(item => item.id === val) ? val : fallback;
-  return {
-    model: valid(schema.models, saved.model, defaults.model),
-    effort: valid(schema.efforts, saved.effort, defaults.effort),
-    permission: valid(schema.permissions, saved.permission, defaults.permission),
-  };
+  return normalizeAgentOptions(agentId, saved);
 }
 
 export function setAgentOptions(agentId, patch) {
   const all = shared(OPTIONS_KEY);
   const base = all && typeof all === "object" ? all : {};
-  const next = { ...getAgentOptions(agentId), ...patch };
+  const next = normalizeAgentOptions(agentId, patch, getAgentOptions(agentId));
   setShared(OPTIONS_KEY, { ...base, [agentId]: next });
   return next;
+}
+
+export function agentOptionLabels(agentId, opts = getAgentOptions(agentId)) {
+  const schema = AGENT_SCHEMAS[agentId];
+  if (!schema) return null;
+  const normalized = normalizeAgentOptions(agentId, opts);
+  return {
+    model: schema.models.find(x => x.id === normalized.model) ?? schema.models[0],
+    effort: schema.efforts.find(x => x.id === normalized.effort) ?? schema.efforts[0],
+    permission: schema.permissions.find(x => x.id === normalized.permission) ?? schema.permissions[0],
+  };
 }
 
 export function hasCustomOptions(agentId) {
@@ -190,6 +235,15 @@ export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh =
 
   if (agentId === "deepseek") {
     const args = ["--model", opts.model || "deepseek-flash[1m]"];
+    if (opts.effort && opts.effort !== "default") args.push("--effort", opts.effort);
+    if (opts.permission === "full") args.push("--dangerously-skip-permissions");
+    else if (opts.permission && opts.permission !== "default") args.push("--permission-mode", opts.permission);
+    return args;
+  }
+
+  if (agentId === "claude") {
+    const args = ["claude"];
+    if (opts.model && opts.model !== "default") args.push("--model", opts.model);
     if (opts.effort && opts.effort !== "default") args.push("--effort", opts.effort);
     if (opts.permission === "full") args.push("--dangerously-skip-permissions");
     else if (opts.permission && opts.permission !== "default") args.push("--permission-mode", opts.permission);
