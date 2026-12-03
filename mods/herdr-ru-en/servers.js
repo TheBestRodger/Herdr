@@ -4,12 +4,73 @@ import { checking, closeOverlay, home, machines, openOverlay, props, readTextFil
 import { tr } from "./language.js";
 import { openServerFolder } from "./projects.js";
 import { projectExec, sshLocation, sshShell, sshTarget } from "./ssh.js";
+import { listDirectories } from "./directory-list.js";
 
 export function chooseServer() {
   openOverlay({ mod: "herdr-ru-en", kind: "dialog", width: 510, height: 420, props: { part: "servers" } });
 }
 
-function savedHosts(config) {
+function splitTokens(text) {
+  const out = [];
+  for (const match of text.matchAll(/"([^"]*)"|(\S+)/g)) {
+    out.push(match[1] ?? match[2]);
+  }
+  return out;
+}
+
+function globToRegExp(pattern) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp("^" + escaped + "$", "i");
+}
+
+async function resolveIncludePaths(pattern, sshDir) {
+  const expanded = pattern.startsWith("~/")
+    ? home() + "/" + pattern.slice(2)
+    : (/^([A-Za-z]:[\\/]|\/)/.test(pattern) ? pattern : sshDir + "/" + pattern);
+  const normalized = expanded.replace(/\\/g, "/");
+  if (!/[*?]/.test(normalized)) return [normalized];
+  const slash = normalized.lastIndexOf("/");
+  const dir = slash >= 0 ? normalized.slice(0, slash) || "/" : sshDir;
+  const basePattern = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  if (/[*?]/.test(dir)) return [];
+  try {
+    const [group] = await listDirectories([""], { cwd: dir, on: null });
+    const re = globToRegExp(basePattern);
+    return (group?.entries ?? [])
+      .filter(entry => !entry.dir && re.test(entry.name))
+      .map(entry => dir.replace(/\/+$/, "") + "/" + entry.name)
+      .sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
+
+async function readSshConfigTree(filePath, sshDir, seen = new Set(), depth = 0) {
+  const key = filePath.replace(/\\/g, "/").toLowerCase();
+  if (depth > 3 || seen.has(key)) return "";
+  seen.add(key);
+  const text = await readTextFile(filePath).catch(() => null);
+  if (!text) return "";
+  const chunks = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.split("#", 1)[0].trim();
+    const include = /^Include(?:\s*=\s*|\s+)(.+)$/i.exec(line);
+    if (include) {
+      for (const pattern of splitTokens(include[1])) {
+        const files = await resolveIncludePaths(pattern, sshDir);
+        for (const file of files) {
+          const nested = await readSshConfigTree(file, sshDir, seen, depth + 1);
+          if (nested) chunks.push(nested);
+        }
+      }
+      continue;
+    }
+    chunks.push(raw);
+  }
+  return chunks.join("\n");
+}
+
+export function savedHosts(config) {
   const hosts = new Map();
   let names = [];
   for (const raw of (config || "").split(/\r?\n/)) {
@@ -18,7 +79,7 @@ function savedHosts(config) {
     if (!entry) continue;
     const key = entry[1].toLowerCase();
     if (key === "host") {
-      names = entry[2].trim().split(/\s+/).map(s => s.replace(/^"|"$/g, "")).filter(sshTarget);
+      names = splitTokens(entry[2].trim()).filter(sshTarget);
       for (const name of names) if (!hosts.has(name)) hosts.set(name, "");
     } else if (key === "match") names = [];
     else for (const name of names) if (!hosts.get(name)) hosts.set(name, entry[2].trim());
@@ -70,6 +131,7 @@ function button(id, caption, action, enabled = true) {
 
 export default class Servers {
   init(_options, cx) {
+    this.closed = false;
     this.hosts = [];
     this.search = InputState.new({ placeholder: tr("Server") + " / user@host" });
     this.search.on("change", (_event, task) => task.notify());
@@ -79,10 +141,21 @@ export default class Servers {
     this.search.focus();
     if (checking()) return;
     cx.spawn(async task => {
-      const config = await readTextFile(home() + "/.ssh/config").catch(() => null);
+      const sshDir = home() + "/.ssh";
+      const config = await readSshConfigTree(sshDir + "/config", sshDir);
+      if (this.closed) return;
       this.hosts = savedHosts(config);
       task.notify();
     });
+  }
+
+  close() {
+    this.closed = true;
+    this.request = null;
+    this.search?.release();
+    this.search = null;
+    this.address?.release();
+    this.address = null;
   }
 
   chooseTyped(cx) {
@@ -110,13 +183,13 @@ export default class Servers {
     cx.spawn(async task => {
       try {
         const list = await serverFolders(server, folder);
-        if (this.request !== request) return;
+        if (this.closed || this.request !== request) return;
         this.list = list;
         this.address.set_value(list.path);
       } catch (error) {
-        if (this.request === request) this.error = error.message || String(error);
+        if (!this.closed && this.request === request) this.error = error.message || String(error);
       } finally {
-        if (this.request === request) {
+        if (!this.closed && this.request === request) {
           this.loading = false;
           task.notify();
         }

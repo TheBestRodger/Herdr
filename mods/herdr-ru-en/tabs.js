@@ -41,6 +41,10 @@ export default class Tabs {
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
   }
 
+  close() {
+    this.scroll?.release();
+  }
+
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
   // small events per gesture: a short swipe or one smoothed notch (about
   // 25 px) switches one tab, a longer swipe keeps going a tab per 60 px, at
@@ -106,8 +110,13 @@ export default class Tabs {
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
+    const leads = new Map();
+    for (const pane of panes()) {
+      const first = leads.get(pane.tab);
+      if (!first || (!first.program?.agent && pane.program?.agent)) leads.set(pane.tab, pane);
+    }
     const item = (c, i) => {
-      const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
+      const lead = leads.get(c.id);
       const program = lead?.program;
       const deepseek = isDeepSeek({ tab: c, pane: lead });
       const name = label(c, lead);

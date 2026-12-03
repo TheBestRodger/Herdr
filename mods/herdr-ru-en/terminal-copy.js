@@ -14,12 +14,10 @@ export function activeTerminalAddress(address) {
 export function terminalSelection(address) {
   const f = focused();
   if (address) {
-    if ((f?.shown === address || f?.terminal === address) && f.selection) return f.selection;
+    if (f && (f.shown === address || (!f.shown && f.terminal === address))) return f.selection ?? null;
     return terminals().find(t => t.address === address)?.selection ?? null;
   }
-  if (f?.selection) return f.selection;
-  const target = f?.shown || f?.terminal;
-  return target ? (terminals().find(t => t.address === target)?.selection ?? null) : null;
+  return f?.selection ?? null;
 }
 
 export function normalizeSelection(sel) {

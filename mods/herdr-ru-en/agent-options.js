@@ -1,7 +1,8 @@
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { closeOverlay, shared, setShared, theme } from "herdr";
+import { closeOverlay, props, shared, setShared, theme } from "herdr";
 import { tr } from "./language.js";
+import { activeSpace, sshProject } from "./projects.js";
 import { startAgent } from "./launchers.js";
 
 const OPTIONS_KEY = "herdr-customs.ru-en.agent-options";
@@ -117,8 +118,13 @@ export const AGENT_SCHEMAS = {
 };
 
 export function agentEffortsForModel(agentId, modelId) {
-  const { models, efforts } = AGENT_SCHEMAS[agentId];
+  const schema = AGENT_SCHEMAS[agentId];
+  if (!schema) return [];
+  const { models, efforts } = schema;
   const model = models.find(item => item.id === modelId);
+  if (Array.isArray(model?.efforts)) {
+    return efforts.filter(item => item.id === "default" || model.efforts.includes(item.id));
+  }
   return model?.supportsUltra === false ? efforts.filter(item => item.id !== "ultra") : efforts;
 }
 
@@ -211,20 +217,22 @@ function resolveAgyModel(modelId, effort) {
   return `${modelId}-${entry.efforts[entry.efforts.length - 1]}`;
 }
 
-export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh = false } = {}) {
+export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh = false, run } = {}) {
   if (agentId === "agy") {
-    const args = ["agy"];
-    const resolvedModel = resolveAgyModel(opts.model, opts.effort);
+    const { model, effort, permission } = normalizeAgentOptions(agentId, opts);
+    const args = [...(run ?? ["agy"])];
+    const resolvedModel = resolveAgyModel(model, effort);
     if (resolvedModel) args.push("--model", resolvedModel);
-    if (opts.effort && opts.effort !== "default") args.push("--effort", opts.effort);
-    if (opts.permission === "full") args.push("--dangerously-skip-permissions");
-    else if (opts.permission && opts.permission !== "default") args.push("--mode", opts.permission);
+    if (effort !== "default") args.push("--effort", effort);
+    if (permission === "full") args.push("--dangerously-skip-permissions");
+    else if (permission !== "default") args.push("--mode", permission);
     return args;
   }
 
   if (agentId === "codex") {
     const { model, effort, permission } = normalizeAgentOptions(agentId, opts);
-    const args = ["codex", "--no-daemon"];
+    const args = [...(run ?? ["codex"])];
+    if (!args.includes("--no-daemon")) args.push("--no-daemon");
     if (model !== "default") args.push("-m", model);
     if (effort !== "default") args.push("-c", `model_reasoning_effort="${effort}"`);
     if (ssh && permission !== "full") {
@@ -243,19 +251,21 @@ export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh =
   }
 
   if (agentId === "deepseek") {
-    const args = ["--model", opts.model || "deepseek-flash[1m]"];
-    if (opts.effort && opts.effort !== "default") args.push("--effort", opts.effort);
-    if (opts.permission === "full") args.push("--dangerously-skip-permissions");
-    else if (opts.permission && opts.permission !== "default") args.push("--permission-mode", opts.permission);
+    const { model, effort, permission } = normalizeAgentOptions(agentId, opts);
+    const args = ["--model", model || "deepseek-flash[1m]"];
+    if (effort !== "default") args.push("--effort", effort);
+    if (permission === "full") args.push("--dangerously-skip-permissions");
+    else if (permission !== "default") args.push("--permission-mode", permission);
     return args;
   }
 
   if (agentId === "claude") {
-    const args = ["claude"];
-    if (opts.model && opts.model !== "default") args.push("--model", opts.model);
-    if (opts.effort && opts.effort !== "default") args.push("--effort", opts.effort);
-    if (opts.permission === "full") args.push("--dangerously-skip-permissions");
-    else if (opts.permission && opts.permission !== "default") args.push("--permission-mode", opts.permission);
+    const { model, effort, permission } = normalizeAgentOptions(agentId, opts);
+    const args = [...(run ?? ["claude"])];
+    if (model !== "default") args.push("--model", model);
+    if (effort !== "default") args.push("--effort", effort);
+    if (permission === "full") args.push("--dangerously-skip-permissions");
+    else if (permission !== "default") args.push("--permission-mode", permission);
     return args;
   }
 
@@ -265,8 +275,17 @@ export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh =
 export default class AgentOptionsPopup {
   init(options, cx) {
     this.agentId = CONFIGURABLE_AGENTS.has(options?.agent) ? options.agent : "agy";
+    this.overlay = options?.overlay;
     this.handle = cx.focus_handle();
     this.handle.focus();
+  }
+
+  close() {
+    this.handle?.release();
+  }
+
+  dismiss() {
+    closeOverlay(this.overlay ?? props()?.overlay);
   }
 
   render() {
@@ -274,7 +293,9 @@ export default class AgentOptionsPopup {
     const schema = AGENT_SCHEMAS[this.agentId];
     const opts = getAgentOptions(this.agentId);
     const custom = hasCustomOptions(this.agentId);
-    const preview = (buildAgentArgs(this.agentId, opts) ?? []).join(" ");
+    const ssh = Boolean(sshProject(activeSpace()));
+    const rawArgs = buildAgentArgs(this.agentId, opts, { ssh }) ?? [];
+    const preview = (this.agentId === "deepseek" ? ["deepseek", ...rawArgs] : rawArgs).join(" ");
 
     const chip = (id, label, active, danger, onClick) => {
       const activeBg = danger ? t.ansi1 + "28" : t.selected;
@@ -324,7 +345,7 @@ export default class AgentOptionsPopup {
       .overflow_hidden()
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "escape") { closeOverlay(); cx.stop_propagation(); }
+        if (e.key === "escape") { this.dismiss(); cx.stop_propagation(); }
       })
       // Header
       .child(h_flex().h(38).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
@@ -338,7 +359,7 @@ export default class AgentOptionsPopup {
         ))
         .child(div().id("opt-close").size(22).flex().items_center().justify_center().rounded(5).text_size(14)
           .text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => closeOverlay()).child("×")))
+          .on_click(() => this.dismiss()).child("×")))
       // Body
       .child(v_flex().id("agent-options-body").flex_1().min_h(0).overflow_y_scroll().p(12).gap(14)
         .child(section("Model", schema.models, "model"))
@@ -350,11 +371,11 @@ export default class AgentOptionsPopup {
         .child(h_flex().gap(8).justify_end()
           .child(Button.new("opt-done").tab_index(0).h(28).px(12).flex().items_center().rounded(6).border_1().border_color(t.border)
             .bg(t.surface).text_size(12).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
-            .on_click(() => closeOverlay()).child(tr("Done")))
+            .on_click(() => this.dismiss()).child(tr("Done")))
           .child(
             Button.new("opt-launch").tab_index(0).h(28).px(12).flex().items_center().rounded(6)
               .bg(t.solid).text_size(12).text_color(t.solid_foreground).font_medium().cursor_pointer()
-              .on_click((_e, cx) => startAgent(this.agentId, false, cx, () => closeOverlay()))
+              .on_click((_e, cx) => startAgent(this.agentId, false, cx, () => this.dismiss()))
               .child(`${tr("Launch")} ${schema.name}`)
           )));
   }

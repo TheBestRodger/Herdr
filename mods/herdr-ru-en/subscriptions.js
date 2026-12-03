@@ -5,6 +5,7 @@ import { language } from "./language.js";
 import { agentPresets } from "./projects.js";
 
 const interval = 5 * 60 * 1000;
+const backoffInterval = 30 * 60 * 1000;
 const translate = (en, ru) => language() === "ru" ? ru : en;
 const limitsTitle = () => translate("Remaining limits", "Остаток лимитов");
 const statuses = {
@@ -12,6 +13,28 @@ const statuses = {
   badKey: ["check key", "проверьте ключ"], api: ["API billing", "оплата по API"],
   missing: ["not installed", "не установлен"], unknown: ["unavailable", "нет данных"],
 };
+
+function ttlFor(value) {
+  return value?.state === "missing" || value?.state === "api" ? backoffInterval : interval;
+}
+
+function minLeftPercent(result) {
+  if (!result || result.state !== "ok" || !Array.isArray(result.rows) || !result.rows.length) return null;
+  let min = Infinity;
+  for (const row of result.rows) {
+    if (Number.isFinite(row.left) && row.left < min) min = row.left;
+  }
+  return Number.isFinite(min) ? min : null;
+}
+
+function updatedAgo(at) {
+  if (!at) return "";
+  const mins = Math.floor((Date.now() - at) / 60000);
+  if (mins < 1) return translate("updated just now", "обновлено только что");
+  if (mins < 60) return translate(`updated ${mins}m ago`, `обновлено ${mins} мин назад`);
+  const hours = Math.floor(mins / 60);
+  return translate(`updated ${hours}h ago`, `обновлено ${hours} ч назад`);
+}
 
 function period(row) {
   const m = row.minutes;
@@ -63,31 +86,57 @@ function describe(result) {
 // Herdr may mount the footer and its detail popup at the same time.
 // Share only the normalized results and in-flight reads between those views.
 const records = new Map();
-async function update(id) {
-  const previous = records.get(id);
-  if (previous?.pending) return previous.pending;
-  if (previous && Date.now() - previous.at < interval) return previous;
-  const record = { at: previous?.at ?? 0, value: previous?.value };
-  records.set(id, record);
-  record.pending = (async () => {
-    try {
-      const file = appHome() + "/mods/herdr-ru-en/quota-reader.cjs";
-      const response = await exec("node", [file, id], { timeout: 35000 });
-      if (response.code !== 0) throw new Error("quota reader");
-      record.value = JSON.parse(response.stdout);
-    } catch { record.value = { state: "unknown" }; }
-    record.at = Date.now();
-    record.pending = null;
-    return record;
-  })();
-  return record.pending;
+let batchPending = null;
+
+async function updateMany(ids, { force = false } = {}) {
+  const now = Date.now();
+  const due = ids.filter(id => {
+    const prev = records.get(id);
+    if (prev?.pending) return false;
+    return force || !prev || now - prev.at >= ttlFor(prev.value);
+  });
+  if (due.length) {
+    const run = (async () => {
+      let parsed = null;
+      try {
+        const file = appHome() + "/mods/herdr-ru-en/quota-reader.cjs";
+        const response = await exec("node", [file, "all", ...due], { timeout: 35000 });
+        if (response.code !== 0) throw new Error("quota reader");
+        parsed = JSON.parse(response.stdout);
+      } catch {
+        parsed = null;
+      }
+      const finished = Date.now();
+      for (const id of due) {
+        const rec = records.get(id);
+        if (!rec) continue;
+        rec.value = parsed && typeof parsed[id] === "object" && parsed[id] ? parsed[id] : { state: "unknown" };
+        rec.at = finished;
+        rec.pending = null;
+      }
+    })();
+    batchPending = run;
+    for (const id of due) {
+      const prev = records.get(id);
+      const rec = { at: prev?.at ?? 0, value: prev?.value, pending: run };
+      records.set(id, rec);
+    }
+    try { await run; } finally { if (batchPending === run) batchPending = null; }
+  }
+  const wait = [...new Set(ids.map(id => records.get(id)?.pending).filter(Boolean))];
+  if (wait.length) await Promise.all(wait);
+  return Object.fromEntries(ids.map(id => {
+    const rec = records.get(id);
+    return [id, { at: rec?.at ?? 0, value: rec?.value }];
+  }));
 }
 
 export class Subscriptions {
   constructor(options, cx) {
     this.details = options.quotaDetails === true;
     this.data = { ...(options.quotaData ?? {}) };
-    this.loading = new Set();
+    this.syncFromCache();
+    this.loading = false;
     if (checking()) return;
     this.refresh(cx);
     cx.timer.every(15000, tick => {
@@ -95,46 +144,78 @@ export class Subscriptions {
     });
   }
 
-  refresh(cx) {
+  syncFromCache() {
+    let updated = false;
     for (const { id } of agentPresets) {
-      if (this.loading.has(id) || Date.now() - (this.data[id]?.at ?? 0) < interval) continue;
-      this.loading.add(id);
-      cx.spawn(async task => {
-        try {
-          const { at, value } = await update(id);
-          this.data[id] = { at, value };
-        } finally {
-          this.loading.delete(id);
-          task.notify();
-        }
-      });
+      const sharedRec = records.get(id);
+      if (sharedRec?.at && sharedRec.at > (this.data[id]?.at ?? 0)) {
+        this.data[id] = { at: sharedRec.at, value: sharedRec.value };
+        updated = true;
+      }
     }
+    return updated;
   }
 
-  button(id, caption, hint, t) {
+  refresh(cx, { force = false } = {}) {
+    if (this.syncFromCache() && !force) cx.notify();
+    const now = Date.now();
+    const ids = agentPresets.map(a => a.id);
+    const due = force ? ids : ids.filter(id => now - (this.data[id]?.at ?? 0) >= ttlFor(this.data[id]?.value));
+    if (!due.length || (this.loading && !force)) return;
+    this.loading = true;
+    if (force) cx.notify();
+    cx.spawn(async task => {
+      try {
+        const next = await updateMany(due, { force });
+        Object.assign(this.data, next);
+      } finally {
+        this.loading = false;
+        task.notify();
+      }
+    });
+  }
+
+  button(id, caption, hint, t, color) {
     return div().id(id).px(3).rounded(3).min_w(0).truncate().cursor_pointer()
+      .when(Boolean(color), el => el.text_color(color))
       .hover(s => s.bg(t.hover)).tooltip(hint).accessibility_label(hint)
-      .on_click(() => openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 390, height: 325,
+      .on_click(() => openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 390, height: 345,
         props: { part: "status", quotaDetails: true, quotaData: this.data } })).child(caption);
   }
 
   strip(t, width, remote) {
+    this.syncFromCache();
     const title = remote ? translate("Local limits", "Лимиты ПК") : limitsTitle();
     if (width < 790) return this.button("all-quotas", translate("Limits", "Лимиты"), title, t);
     return h_flex().flex_1().min_w(0).items_center().gap(width < 1100 ? 4 : 9).overflow_hidden()
       .child(div().flex_none().text_color(t.dim).child(remote ? title : translate("Left", "Осталось")))
       .children(agentPresets.map(agent => {
-        const { summary, details } = describe(this.data[agent.id]?.value);
+        const val = this.data[agent.id]?.value;
+        const { summary, details } = describe(val);
+        const minLeft = minLeftPercent(val);
+        const color = minLeft !== null ? (minLeft <= 10 ? t.ansi1 : minLeft <= 25 ? t.blocked : null) : null;
         const hint = agent.name + " · " + title + "\n" + details.join("\n");
-        return this.button("quota-" + agent.id, agent.name + " " + summary, hint, t);
+        return this.button("quota-" + agent.id, agent.name + " " + summary, hint, t, color);
       }));
   }
 
   panel() {
     const t = theme();
+    const latest = Math.max(0, ...agentPresets.map(agent => this.data[agent.id]?.at ?? 0));
+    const ago = updatedAgo(latest);
     return v_flex().id("quota-details").size_full().p(14).gap(8).bg(t.popover)
       .text_size(12).text_color(t.foreground).overflow_y_scrollbar()
-      .child(div().font_semibold().child(translate("Remaining limits on this computer", "Остаток лимитов на этом компьютере")))
+      .child(h_flex().flex_none().items_center().gap(8)
+        .child(div().flex_1().min_w(0).font_semibold().truncate()
+          .child(translate("Remaining limits on this computer", "Остаток лимитов на этом компьютере")))
+        .child(div().id("quota-refresh").h(22).px(7).flex().flex_none().items_center().justify_center()
+          .rounded(5).border_1().border_color(t.border).bg(t.surface).text_size(11)
+          .text_color(this.loading ? t.dim : t.muted)
+          .when(!this.loading, el => el.cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => this.refresh(cx, { force: true })))
+          .tooltip(translate("Refresh limits", "Обновить лимиты"))
+          .child(this.loading ? "…" : "↻")))
+      .when(Boolean(ago), el => el.child(div().text_size(10.5).text_color(t.dim).child(ago)))
       .children(agentPresets.map(agent => {
         const { details } = describe(this.data[agent.id]?.value);
         return v_flex().flex_none().gap(2).child(div().font_semibold().child(agent.name))

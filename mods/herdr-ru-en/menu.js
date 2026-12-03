@@ -242,6 +242,10 @@ export default class Menu {
       });
   }
 
+  close() {
+    this.handle?.release();
+  }
+
   choose(i, cx) {
     const it = items(props(), this.git)[i];
     if (!it || it[3]?.disabled) return;

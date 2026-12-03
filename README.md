@@ -71,6 +71,8 @@ Select **EN** on the tab bar for the English workspace. In Windows, run `.\insta
 
 ## Публикация
 
+В клоне репозитория запустите `node --test tests/workspace.test.mjs` для проверки панелей и операций Git (Node.js 22.15+). После коммита выполните `.\scripts\package-portable.ps1`, чтобы собрать оба portable-архива из `HEAD`. Параметр `-Revision` принимает тег или хеш коммита. Под обоими именами поставляется один комплект с поддержкой локальных и SSH-проектов.
+
 Для галереи опубликуйте проект на GitHub вместе с `RECIPE.md` и `preview.png`, затем добавьте к репозиторию тему `herdr-layout`. [Галерея Herdr](https://herdr.dev/gallery/)
 
 Макет основан на Herdr App 0.1.18 и распространяется по лицензии Apache 2.0. [Лицензия](LICENSE) · [Происхождение файлов](NOTICE)

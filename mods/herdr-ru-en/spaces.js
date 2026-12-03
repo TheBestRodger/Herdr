@@ -1,8 +1,8 @@
 // Derived from Herdr App 0.1.18, defaults/mods/spaces/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
-import { chooseProject, projectName, sshProject } from "./projects.js";
+import { chooseProject, projectName, sshProject, sshProjects } from "./projects.js";
 import { chooseServer } from "./servers.js";
-import { projectExec as exec, sshLocation } from "./ssh.js";
+import { projectExec as exec, sshExec, sshHost, sshLocation } from "./ssh.js";
 import { tr, language } from "./language.js";
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
@@ -38,10 +38,18 @@ const RAIL_CELL = 32;
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
-function where(s, ps) {
-  const project = sshProject(s);
+function where(s, ps, projects) {
+  const project = sshProject(s, projects);
   return JSON.stringify(project ? [sshLocation(project.target), project.folder] : [s.machine ?? null, place(s, ps)]);
 }
+
+const sshSpaceGitScript = [
+  'top=$(git rev-parse --path-format=absolute --show-toplevel 2>&1) || { printf "E\\0%s" "$top"; exit 0; }',
+  'common=$(git rev-parse --path-format=absolute --git-common-dir 2>&1) || { printf "E\\0%s" "$common"; exit 0; }',
+  'branch=$(git symbolic-ref -q HEAD 2>/dev/null) || branch=""',
+  'counts=$(git rev-list --left-right --count HEAD...@{upstream} 2>/dev/null) || counts=""',
+  'printf "OK\\0%s\\0%s\\0%s\\0%s" "$top" "$common" "$branch" "$counts"',
+].join("\n");
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
 // name, or the folder holding a hidden bare repo (<project>/.bare).
@@ -118,7 +126,14 @@ export default class Spaces {
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
 
+  close() {
+    for (const pending of this.watching.values()) pending.cancel();
+    this.watching.clear();
+    this.scroll?.release();
+  }
+
   checkNew(cx) {
+    if (window()?.visible === false) return;
     const now = Date.now();
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
@@ -132,8 +147,9 @@ export default class Spaces {
   // a machine that is back, and repos in view whose fallback is due.
   due(now, sp, ps) {
     // Moved there: what it knew of that place may be old.
+    const projects = sshProjects();
     const at = {};
-    for (const s of sp) at[s.id] = where(s, ps);
+    for (const s of sp) at[s.id] = where(s, ps, projects);
     const keys = new Set(Object.values(at).filter((k) => JSON.parse(k)[1]));
     for (const k of Object.keys(this.git)) if (!keys.has(k)) {
       delete this.git[k];
@@ -256,6 +272,32 @@ export default class Spaces {
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
+      const target = sshHost(on);
+      if (target) {
+        const res = await sshExec(target, ["sh", "-c", sshSpaceGitScript], { cwd });
+        if (res.code !== 0) throw new Error(res.stderr || "SSH git check failed");
+        const parts = res.stdout.split("\0");
+        if (parts[0] === "E") {
+          if (!/not a git repository/i.test(parts[1] ?? "")) {
+            this.unsure.add(key);
+            this.git[key] ??= null;
+          } else this.git[key] = null;
+          return;
+        }
+        if (parts[0] !== "OK" || parts.length < 5) throw new Error("Unexpected SSH git response");
+        const top = parts[1], repo = parts[2], branchRaw = parts[3].trim(), countsRaw = parts[4].trim();
+        const name = repoName(repo);
+        const [ahead, behind] = countsRaw ? countsRaw.split(/\s+/).map(Number) : [0, 0];
+        this.git[key] = {
+          name,
+          branch: branchRaw ? branchRaw.replace(/^refs\/heads\//, "") : "(detached)",
+          ahead: Number.isFinite(ahead) ? ahead : 0,
+          behind: Number.isFinite(behind) ? behind : 0,
+          repo: JSON.stringify([on, repo]),
+          linked: repo !== `${top}/.git`,
+        };
+        return;
+      }
       // Ref-only reads avoid scanning the worktree or waking its index watch.
       // Two reads: a folder name may itself contain a newline.
       const [r, common] = await both(
@@ -322,10 +364,10 @@ export default class Spaces {
 
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered() {
-    const sp = spaces(), ps = panes();
-    const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
+    const sp = spaces(), ps = panes(), projects = sshProjects();
+    const ready = (w) => this.shown.has(w.id) || where(w, ps, projects) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null }));
+    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps, projects)] ?? null }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const out = [];

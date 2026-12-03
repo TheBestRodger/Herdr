@@ -12,7 +12,7 @@ import { copyTerminalSelection, focusAndPaste, openCopyView, terminalSelection }
 
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, notify, spaces, theme, home, layout } from "herdr";
+import { panes, props, run, notify, spaces, theme, home, layout, window } from "herdr";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -38,6 +38,16 @@ function icon(p, size, color) {
 function folder(cwd) {
   if (!cwd) return "";
   const h = home();
+  if (!h) return cwd;
+  if (window()?.platform === "windows") {
+    const normCwd = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
+    const normHome = h.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (normCwd.toLowerCase() === normHome.toLowerCase()) return "~";
+    if (normCwd.toLowerCase().startsWith(normHome.toLowerCase() + "/")) {
+      return "~" + cwd.slice(normHome.length);
+    }
+    return cwd;
+  }
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 

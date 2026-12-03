@@ -165,13 +165,27 @@ async function deepseek() {
   return balances.length ? { state: "ok", balances } : { state: "unknown" };
 }
 
+async function readOne(readers, id) {
+  try {
+    if (!Object.hasOwn(readers, id)) return { state: "unknown" };
+    return await readers[id]();
+  } catch (error) {
+    const state = error.code === "ENOENT" ? "missing" : error.message === "signin" ? "signin" : "unknown";
+    return { state };
+  }
+}
+
 async function main() {
   const readers = { codex, agy, claude, deepseek };
+  const target = process.argv[2];
   let result;
-  try { result = await readers[process.argv[2]](); }
-  catch (error) {
-    const state = error.code === "ENOENT" ? "missing" : error.message === "signin" ? "signin" : "unknown";
-    result = { state };
+  if (target === "all") {
+    const requested = process.argv.slice(3).filter(id => Object.hasOwn(readers, id));
+    const ids = requested.length ? requested : Object.keys(readers);
+    const entries = await Promise.all(ids.map(async id => [id, await readOne(readers, id)]));
+    result = Object.fromEntries(entries);
+  } else {
+    result = await readOne(readers, target);
   }
   process.stdout.write(JSON.stringify(result) + "\n");
 }

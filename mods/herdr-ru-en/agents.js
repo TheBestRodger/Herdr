@@ -176,13 +176,16 @@ export default class Agents {
   }
 
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
-  tree(all, addr, lead = []) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
+  tree(childrenByParent, addr, lead = [], seen = new Set([addr])) {
+    const kids = childrenByParent.get(addr) ?? [];
     return kids.flatMap((k, i) => {
+      if (seen.has(k.address)) return [];
+      const nextSeen = new Set(seen);
+      nextSeen.add(k.address);
       const last = i === kids.length - 1;
       return [
         { t: k, lines: [...lead, last ? "└" : "├"] },
-        ...this.tree(all, k.address, [...lead, last ? "" : "│"]),
+        ...this.tree(childrenByParent, k.address, [...lead, last ? "" : "│"], nextSeen),
       ];
     });
   }
@@ -241,16 +244,32 @@ export default class Agents {
     const space = spaces().find(s => s.active);
     let list = allAgents.filter(a => a.space === space?.id);
     const unreported = unreportedAgentTabs(space, list);
+    const childrenByParent = new Map();
+    for (const term of all) {
+      if (term.state !== "live" || !term.parent) continue;
+      let bucket = childrenByParent.get(term.parent);
+      if (!bucket) { bucket = []; childrenByParent.set(term.parent, bucket); }
+      bucket.push(term);
+    }
+    const trees = new Map();
+    const subsOf = (addr) => {
+      let cached = trees.get(addr);
+      if (!cached) {
+        cached = this.tree(childrenByParent, addr);
+        trees.set(addr, cached);
+      }
+      return cached;
+    };
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
-    const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
+    const nested = new Set(collapsed ? [] : list.flatMap((a) => subsOf(a.address).map((s) => s.t.address)));
     list = list.filter((a) => a.pinned || !nested.has(a.address));
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
     // A helper's done is its own row's news: it doesn't pull a working parent out of Working.
     const kidRank = (k) => { const s = kidStatus(k, this.listed); return RANK[s === "done" ? "idle" : s] ?? 0; };
-    const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => kidRank(s.t)))]));
+    const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...subsOf(a.address).map((s) => kidRank(s.t)))]));
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
@@ -259,7 +278,7 @@ export default class Agents {
     setAgentOrder(list.map((a) => a.address));
 
     const withKids = (a, i) => {
-      const subs = collapsed ? [] : this.tree(all, a.address);
+      const subs = collapsed ? [] : subsOf(a.address);
       const r = row(a, i, subs);
       if (this.folded.has(a.address)) return [r];
       return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];

@@ -5,7 +5,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { projectLocation as location } from "./projects.js";
 import { watchFolder, theme, settings, window, props } from "herdr";
-import { projectExec as exec, projectRead as readTextFile } from "./ssh.js";
+import { pathBatches, projectExec as exec, projectRead as readTextFile, sshExec, sshHost } from "./ssh.js";
 import {
   UNCOMMITTED_ID,
   LOG_FORMAT,
@@ -43,8 +43,9 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
         } finally {
           const finished = Date.now(), duration = finished - next.started;
           const delay = duration < 500 ? 0 : Math.min(60000, 5 * duration);
+          const minPoll = sshHost(on) ? 30000 : 10000;
           next.watchAt = finished + delay;
-          next.pollAt = finished + Math.max(10000, delay);
+          next.pollAt = finished + Math.max(minPoll, delay);
           if (next.status?.code !== 0 && scans.get(repo) === next) scans.delete(repo);
         }
       });
@@ -78,6 +79,54 @@ function output(result) {
   return result.stdout;
 }
 
+const staleDiscard = "Files or the index changed. Review the changes and confirm again.";
+// Git supplies the same shell on Windows and Unix. Record every index stage,
+// link target and raw file hash on the machine that owns the repository.
+const discardStateAlias = String.raw`!f() {
+  git --literal-pathspecs ls-files --stage -z -- "$@" || return 1
+  for path do
+    shift
+    if test -L "./$path"; then
+      printf L; readlink "./$path" || return 1; printf '\000'
+    elif test -f "./$path"; then
+      if test -x "./$path"; then printf X; else printf F; fi
+      set -- "$@" "$path"
+    elif test -d "./$path"; then
+      printf D
+      # Restoring a blob over a directory can remove ignored files and repositories.
+      if test "$(git cat-file -t "HEAD:$path" 2>/dev/null)" = blob ||
+         test "$(git cat-file -t ":$path" 2>/dev/null)" = blob; then
+        protected=$(git --literal-pathspecs ls-files --others --ignored --exclude-standard --directory -- "$path") || return 1
+        if test -z "$protected"; then protected=$(find "./$path" -name '.[gG][iI][tT]' -prune -print) || return 1; fi
+        if test -n "$protected"; then printf '%s' "$path" >&2; return 3; fi
+      fi
+    elif test ! -e "./$path"; then printf M
+    else return 1
+    fi
+  done
+  if test "$#" -gt 0; then git hash-object --no-filters -- "$@" || return 1; fi
+  printf 'complete\000'
+}; f`;
+
+async function discardSnapshot(git, status) {
+  if (!status?.endsWith("\0")) throw new Error(staleDiscard);
+  const paths = new Set(status.slice(0, -1).split("\0").map(entry => entry.slice(3)));
+  const revisions = [];
+  for (const batch of pathBatches(paths)) {
+    const result = await git(["-c", "alias.herdr-discard-state=" + discardStateAlias, "herdr-discard-state", ...batch]);
+    if (result.code === 3) {
+      const error = new Error("Move ignored files or nested repositories out of this folder before discarding changes.");
+      error.folder = result.stderr;
+      throw error;
+    }
+    const state = output(result);
+    if (!state.endsWith("complete\0")) throw new Error(staleDiscard);
+    revisions.push(state);
+  }
+  if (output(await git(STATUS_ARGS)) !== status) throw new Error(staleDiscard);
+  return JSON.stringify(revisions);
+}
+
 async function readHead(git) {
   const [ref, hash] = await Promise.all([
     git(["symbolic-ref", "--quiet", "HEAD"]),
@@ -98,12 +147,65 @@ async function gitRemotes(git) {
 
 const branchName = ref => ref.replace(/^(refs\/heads\/|refs\/remotes\/)/, "");
 
-async function readBranches(git) {
-  const refs = output(await git(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(symref)", LOCAL_REFS, REMOTE_REFS]));
+function parseBranchesOutput(refs) {
   return refs.split(/\r?\n/).filter(Boolean).map(line => {
     const [ref, hash, upstream, symref] = line.split("\0");
     return { ref, name: branchName(ref), hash, upstream, symref, local: ref.startsWith(LOCAL_REFS) };
   }).filter(branch => !branch.symref);
+}
+
+async function readBranches(git) {
+  return parseBranchesOutput(output(await git(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(symref)", LOCAL_REFS, REMOTE_REFS])));
+}
+
+function applyNumstat(result, { files }) {
+  const stats = new Map();
+  for (const entry of result.split("\0")) {
+    const [a, d, ...parts] = entry.split("\t");
+    if (parts.length) stats.set(parts.join("\t"), { add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
+  }
+  for (const file of files) {
+    if (!file.fresh) Object.assign(file, stats.get(file.path));
+  }
+}
+
+const SSH_BATCH_SEP = "\0\x1eHERDR-GIT-SEP\x1e\0";
+const SSH_REPO_META_SCRIPT = [
+  'sep=$(printf "\\000\\036HERDR-GIT-SEP\\036\\000")',
+  'g() { git --no-optional-locks -c core.fsmonitor=false -c diff.autoRefreshIndex=false "$@"; }',
+  'ref=$(g symbolic-ref --quiet HEAD 2>&1); ref_rc=$?',
+  'hash=$(g rev-parse --verify --quiet HEAD 2>&1); hash_rc=$?',
+  'printf "%s\\n%s%s%s\\n%s%s" "$ref_rc" "$ref" "$sep" "$hash_rc" "$hash" "$sep"',
+  'g for-each-ref --format="%(refname)%00%(objectname)%00%(upstream)%00%(symref)" refs/heads/ refs/remotes/ || exit 1',
+  'printf "%s" "$sep"',
+  'g remote || exit 1',
+  'printf "%s" "$sep"',
+  'if [ "$1" = 1 ]; then g diff --cached --numstat -z --no-renames || exit 1; fi',
+  'printf "%s" "$sep"',
+  'if [ "$2" = 1 ]; then g diff --numstat -z --no-renames || exit 1; fi',
+].join("\n");
+
+async function readSshRepoMeta(target, root, worktree) {
+  const wantStaged = worktree.staged.files.some(file => !file.fresh) ? "1" : "0";
+  const wantUnstaged = worktree.unstaged.files.some(file => !file.fresh) ? "1" : "0";
+  const res = await sshExec(target, ["sh", "-c", SSH_REPO_META_SCRIPT, "sh", wantStaged, wantUnstaged], { cwd: root });
+  const parts = output(res).split(SSH_BATCH_SEP);
+  if (parts.length !== 6) throw new Error("Invalid SSH repository response");
+  const splitRc = chunk => {
+    const nl = chunk.indexOf("\n");
+    return nl < 0 ? { code: Number(chunk), text: "" } : { code: Number(chunk.slice(0, nl)), text: chunk.slice(nl + 1).trim() };
+  };
+  const ref = splitRc(parts[0]), hash = splitRc(parts[1]);
+  if (ref.code !== 0 && ref.code !== 1) throw new Error(ref.text || `Git exited with code ${ref.code}`);
+  if (hash.code !== 0 && hash.code !== 1) throw new Error(hash.text || `Git exited with code ${hash.code}`);
+  const branchRef = ref.code === 0 ? ref.text : null;
+  const headHash = hash.code === 0 ? hash.text : null;
+  const branches = parseBranchesOutput(parts[2]);
+  const upstream = branches.find(branch => branch.ref === branchRef)?.upstream ?? "";
+  const remotes = branchRef && !upstream ? parts[3].split(/\r?\n/).filter(Boolean) : [];
+  if (wantStaged === "1") applyNumstat(parts[4], worktree.staged);
+  if (wantUnstaged === "1") applyNumstat(parts[5], worktree.unstaged);
+  return { branchRef, headHash, branches, upstream, remotes };
 }
 
 const emptyWorktree = () => ({ count: 0, limited: false, staged: { count: 0, files: [] }, unstaged: { count: 0, files: [] } });
@@ -130,15 +232,7 @@ function parseWorktree(status) {
 
 async function populateFileStats(git, { files }, staged) {
   if (!files.some(file => !file.fresh)) return;
-  const result = output(await git(["diff", ...(staged ? ["--cached"] : []), "--numstat", "-z", "--no-renames"]));
-  const stats = new Map();
-  for (const entry of result.split("\0")) {
-    const [a, d, ...parts] = entry.split("\t");
-    if (parts.length) stats.set(parts.join("\t"), { add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
-  }
-  for (const file of files) {
-    if (!file.fresh) Object.assign(file, stats.get(file.path));
-  }
+  applyNumstat(output(await git(["diff", ...(staged ? ["--cached"] : []), "--numstat", "-z", "--no-renames"])), { files });
 }
 
 const historyArgs = (args, skip = 0) => ["log", "--topo-order", "--decorate=full", `--skip=${skip}`, "-n", String(PAGE_SIZE), `--format=${LOG_FORMAT}`, ...args, "--"];
@@ -229,6 +323,14 @@ export default class Changes {
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
+  }
+
+  close() {
+    this.context?.watch?.pending?.cancel();
+    this.input?.release();
+    this.input = null;
+    this.handle?.release();
+    this.handle = null;
   }
 
   refreshIfDue(cx) {
@@ -334,8 +436,9 @@ export default class Changes {
       urgent: force || visiting || context.catchUp,
       allowInactive: force || visiting,
     };
+    const minPoll = sshHost(on) ? 30000 : 10000;
     context.catchUp = false;
-    context.pollAt = context.watchAt = now + 10000;
+    context.pollAt = context.watchAt = now + minPoll;
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
@@ -369,16 +472,24 @@ export default class Changes {
         if (request.urgent && request.after > started) context.catchUp = true;
 
         const worktree = parseWorktree(status.stdout);
-        const [head, branches] = await Promise.all([
-          readHead(git), readBranches(git),
-          populateFileStats(git, worktree.staged, true), populateFileStats(git, worktree.unstaged, false),
-        ]);
-        if (!this.current(context)) return;
-        const { branchRef, headHash } = head;
+        const sshTargetName = sshHost(on);
+        let branchRef, headHash, branches, upstream, remotes;
+        if (sshTargetName) {
+          ({ branchRef, headHash, branches, upstream, remotes } = await readSshRepoMeta(sshTargetName, root, worktree));
+          if (!this.current(context)) return;
+        } else {
+          const [head, branchList] = await Promise.all([
+            readHead(git), readBranches(git),
+            populateFileStats(git, worktree.staged, true), populateFileStats(git, worktree.unstaged, false),
+          ]);
+          if (!this.current(context)) return;
+          ({ branchRef, headHash } = head);
+          branches = branchList;
+          upstream = branches.find(branch => branch.ref === branchRef)?.upstream ?? "";
+          remotes = branchRef && !upstream ? await gitRemotes(git) : [];
+          if (!this.current(context)) return;
+        }
         const hasHead = Boolean(headHash);
-        const upstream = branches.find(branch => branch.ref === branchRef)?.upstream ?? "";
-        const remotes = branchRef && !upstream ? await gitRemotes(git) : [];
-        if (!this.current(context)) return;
 
         const rootChanged = root !== this.root;
         const headChanged = rootChanged || headHash !== this.headHash || branchRef !== this.branchRef;
@@ -483,7 +594,7 @@ export default class Changes {
       this.loadingCommitFiles = true;
       cx.spawn(async (cx) => {
         try {
-          const r = await exec("git", [...READ, "diff-tree", "--root", "--first-parent", "-m", "--no-commit-id", "-r", "-M", "--raw", "--numstat", "-z", id], { cwd: root, on });
+          const r = await exec("git", [...READ, "diff-tree", "--root", "--diff-merges=first-parent", "--no-commit-id", "-r", "-M", "--raw", "--numstat", "-z", id], { cwd: root, on });
           if (!this.current(context)) return;
           if (r.code !== 0) throw new Error(r.stderr || r.stdout || "git diff-tree failed");
           const parsed = parseCommitFiles(r.stdout);
@@ -524,7 +635,7 @@ export default class Changes {
   async loadCommitFileDiff(hash, file, open, context) {
     const root = this.root, on = this.on;
     const paths = file.oldPath && file.oldPath !== file.path ? [file.oldPath, file.path] : [file.path];
-    const r = await exec("git", [...READ, "--literal-pathspecs", "show", "--format=", "--first-parent", "-m", "--no-ext-diff", "--no-textconv", "--no-color", "-M", hash, "--", ...paths], { cwd: root, on });
+    const r = await exec("git", [...READ, "--literal-pathspecs", "show", "--format=", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", "--no-color", "-M", hash, "--", ...paths], { cwd: root, on });
     if (r.code !== 0) throw new Error(r.stderr);
     const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
     const lines = first < 0 ? [file.binary ? "Binary file changed" : "No text diff available"] : all.slice(first);
@@ -586,7 +697,7 @@ export default class Changes {
       try {
         await run(git, { on, context, headHash, branchRef, verifyHead });
       } catch (e) {
-        if (this.current(context)) this.note = { label: errorLabel, detail: e.message ?? String(e) };
+        if (this.current(context)) this.note = { label: errorLabel, detail: e.message ?? String(e), folder: e.folder };
       } finally {
         this.operation = null;
         if (this.current(context)) this.refresh(cx, true, false);
@@ -621,30 +732,57 @@ export default class Changes {
 
   requestDiscard(cx) {
     if (!this.canAct() || this.prompt || !this.worktree.count) return;
-    this.prompt = { action: "discard", status: this.statusSnapshot };
+    const { context, root, on, statusSnapshot: status } = this;
+    const prompt = { action: "discard", status, snapshot: null };
+    this.prompt = prompt;
     this.note = null;
     this.handle.focus();
+    cx.spawn(async task => {
+      try {
+        const snapshot = await discardSnapshot(args => exec("git", args, { cwd: root, on }), status);
+        if (this.prompt === prompt && this.current(context)) prompt.snapshot = snapshot;
+      } catch (error) {
+        if (this.prompt === prompt && this.current(context)) {
+          this.prompt = null;
+          this.note = { label: "Discard failed", detail: error.message ?? String(error), folder: error.folder };
+          this.refresh(task, true, false);
+        }
+      } finally { task.notify(); }
+    });
     cx.notify();
   }
 
   discard(cx) {
-    if (!this.canAct() || this.prompt?.action !== "discard" || !this.worktree.count) return;
-    const { status } = this.prompt;
+    if (!this.canAct() || this.prompt?.action !== "discard" || !this.prompt.snapshot || !this.worktree.count) return;
+    const { status, snapshot } = this.prompt;
     this.runOperation(cx, "discard", "Discard failed", async (git, { on, headHash, verifyHead }) => {
       const operationFiles = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge/head-name", "rebase-apply/head-name", "rebase-apply/applying", "sequencer/todo"];
-      const paths = output(await git(["rev-parse", "--path-format=absolute", ...operationFiles.flatMap(name => ["--git-path", name])])).trimEnd().split(/\r?\n/);
-      const pending = await Promise.all(paths.map(path => readTextFile(path, { on })));
-      if (pending.some(contents => contents !== null)) throw new Error("Finish or abort the Git operation in progress first.");
+      const sshTargetName = sshHost(on);
+      if (sshTargetName) {
+        const check = await sshExec(sshTargetName, [
+          "sh", "-c",
+          'for name do p=$(git rev-parse --git-path "$name") || exit 1; if [ -f "$p" ]; then printf "BUSY"; exit 0; fi; done',
+          "sh", ...operationFiles,
+        ], { cwd: this.root });
+        if (output(check) === "BUSY") throw new Error("Finish or abort the Git operation in progress first.");
+      } else {
+        const paths = output(await git(["rev-parse", "--path-format=absolute", ...operationFiles.flatMap(name => ["--git-path", name])])).trimEnd().split(/\r?\n/);
+        const pending = await Promise.all(paths.map(path => readTextFile(path, { on })));
+        if (pending.some(contents => contents !== null)) throw new Error("Finish or abort the Git operation in progress first.");
+      }
 
-      if (output(await git(STATUS_ARGS)) !== status) throw new Error("The changed files changed since confirmation. Review them and try again.");
       const entries = status.split("\0").filter(Boolean);
-      const restore = entries.some(entry => !entry.startsWith("??"));
-      const clean = entries.some(entry => entry.startsWith("??"));
-      const source = restore && (headHash ?? output(await git(["hash-object", "-t", "tree", "--stdin"])).trim());
+      const restore = [], clean = [];
+      for (const entry of entries) {
+        const group = entry.startsWith("??") ? clean : restore;
+        group.push(entry.slice(3));
+      }
+      const source = headHash ?? (restore.length ? output(await git(["hash-object", "-t", "tree", "--stdin"])).trim() : null);
+      if (await discardSnapshot(git, status) !== snapshot) throw new Error(staleDiscard);
       if (!await verifyHead()) return;
-      // Use the current ignore rules before restoring any edited .gitignore files.
-      if (clean) output(await git(["clean", "-fdq", "--", "."]));
-      if (restore) output(await git(["restore", `--source=${source}`, "--staged", "--worktree", "--no-recurse-submodules", "--", "."]));
+      // Only touch confirmed paths. Clean before restoring any edited .gitignore.
+      for (const batch of pathBatches(clean)) output(await git(["--literal-pathspecs", "clean", "-fdq", "--", ...batch]));
+      for (const batch of pathBatches(restore)) output(await git(["--literal-pathspecs", "restore", `--source=${source}`, "--staged", "--worktree", "--no-recurse-submodules", "--", ...batch]));
       if (output(await git(STATUS_ARGS))) throw new Error("Some changes are still present. Review the file list.");
     });
   }
@@ -827,17 +965,17 @@ export default class Changes {
       ));
   }
 
-  indexButton(t, group, path) {
+  indexButton(t, group, path, enabled) {
     const staged = group === "staged";
     const label = tr(staged ? (path ? "Unstage file" : "Unstage all") : (path ? "Stage file" : "Stage all"));
     return div().id(`index-${group}-${path ?? "all-files"}`).size(22).flex_none().flex().items_center().justify_center()
       .rounded(4).text_size(15).text_color(t.muted).tooltip(label).accessibility_label(label)
-      .when(this.canAct() && !this.prompt, e => e.cursor_pointer().hover(s => s.bg(t.selected).text_color(t.foreground))
+      .when(enabled, e => e.cursor_pointer().hover(s => s.bg(t.selected).text_color(t.foreground))
         .on_click((_e, cx) => this.updateIndex(group, path, cx)))
       .child(staged ? "−" : "+");
   }
 
-  renderFileRow(f, t, group = null) {
+  renderFileRow(f, t, group, editable) {
     const parts = f.path.split("/"), name = parts.pop();
     const dir = parts.join("/");
     const renamed = f.oldPath && f.oldPath !== f.path;
@@ -860,28 +998,43 @@ export default class Changes {
           .when(Boolean(dir), e => e.child(div().min_w(0).text_size(11).text_color(t.dim).truncate().child(dir))))
         .when(f.add > 0, e => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
         .when(f.del > 0, e => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${f.del}`))))
-      .when(Boolean(group), e => e.child(this.indexButton(t, group, f.path)));
+      .when(Boolean(group), e => e.child(this.indexButton(t, group, f.path, editable)));
   }
 
-  renderWorkingFiles(t) {
-    return ["staged", "unstaged"].flatMap(group => {
-      const { count, files } = this.worktree[group];
-      if (!count) return [];
-      return [
-        h_flex().h(26).flex_none().px(8).gap(6).items_center().text_color(t.muted).text_size(11)
-          .child(div().font_medium().child(tr(group === "staged" ? "Staged changes" : "Unstaged changes")))
-          .child(div().text_color(t.dim).child(String(count)))
-          .child(div().flex_1())
-          .child(this.indexButton(t, group, null)),
-        ...files.map(file => this.renderFileRow(file, t, group)),
-      ];
-    });
+  fileList(t, working, commitFiles, editable) {
+    const { staged, unstaged } = this.worktree;
+    const sectionSize = group => group.count ? 1 + group.files.length : 0;
+    const stagedSize = sectionSize(staged);
+    const count = working ? stagedSize + sectionSize(unstaged) : commitFiles.length;
+    const selected = this.selected;
+    const rowAt = index => {
+      if (!working) return { file: commitFiles[index], group: null };
+      const group = index < stagedSize ? "staged" : "unstaged";
+      const section = group === "staged" ? staged : unstaged;
+      const offset = group === "staged" ? index : index - stagedSize;
+      return { file: section.files[offset - 1], group, count: section.count };
+    };
+    return v_virtual_list("changes-list", count, 28, index => {
+      const { file, group } = rowAt(index);
+      return file ? `file-${group ?? selected}-${file.path}` : `header-${group}`;
+    }, range => {
+      const rows = [];
+      for (let index = range.start; index < range.end; index++) {
+        const { file, group, count } = rowAt(index);
+        rows.push(file ? this.renderFileRow(file, t, group, editable) :
+          h_flex().h(28).px(8).gap(6).items_center().text_color(t.muted).text_size(11)
+            .child(div().font_medium().child(tr(group === "staged" ? "Staged changes" : "Unstaged changes")))
+            .child(div().text_color(t.dim).child(String(count)))
+            .child(div().flex_1()).child(this.indexButton(t, group, null, editable)));
+      }
+      return rows;
+    }).size_full();
   }
 
-  branchTrigger(t, action, label, title) {
+  branchTrigger(t, action, label, title, canAct) {
     const open = this.prompt?.action === action;
     const hasOptions = action === "graph" || this.branches.some(branch => branch.local);
-    const available = open || (hasOptions && this.canAct() && !this.prompt);
+    const available = open || (hasOptions && canAct && !this.prompt);
     return h_flex().id(`changes-${action}`).px(6).h(24).min_w(0).gap(5).items_center().rounded(4)
       .text_size(11).text_color(t.muted).tooltip(title).accessibility_label(title)
       .when(open, e => e.bg(t.selected))
@@ -892,9 +1045,8 @@ export default class Changes {
       .when(hasOptions, e => e.child(div().flex_none().text_size(9).child(open ? "▴" : "▾")));
   }
 
-  renderBranchPicker(t, mode) {
+  renderBranchPicker(t, mode, available) {
     const graph = mode === "graph", chosen = graph ? this.graphChoice : this.branchRef;
-    const available = this.canAct();
     const option = (ref, name) => h_flex().id(`branch-option-${mode}-${ref ?? "current"}`).h(26).flex_none().px(7).gap(6)
       .items_center().rounded(4).text_size(12).tooltip(name).accessibility_label(name)
       .when(ref === chosen, e => e.bg(t.selected))
@@ -911,8 +1063,8 @@ export default class Changes {
         .children(remote.map(branch => option(branch.ref, branch.name))));
   }
 
-  renderControls(t) {
-    const available = this.canAct(), canEdit = available && !this.prompt && this.worktree.count > 0;
+  renderControls(t, available) {
+    const canEdit = available && !this.prompt && this.worktree.count > 0;
     const action = this.operation?.context === this.context ? this.operation?.action : null;
     const canPublish = this.hasHead && this.remotes.length > 0;
     const remote = this.remotes.length === 1 ? this.remotes[0] : null;
@@ -937,10 +1089,11 @@ export default class Changes {
           (_e, cx) => this.requestPublish(cx)).tooltip(publishHint)))
       .when(this.prompt?.action === "discard", e => e.child(
         v_flex().p(8).gap(6).rounded(6).border_1().border_color(t.ansi1).text_size(12)
-          .child(div().whitespace_normal().child(tr("Restore files and delete untracked files in this repository? This cannot be undone.")))
+          .child(div().whitespace_normal().child(tr(this.prompt.snapshot
+            ? "Restore files and delete untracked files in this repository? This cannot be undone." : "Checking file contents…")))
           .child(h_flex().gap(6).justify_end()
             .child(cancel())
-            .child(actionButton(t, "confirm-discard", tr("Discard changes"), available, (_e, cx) => this.discard(cx), "danger")))))
+            .child(actionButton(t, "confirm-discard", tr("Discard changes"), available && Boolean(this.prompt.snapshot), (_e, cx) => this.discard(cx), "danger")))))
       .when(this.prompt?.action === "publish", e => e.child(
         v_flex().p(8).gap(6).rounded(6).border_1().border_color(t.border).text_size(12)
           .child(h_flex().gap(6).items_center()
@@ -967,8 +1120,9 @@ export default class Changes {
     const limited = working ? this.worktree.limited : commitFiles?.limited;
     const showDiff = Boolean(this.open);
     const { staged, unstaged } = this.worktree;
+    const available = this.canAct();
     const rows = working ? staged.files.length + unstaged.files.length : fileCount;
-    const sectionHeight = working ? 26 * (Number(staged.count > 0) + Number(unstaged.count > 0)) : 0;
+    const sectionHeight = working ? 28 * (Number(staged.count > 0) + Number(unstaged.count > 0)) : 0;
     const fileListHeight = Math.min(showDiff ? 142 : 252, 42 + Math.max(rows, 1) * 28 + sectionHeight + (limited ? 22 : 0));
     const emptyFiles = this.loadingCommitFiles ? "Loading commit files…" : activeCommit ? "No file changes in this commit" : "No uncommitted changes";
 
@@ -988,7 +1142,7 @@ export default class Changes {
         .child(div().flex_1())
         .when(Boolean(this.root), el => el.child(
           this.branchTrigger(t, "switch", switching ? tr("Switching branches…") : branch,
-            `${tr("Switch working branch")} · ${branch}${this.upstream ? ` → ${branchName(this.upstream)}` : ""}`)
+            `${tr("Switch working branch")} · ${branch}${this.upstream ? ` → ${branchName(this.upstream)}` : ""}`, available)
         ).child(
           div().id("changes-refresh").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
             .text_size(13).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -996,12 +1150,13 @@ export default class Changes {
             .on_click((_e, cx) => this.refresh(cx, true))
             .child("↻")
         )))
-      .when(this.prompt?.action === "switch", el => el.child(this.renderBranchPicker(t, "switch")))
-      .when(Boolean(this.root), el => el.child(this.renderControls(t)))
+      .when(this.prompt?.action === "switch", el => el.child(this.renderBranchPicker(t, "switch", available)))
+      .when(Boolean(this.root), el => el.child(this.renderControls(t, available)))
       .when(Boolean(this.note || this.error), el => el.child(
         v_flex().id("changes-note").flex_none().max_h(82).overflow_y_scroll().px(10).py(6).gap(2).text_size(11).text_color(t.ansi1)
           .child(tr(this.note?.label ?? this.error))
-          .when(Boolean(this.note?.detail), e => e.child(div().whitespace_normal().child(tr(this.note.detail))))))
+          .when(Boolean(this.note?.detail), e => e.child(div().whitespace_normal().child(tr(this.note.detail))))
+          .when(Boolean(this.note?.folder), e => e.child(div().whitespace_normal().child(this.note.folder)))))
       .when(!this.root && !this.error, el => el.child(div().px(14).py(8).text_color(t.dim)
         .child(tr(this.loading ? "Loading changes…" : "No folder"))))
 
@@ -1018,10 +1173,10 @@ export default class Changes {
                 div().id("working-tree").flex_none().px(5).py(2).rounded(4).text_size(11).text_color(t.accent).cursor_pointer()
                   .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.selectRow(UNCOMMITTED_ID, cx)).child(tr("Working tree")))))
             .child(div().flex_1().min_h(0).relative()
-              .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(5)
-                .children(working ? this.renderWorkingFiles(t) : (commitFiles?.files ?? []).map(f => this.renderFileRow(f, t)))
-                .when(!fileCount, e => e.child(div().p(6).text_color(t.dim).child(tr(emptyFiles)))))
-              .child(Scrollbar.vertical("changes-list").absolute().inset_0()))
+              .child(v_flex().absolute().inset_0().p(5).child(fileCount
+                ? this.fileList(t, working, commitFiles?.files ?? [], available && !this.prompt)
+                : div().p(6).text_color(t.dim).child(tr(emptyFiles))))
+              .when(fileCount > 0, e => e.child(Scrollbar.vertical("changes-list").viewport_from_layout().absolute().inset_0())))
             .when(limited, e => e.child(div().px(10).py(4).flex_none().text_size(11).text_color(t.dim)
               .child(tr(working ? "Showing up to 1,000 files per group" : "Showing the first 1,000 files")))))
           .when(showDiff, e => e.child(
@@ -1041,17 +1196,34 @@ export default class Changes {
         v_flex().flex_1().min_h(0).border_t(1).border_color(t.border)
           .child(h_flex().h(30).flex_none().px(10).gap(8).items_center().bg(t.raised).border_b(1).border_color(t.border)
             .child(div().flex_1().min_w(0).text_size(12).font_medium().truncate().child(tr("Commit graph")))
-            .child(this.branchTrigger(t, "graph", graphLabel, tr("Choose branch history"))))
-          .when(this.prompt?.action === "graph", e => e.child(this.renderBranchPicker(t, "graph")))
+            .child(this.branchTrigger(t, "graph", graphLabel, tr("Choose branch history"), available)))
+          .when(this.prompt?.action === "graph", e => e.child(this.renderBranchPicker(t, "graph", available)))
           .child(div().flex_1().min_h(0).relative()
-            .child(v_flex().id("git-graph-list").absolute().inset_0().overflow_y_scroll().py(4)
-              .children(this.graphRows.map(row => this.renderGraphRow(row, this.maxLanes, lang, nowSec, t)))
-              .when(this.hasMoreCommits, e => e.child(
-                actionButton(t, "load-more-commits", tr(this.loadingMore ? "Loading history…" : "Load more commits"), !this.loadingMore,
-                  (_e, cx) => this.loadMoreCommits(cx)).flex_none().mx(10).my(6)))
-              .when(!this.graphRows.length, e => e.child(div().p(10).text_color(t.dim)
-                .child(tr(this.loading ? "Loading history…" : "No commits yet")))))
-            .child(Scrollbar.vertical("git-graph-list").absolute().inset_0()))
+            .child(this.graphRows.length
+              ? v_flex().absolute().inset_0().py(4).child(
+                  v_virtual_list(
+                    "git-graph-list",
+                    this.graphRows.length + (this.hasMoreCommits ? 1 : 0),
+                    GRAPH_ROW_HEIGHT,
+                    index => {
+                      const row = this.graphRows[index];
+                      return row ? `graph-${row.id}` : "graph-load-more";
+                    },
+                    range => {
+                      const items = [];
+                      for (let index = range.start; index < range.end; index++) {
+                        const row = this.graphRows[index];
+                        if (row) items.push(this.renderGraphRow(row, this.maxLanes, lang, nowSec, t));
+                        else items.push(h_flex().h(GRAPH_ROW_HEIGHT).px(10).items_center().child(
+                          actionButton(t, "load-more-commits", tr(this.loadingMore ? "Loading history…" : "Load more commits"), !this.loadingMore,
+                            (_e, cx) => this.loadMoreCommits(cx)).flex_1()));
+                      }
+                      return items;
+                    },
+                  ).size_full(),
+                )
+              : div().p(10).text_color(t.dim).child(tr(this.loading ? "Loading history…" : "No commits yet")))
+            .when(this.graphRows.length > 0, e => e.child(Scrollbar.vertical("git-graph-list").viewport_from_layout().absolute().inset_0())))
       ));
   }
 }

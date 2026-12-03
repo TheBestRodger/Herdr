@@ -4,8 +4,9 @@ import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay,
 import { language, tr } from "./language.js";
 import { chooseServer } from "./servers.js";
 import {
-  activeSpace, agentLaunchArgs, agentPresets, chooseProject, inProject, isHomeSession, openProjectTab,
-  rememberSshSpaces, requireSshAgentAccess, setSshAgentAccess, sshAgentWorkspace, sshProject, sshProjectInstructions,
+  activeSpace, agentPresets, chooseProject, inProject, isHomeSession, openProjectTab,
+  prepareAgentLaunchArgs, rememberSshSpaces, requireSshAgentAccess, setSshAgentAccess,
+  sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { openOrchestration } from "./orchestration.js";
 import { openCopyView } from "./terminal-copy.js";
@@ -59,7 +60,7 @@ export async function remoteDeepSeekArgs(opts) {
   ];
 }
 
-async function machineDeepSeekArgs(opts, machine) {
+export async function machineDeepSeekArgs(opts, machine, { notifyOnError = true } = {}) {
   try {
     const choices = await knownAgents({ on: machine });
     const launcher = choices.find(item => item.key === "deepseek" && item.installed);
@@ -67,8 +68,11 @@ async function machineDeepSeekArgs(opts, machine) {
     const claude = choices.some(item => item.key === "claude" && item.installed);
     const bash = claude && await exec("bash", ["--version"], { on: machine }).catch(() => null);
     if (bash?.code === 0) return await remoteDeepSeekArgs(opts);
-    notify({ title: "DeepSeek · " + machine, body: tr("DeepSeek needs Claude Code and Bash or a DeepSeek launcher on this server.") });
-  } catch {
+    const message = tr("DeepSeek needs Claude Code and Bash or a DeepSeek launcher on this server.");
+    if (notifyOnError) notify({ title: "DeepSeek · " + machine, body: message });
+    else throw new Error(message);
+  } catch (error) {
+    if (!notifyOnError) throw error;
     notify({ title: "DeepSeek", body: tr("Could not check the remote agents.") });
   }
   return null;
@@ -79,18 +83,20 @@ export function startAgent(agentOrId, replaceKey, cx, dismiss) {
     ? agentPresets.find(item => item.id === agentOrId)
     : agentOrId;
   if (!agent) return;
+  // The host program table calls the AGY launcher "antigravity".
+  const id = agent.id ?? (agent.key === "antigravity" ? "agy" : agent.key);
 
   inProject(cx, async project => {
     const ssh = sshProject(project.space);
     if (!requireSshAgentAccess(ssh, agent.name)) return;
     try {
-      let argv = agent.argv;
-      if (agent.id === "deepseek") {
-        const opts = getAgentOptions(agent.id);
+      let argv = agent.run ?? agent.argv;
+      if (id === "deepseek") {
+        const opts = getAgentOptions(id);
         const machine = project.space?.machine;
-        argv = machine ? await machineDeepSeekArgs(opts, machine) : localDeepSeekArgs(opts, replaceKey);
-      } else if (CONFIGURABLE_AGENTS.has(agent.id)) {
-        argv = buildAgentArgs(agent.id, getAgentOptions(agent.id), { ssh: Boolean(ssh) }) ?? argv;
+        argv = agent.run ?? (machine ? await machineDeepSeekArgs(opts, machine) : localDeepSeekArgs(opts, replaceKey));
+      } else if (CONFIGURABLE_AGENTS.has(id)) {
+        argv = buildAgentArgs(id, getAgentOptions(id), { ssh: Boolean(ssh), run: agent.run });
       }
       if (!argv) return;
       if (!ssh) {
@@ -107,7 +113,7 @@ export function startAgent(agentOrId, replaceKey, cx, dismiss) {
       }
       if (!requireSshAgentAccess(current, agent.name)) return;
       const prompt = sshProjectInstructions(current) + " Wait for the user's task before running project commands.";
-      openProjectTab({ space, folder }, { name: agent.name, argv: agentLaunchArgs(agent.id, argv, prompt) });
+      openProjectTab({ space, folder }, { name: agent.name, argv: await prepareAgentLaunchArgs(id, argv, prompt) });
     } catch (error) {
       notify({ title: agent.name, body: String(error) });
     }
@@ -116,6 +122,7 @@ export function startAgent(agentOrId, replaceKey, cx, dismiss) {
 
 export default class Launchers {
   init(_props, cx) {
+    this.width = 1000;
     if (checking()) return;
     cx.spawn(async task => {
       for (;;) {
@@ -135,8 +142,10 @@ export default class Launchers {
     const ssh = sshProject(space);
     const folder = ssh?.folder ?? (space && !isHomeSession(space) && space.folder);
     const host = space?.machine ?? ssh?.target;
-    const compact = this.width / settings().zoom < (ssh ? 720 : 570);
-    return h_flex().size_full().min_w(0).items_center().gap(6).px(10)
+    const logicalWidth = (this.width ?? 1000) / settings().zoom;
+    const compact = logicalWidth < (ssh ? 820 : 640);
+    const tight = logicalWidth < (ssh ? 560 : 470);
+    return h_flex().size_full().min_w(0).items_center().gap(tight ? 4 : 6).px(tight ? 6 : 10)
       .bg(t.chrome).border_b(1).border_color(t.border)
       .on_size_change((size, cx) => {
         if (this.width !== size.width) { this.width = size.width; cx.notify(); }
@@ -203,13 +212,14 @@ export default class Launchers {
               .child("▾")
           );
       }))
-      .when(!compact, el => el.child(
-        Button.new("launch-orchestration").tab_index(0).h(25).px(9).flex_none()
+      .child(
+        Button.new("launch-orchestration").tab_index(0).h(25).px(tight ? 7 : 9).flex_none()
           .items_center().justify_center().rounded(6).border_1().border_color(t.border)
           .bg(t.surface).text_color(t.foreground).text_size(12).font_medium().cursor_pointer()
+          .tooltip(tr("Orchestration")).accessibility_label(tr("Orchestration"))
           .hover(style => style.bg(t.hover)).on_click((_e, cx) => openOrchestration(cx))
-          .child(tr("Orchestration")),
-      ))
+          .child(tight ? "→" : tr("Orchestration")),
+      )
       .when(Boolean(folder || host) && !compact, el => {
         const location = [host, folder].filter(Boolean).join(" · ");
         return el.child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.muted).tooltip(location).child(location));

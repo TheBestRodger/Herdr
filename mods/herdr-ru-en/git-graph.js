@@ -51,7 +51,7 @@ export function parseLog(stdout) {
   return commits;
 }
 
-// Parses `git diff-tree --root --first-parent -m --no-commit-id -r -M --raw --numstat -z <hash>`.
+// Parses `git diff-tree --root --diff-merges=first-parent --no-commit-id -r -M --raw --numstat -z <hash>`.
 export function parseCommitFiles(stdout) {
   if (!stdout) return [];
   const tokens = stdout.split("\0");

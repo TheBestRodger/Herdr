@@ -9,6 +9,8 @@ export default class CopyView {
     this.terminal = options?.terminal ?? null;
     this.title = options?.title || tr("Terminal");
     this.loading = false;
+    this.closed = false;
+    this.request = null;
     this.copiedKind = null;
     this.copiedUntil = 0;
     this.text = "";
@@ -24,6 +26,7 @@ export default class CopyView {
   }
 
   applyText(text, cx) {
+    if (this.closed) return;
     this.text = text ?? "";
     const font = settings();
     if (!this.editor) {
@@ -47,21 +50,24 @@ export default class CopyView {
   }
 
   reload(cx) {
-    if (!this.terminal || this.loading) return;
+    if (!this.terminal || this.loading || this.closed) return;
     const immediate = readTerminalText(this.terminal);
     if (immediate !== null) {
       this.applyText(immediate, cx);
       return;
     }
+    const request = {};
+    this.request = request;
     this.loading = true;
     cx.notify();
     cx.spawn(async cx => {
       try {
         const text = await loadTerminalText(this.terminal);
+        if (this.closed || this.request !== request) return;
         this.applyText(text, cx);
       } finally {
-        this.loading = false;
-        cx.notify();
+        if (this.request === request) this.loading = false;
+        if (!this.closed) cx.notify();
       }
     });
   }
@@ -108,8 +114,12 @@ export default class CopyView {
   }
 
   close() {
+    this.closed = true;
+    this.request = null;
     this.editor?.release();
     this.editor = null;
+    this.handle?.release();
+    this.handle = null;
   }
 
   render(cx) {

@@ -1,9 +1,9 @@
-import { appHome, exec, home, notify, pickFolder, run, setShared, shared, spaces, window } from "herdr";
+import { appHome, exec, home, notify, pickFolder, run, setShared, shared, spaces, window, writeTextFile } from "herdr";
 import { tr } from "./language.js";
 import { sshLocation, sshShell, sshTarget } from "./ssh.js";
 
 const sshProjectsKey = "herdr-customs.ru-en.ssh-projects";
-const sshProjects = () => shared(sshProjectsKey) ?? [];
+export const sshProjects = () => shared(sshProjectsKey) ?? [];
 const projectTab = ({ target, folder }) => "SSH · " + target + " · " + folder;
 
 export function sshProject(space, projects = sshProjects()) {
@@ -13,18 +13,32 @@ export function sshProject(space, projects = sshProjects()) {
 }
 
 // space.new is asynchronous and returns no ID. Match its first named tab once,
-// then keep the association even if that tab is renamed or closed.
+// then keep the association even if that tab is renamed or closed. Prune closed spaces.
 export function rememberSshSpaces() {
   const projects = sshProjects();
-  if (!projects.some(project => !project.space)) return;
+  if (!projects.length) return;
+  const allSpaces = spaces();
+  const liveIds = new Set(allSpaces.map(space => space.id));
+  const hasLocalSpaces = allSpaces.some(space => !space.machine);
   let changed = false;
-  const next = projects.map(project => {
-    if (project.space) return project;
-    const space = spaces().find(space => sshProject(space, [project]));
-    if (!space) return project;
-    changed = true;
-    return { ...project, space: space.id };
-  });
+  const next = [];
+  for (const project of projects) {
+    if (project.space) {
+      if (hasLocalSpaces && !liveIds.has(project.space)) {
+        changed = true;
+        continue;
+      }
+      next.push(project);
+      continue;
+    }
+    const space = allSpaces.find(space => sshProject(space, [project]));
+    if (space) {
+      changed = true;
+      next.push({ ...project, space: space.id });
+    } else {
+      next.push(project);
+    }
+  }
   if (changed) setShared(sshProjectsKey, next);
 }
 
@@ -61,18 +75,39 @@ export async function sshAgentWorkspace(spaceId) {
   return folder;
 }
 
-export function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
+function launchPayload(id, argv, prompt) {
   let prefix = ["--"];
   if (id === "agy") prefix = ["--prompt-interactive"];
   if (id === "deepseek") prefix = argv[0] === "bash" ? [] : ["-InitialPrompt"];
-  const args = [...argv.slice(1), ...prefix, prompt];
-  if (!local || window()?.platform !== "windows") return [argv[0], ...args];
+  return { command: argv[0], args: [...argv.slice(1), ...prefix, prompt] };
+}
+
+export function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
+  const { command, args } = launchPayload(id, argv, prompt);
+  if (!local || window()?.platform !== "windows") return [command, ...args];
 
   // Carry the arguments through Herdr's interactive PowerShell as a single safe token.
-  const bytes = encodeURIComponent(JSON.stringify({ command: argv[0], args }))
+  const bytes = encodeURIComponent(JSON.stringify({ command, args }))
     .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
   return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
     appHome() + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchData", btoa(bytes)];
+}
+
+export async function prepareAgentLaunchArgs(id, argv, prompt, { local = true } = {}) {
+  const payload = launchPayload(id, argv, prompt);
+  if (!local || window()?.platform !== "windows") return [payload.command, ...payload.args];
+
+  const homeDir = appHome();
+  if (homeDir && typeof writeTextFile === "function") {
+    try {
+      const token = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+      const file = homeDir + "/.herdr-launch-" + token + ".json";
+      await writeTextFile(file, JSON.stringify(payload), null);
+      return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
+        homeDir + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchFile", file];
+    } catch {}
+  }
+  return agentLaunchArgs(id, argv, prompt, { local });
 }
 
 export const agentPresets = [
@@ -89,14 +124,14 @@ export function isDeepSeek({ tab, pane, agent, program } = {}) {
   const prog = program ?? pane?.program ?? agent?.program;
   if (prog?.key === "deepseek") return true;
   const names = [tab?.named ? tab.name : null, pane?.name, agent?.name];
-  return names.some(name => typeof name === "string" && /^deepseek(\b|$)/i.test(name.trim()));
+  return names.some(name => typeof name === "string" && /(?:^|[·:\s-])deepseek(?:\b|$)/i.test(name.trim()));
 }
 
 // A launcher tab can be waiting at a sign-in or key prompt before it reports any status.
 export function unreportedAgentTabs(space, reports) {
   const liveTabs = new Set(reports.map(agent => agent.tab));
   return (space?.tabs ?? []).filter(tab => tab.named && !liveTabs.has(tab.id) &&
-    agentPresets.some(agent => agent.name === tab.name));
+    agentPresets.some(agent => tab.name === agent.name || tab.name.endsWith(" · " + agent.name)));
 }
 
 export function activeSpace() {

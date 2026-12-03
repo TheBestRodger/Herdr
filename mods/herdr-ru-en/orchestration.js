@@ -5,9 +5,9 @@ import {
   AGENT_SCHEMAS, agentEffortsForModel, agentOptionLabels, buildAgentArgs, defaultAgentOptions, getAgentOptions, normalizeAgentOptions,
 } from "./agent-options.js";
 import { language, tr } from "./language.js";
-import { localDeepSeekArgs, remoteDeepSeekArgs } from "./launchers.js";
+import { localDeepSeekArgs, machineDeepSeekArgs } from "./launchers.js";
 import {
-  agentLaunchArgs, agentPresets, inProject, openProjectTab, requireSshAgentAccess,
+  agentPresets, inProject, openProjectTab, prepareAgentLaunchArgs, requireSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { sshTarget } from "./ssh.js";
@@ -57,9 +57,13 @@ function loadRoleOptions(savedOptions) {
   return result;
 }
 
-function agentArgs(id, opts, { remote, ssh }) {
+function agentArgs(id, opts, { machine, ssh }) {
   const resolved = normalizeAgentOptions(id, opts);
-  if (id === "deepseek") return remote ? remoteDeepSeekArgs(resolved) : localDeepSeekArgs(resolved);
+  if (id === "deepseek") {
+    return machine
+      ? machineDeepSeekArgs(resolved, machine, { notifyOnError: false })
+      : localDeepSeekArgs(resolved);
+  }
   return buildAgentArgs(id, resolved, { ssh });
 }
 
@@ -219,7 +223,7 @@ export default class Orchestration {
         const { implement, review, test } = roles;
         const { folder, overlay, space: spaceId, machine = null, target = null } = this.project;
         const remote = Boolean(machine);
-        const launchMode = { remote, ssh: Boolean(target) };
+        const launchMode = { machine, ssh: Boolean(target) };
         const required = ["orchestration", "implement", "review", ...(test ? ["test"] : [])];
         const skillsRoot = appHome() + "/mods/herdr-ru-en/skills/";
         const skills = Object.fromEntries(required.map(role => [role, skillsRoot + skillNames[role] + "/SKILL.md"]));
@@ -269,7 +273,8 @@ export default class Orchestration {
         const prompt = instruction + sshContext + "Use the role assignments from this form. " +
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
         const name = tr("Orchestration") + " · " + agents[implement].name;
-        openProjectTab({ space, folder: cwd }, { name, argv: agentLaunchArgs(implement, lead, prompt, { local: !remote }) });
+        const launchArgv = await prepareAgentLaunchArgs(implement, lead, prompt, { local: !remote });
+        openProjectTab({ space, folder: cwd }, { name, argv: launchArgv });
         this.savePreferences(true, mode, roles, savedOptionsSnapshot);
         closeOverlay(overlay);
       } catch (error) {
@@ -372,6 +377,12 @@ export default class Orchestration {
     const ready = Boolean(this.task.value().trim()) && !this.launching;
     const location = [this.project.machine ?? this.project.target, this.project.folder].filter(Boolean).join(" · ");
     return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground)
+      .on_key_down((e, cx) => {
+        if (e.key === "enter" && (e.modifiers.control || e.modifiers.platform)) {
+          cx.stop_propagation();
+          this.launch(cx);
+        }
+      })
       .child(v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(10)
         .child(div().text_size(18).font_medium().child(tr("Orchestration")))
         .child(div().truncate().text_size(11).text_color(t.muted).tooltip(location).child(location))

@@ -63,32 +63,37 @@ Install-File (Join-Path (Join-Path $PSScriptRoot 'layouts') $layoutName) $layout
 
 $modKeysSource = Join-Path $modSource 'keys.json'
 $appKeysTarget = Join-Path $AppHome 'keys.json'
-if ((Test-Path -LiteralPath $modKeysSource) -and (Test-Path -LiteralPath $appKeysTarget)) {
-    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-    $modKeys = ([IO.File]::ReadAllText($modKeysSource, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)) | ConvertFrom-Json
-    $appKeys = ([IO.File]::ReadAllText($appKeysTarget, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)) | ConvertFrom-Json
-    $changed = $false
-    foreach ($section in $modKeys.PSObject.Properties) {
-        if (-not $appKeys.PSObject.Properties[$section.Name]) {
-            $appKeys | Add-Member -NotePropertyName $section.Name -NotePropertyValue ([PSCustomObject]@{})
-            $changed = $true
-        }
-        $targetSection = $appKeys.PSObject.Properties[$section.Name].Value
-        foreach ($binding in $section.Value.PSObject.Properties) {
-            if (-not $targetSection.PSObject.Properties[$binding.Name]) {
-                $targetSection | Add-Member -NotePropertyName $binding.Name -NotePropertyValue $binding.Value
+if (Test-Path -LiteralPath $modKeysSource) {
+    if (-not (Test-Path -LiteralPath $appKeysTarget)) {
+        Install-File $modKeysSource $appKeysTarget
+    }
+    else {
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        $modKeys = ([IO.File]::ReadAllText($modKeysSource, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)) | ConvertFrom-Json
+        $appKeys = ([IO.File]::ReadAllText($appKeysTarget, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)) | ConvertFrom-Json
+        $changed = $false
+        foreach ($section in $modKeys.PSObject.Properties) {
+            if (-not $appKeys.PSObject.Properties[$section.Name]) {
+                $appKeys | Add-Member -NotePropertyName $section.Name -NotePropertyValue ([PSCustomObject]@{})
                 $changed = $true
             }
+            $targetSection = $appKeys.PSObject.Properties[$section.Name].Value
+            foreach ($binding in $section.Value.PSObject.Properties) {
+                if (-not $targetSection.PSObject.Properties[$binding.Name]) {
+                    $targetSection | Add-Member -NotePropertyName $binding.Name -NotePropertyValue $binding.Value
+                    $changed = $true
+                }
+            }
         }
-    }
-    if ($changed) {
-        $pending = Join-Path $AppHome ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
-        try {
-            $json = ($appKeys | ConvertTo-Json -Depth 5) + "`n"
-            [IO.File]::WriteAllText($pending, $json, $utf8NoBom)
-            [IO.File]::Replace($pending, $appKeysTarget, [NullString]::Value)
+        if ($changed) {
+            $pending = Join-Path $AppHome ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
+            try {
+                $json = ($appKeys | ConvertTo-Json -Depth 5) + "`n"
+                [IO.File]::WriteAllText($pending, $json, $utf8NoBom)
+                [IO.File]::Replace($pending, $appKeysTarget, [NullString]::Value)
+            }
+            finally { if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) } }
         }
-        finally { if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) } }
     }
 }
 Write-Output 'Installed Herdr RU/EN. Select it in Settings > Look.'

@@ -1,0 +1,384 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { exec, host, taskContext } from "./host.mjs";
+
+const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
+const { default: Files } = await import("../mods/herdr-ru-en/files.js");
+const { default: Tabs } = await import("../mods/herdr-ru-en/tabs.js");
+const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
+const { default: AgentOptionsPopup, agentEffortsForModel, buildAgentArgs } = await import("../mods/herdr-ru-en/agent-options.js");
+const { isDeepSeek, prepareAgentLaunchArgs, rememberSshSpaces, unreportedAgentTabs } = await import("../mods/herdr-ru-en/projects.js");
+const { terminalSelection } = await import("../mods/herdr-ru-en/terminal-copy.js");
+const { default: CopyView } = await import("../mods/herdr-ru-en/copy-view.js");
+const { default: Servers, savedHosts } = await import("../mods/herdr-ru-en/servers.js");
+
+function project(t) {
+  const parent = realpathSync(tmpdir());
+  const root = mkdtempSync(join(parent, "herdr-test-"));
+  t.after(() => {
+    assert.equal(dirname(realpathSync(root)), parent);
+    rmSync(root, { recursive: true, force: true });
+  });
+  host.space = { id: "s1", active: true, folder: root, named: true, tabs: [] };
+  host.spaces = null;
+  host.calls.length = host.commands.length = host.closedOverlays.length = 0;
+  host.terminalReads = 0;
+  host.focusedState = null;
+  host.terminalsList = [];
+  host.appHomeDir = null;
+  host.lists.clear();
+  host.prefs.clear();
+  return root;
+}
+
+async function git(root, ...args) {
+  const result = await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@localhost",
+    "-c", "commit.gpgSign=false", ...args], { cwd: root });
+  assert.equal(result.code, 0, result.stderr);
+  return result.stdout.trimEnd();
+}
+
+async function changes(cx) {
+  const panel = new Changes();
+  panel.init({}, cx);
+  await cx.drain();
+  assert.ok(panel.canAct(), panel.error);
+  return panel;
+}
+
+async function confirmable(panel, cx) {
+  panel.requestDiscard(cx);
+  panel.discard(cx);
+  assert.ok(!panel.operation, "wait for the baseline before accepting confirmation");
+  await cx.drain();
+  assert.ok(panel.prompt?.snapshot, panel.note?.detail);
+}
+
+for (const kind of ["worktree", "index", "untracked"]) {
+  test("discard requires fresh confirmation after a same-status edit to the " + kind, async t => {
+    const root = project(t), cx = taskContext(), file = join(root, "tracked file.txt");
+    const extra = join(root, "новый [1].bin");
+    await git(root, "init", "-qb", "main");
+    writeFileSync(file, "base"); await git(root, "add", "."); await git(root, "commit", "-qm", "base");
+    writeFileSync(file, "index"); await git(root, "add", "."); writeFileSync(file, "working");
+    writeFileSync(extra, Buffer.from([0, 1, 2]));
+    const panel = await changes(cx);
+    await confirmable(panel, cx);
+    if (kind === "worktree") writeFileSync(file, "new work");
+    if (kind === "untracked") writeFileSync(extra, Buffer.from([0, 2, 1]));
+    if (kind === "index") {
+      writeFileSync(file, "new index"); await git(root, "add", "--", "tracked file.txt"); writeFileSync(file, "working");
+    }
+    const displayed = panel.statusSnapshot;
+    panel.discard(cx); await cx.drain();
+    assert.equal(panel.statusSnapshot, displayed);
+    assert.match(panel.note?.detail ?? "", /confirm again/);
+    assert.equal(readFileSync(file, "utf8"), kind === "worktree" ? "new work" : "working");
+    assert.equal(await git(root, "show", ":tracked file.txt"), kind === "index" ? "new index" : "index");
+    assert.deepEqual([...readFileSync(extra)], kind === "untracked" ? [0, 2, 1] : [0, 1, 2]);
+    await confirmable(panel, cx);
+    panel.discard(cx); await cx.drain();
+    assert.equal(readFileSync(file, "utf8"), "base");
+    assert.equal(existsSync(extra), false);
+    assert.equal(panel.worktree.count, 0, panel.note?.detail);
+  });
+}
+
+test("discard before the first commit preserves ignored files and handles literal path names", async t => {
+  const root = project(t), cx = taskContext();
+  await git(root, "init", "-qb", "main");
+  writeFileSync(join(root, ".git", "info", "exclude"), "ignored.bin\n");
+  writeFileSync(join(root, "ignored.bin"), "keep");
+  writeFileSync(join(root, "[staged] file"), "staged");
+  await git(root, "--literal-pathspecs", "add", "--", "[staged] file");
+  writeFileSync(join(root, "-untracked"), "new");
+  const panel = await changes(cx);
+  await confirmable(panel, cx);
+  panel.discard(cx); await cx.drain();
+  assert.equal(panel.worktree.count, 0, panel.note?.detail);
+  assert.equal(readFileSync(join(root, "ignored.bin"), "utf8"), "keep");
+  assert.ok(!existsSync(join(root, "[staged] file")) && !existsSync(join(root, "-untracked")));
+});
+
+for (const kind of ["ignored file", "nested repository"]) {
+  test("discard protects a directory containing a new " + kind + " before replacing it with a tracked file", async t => {
+    const root = project(t), cx = taskContext(), slot = join(root, "slot"), saved = join(root, "saved");
+    await git(root, "init", "-qb", "main");
+    writeFileSync(join(root, ".git", "info", "exclude"), "keep.bin\n/saved/\n");
+    writeFileSync(slot, "base"); await git(root, "add", "."); await git(root, "commit", "-qm", "base");
+    unlinkSync(slot); mkdirSync(slot); mkdirSync(saved);
+    writeFileSync(join(slot, "visible"), "confirmed");
+    const panel = await changes(cx);
+    await confirmable(panel, cx);
+    const name = kind === "ignored file" ? "keep.bin" : "nested";
+    const item = join(slot, name);
+    if (kind === "ignored file") writeFileSync(item, "keep");
+    else await git(root, "init", "-q", item);
+    panel.discard(cx); await cx.drain();
+    assert.match(panel.note?.detail ?? "", /Move ignored files or nested repositories/);
+    assert.equal(panel.note.folder, "slot");
+    assert.equal(readFileSync(join(slot, "visible"), "utf8"), "confirmed");
+    renameSync(item, join(saved, name));
+    panel.refresh(cx, true); await cx.drain();
+    await confirmable(panel, cx);
+    panel.discard(cx); await cx.drain();
+    assert.equal(readFileSync(slot, "utf8"), "base");
+    if (kind === "ignored file") assert.equal(readFileSync(join(saved, name), "utf8"), "keep");
+    else assert.ok(existsSync(join(saved, name, ".git", "HEAD")));
+    assert.equal(panel.worktree.count, 0, panel.note?.detail);
+  });
+}
+
+test("the changed file list and its preview compare a merge to its first parent", async t => {
+  const root = project(t), cx = taskContext();
+  await git(root, "init", "-qb", "main");
+  async function commit(name) {
+    writeFileSync(join(root, name), name); await git(root, "add", "."); await git(root, "commit", "-qm", name);
+  }
+  await commit("base"); await git(root, "switch", "-qc", "feature"); await commit("added");
+  await git(root, "switch", "-q", "main"); await commit("main-only"); await git(root, "merge", "-q", "--no-edit", "feature");
+  const panel = await changes(cx);
+  panel.selectRow(panel.headHash, cx); await cx.drain();
+  const { files } = panel.commitFilesCache.get(panel.headHash);
+  assert.deepEqual(files.map(f => f.path), ["added"]);
+  panel.pickFile(files[0], null, cx); await cx.drain();
+  assert.ok(panel.rows.some(row => row.kind === "+" && row.text === "added"));
+});
+
+test("file refresh batches open directories, prunes a missing subtree and updates only notified folders", async t => {
+  const root = project(t), cx = taskContext();
+  await git(root, "init", "-qb", "main");
+  const folders = Array.from({ length: 10 }, (_, i) => "folder " + i);
+  for (const name of folders) mkdirSync(join(root, name));
+  const nested = folders[0] + "/nested";
+  mkdirSync(join(root, nested));
+  const panel = new Files();
+  panel.watch = (root, context) => { context.watch = { root }; };
+  panel.init({}, cx); await cx.drain();
+  panel.folders = new Set([...folders, nested]);
+  panel.context.listAll = true;
+  host.calls.length = 0;
+  panel.refresh(cx); await cx.drain();
+  assert.equal(host.calls.filter(call => call.program !== "git").length, 1);
+  assert.deepEqual(panel.entries.get(nested), []);
+
+  const removed = join(root, folders[0]);
+  assert.equal(dirname(realpathSync(removed)), root);
+  rmSync(removed, { recursive: true });
+  writeFileSync(join(root, folders[1], "visible"), "");
+  writeFileSync(join(root, folders[2], "later"), "");
+  panel.changedFolders([removed, join(root, folders[1], "visible")], panel.context);
+  panel.refresh(cx); await cx.drain();
+  assert.ok(!panel.folders.has(folders[0]) && !panel.entries.has(nested));
+  assert.deepEqual(panel.entries.get(folders[1]).map(e => e.name), ["visible"]);
+  assert.deepEqual(panel.entries.get(folders[2]), []);
+  assert.ok(Object.entries(panel.marks).some(([path, mark]) => path.endsWith("/folder 1/visible") && mark === "A"));
+  panel.changedFolders([root], panel.context);
+  panel.refresh(cx); await cx.drain();
+  assert.deepEqual(panel.entries.get(folders[2]).map(e => e.name), ["later"]);
+  assert.equal(panel.error, null);
+});
+
+test("a virtual file range retains both section headers and independent stage actions", () => {
+  const panel = new Changes();
+  const files = Array.from({ length: 1000 }, (_, i) => ({ path: "f" + i, status: "M" }));
+  panel.worktree = { staged: { count: 1000, files }, unstaged: { count: 1000, files } };
+  const visible = [];
+  panel.renderFileRow = (file, _theme, group, enabled) => visible.push([group, file.path, enabled]);
+  panel.fileList({}, true, [], true);
+  assert.equal(host.list.count, 2002);
+  assert.equal(visible.length, 0);
+  assert.notEqual(host.list.key(1), host.list.key(1002));
+  host.list.render({ start: 1000, end: 1003 });
+  assert.deepEqual(visible, [["staged", "f999", true], ["unstaged", "f0", true]]);
+});
+
+test("one pane snapshot supplies a hundred tabs", t => {
+  project(t);
+  host.space.tabs = Array.from({ length: 100 }, (_, i) => ({ id: "t" + i, name: "Shell", named: true, active: i === 0 }));
+  host.panes = host.space.tabs.map(tab => ({ tab: tab.id, program: { shell: true } }));
+  host.paneReads = 0;
+  const tabs = new Tabs(); tabs.init(); tabs.render();
+  assert.equal(host.paneReads, 1);
+});
+
+test("the plus menu applies saved Claude and AGY options and preserves discovered launch commands", async t => {
+  project(t);
+  host.prefs.set("herdr-customs.ru-en.agent-options", {
+    claude: { model: "sonnet", effort: "high", permission: "plan" },
+    agy: { model: "gemini-4-neon", effort: "low", permission: "plan" },
+  });
+  const menu = new NewMenu(), actions = new Map(), cx = taskContext();
+  menu.agents = [
+    { key: "claude", name: "Claude Code", run: ["wrapper", "claude"] },
+    { key: "antigravity", name: "Antigravity", run: ["agy"] },
+    { key: "codex", name: "Codex", run: ["codex", "--no-daemon"] },
+    { key: "custom", name: "Custom", run: ["wrapper", "custom"] },
+  ].map(agent => ({ ...agent, installed: true }));
+  menu.row = (id, _icon, _title, action) => { actions.set(id, action); };
+  menu.render();
+  for (const agent of menu.agents) { actions.get(agent.key)(cx); await cx.drain(); }
+  assert.deepEqual(host.commands.map(({ args }) => args.argv), [
+    ["wrapper", "claude", "--model", "sonnet", "--effort", "high", "--permission-mode", "plan"],
+    ["agy", "--model", "gemini-4-neon-low", "--effort", "low", "--mode", "plan"],
+    ["codex", "--no-daemon"], ["wrapper", "custom"],
+  ]);
+});
+
+test("AGY option filtering and buildAgentArgs keep model suffix and effort in sync", () => {
+  const opusEfforts = agentEffortsForModel("agy", "claude-opus-5-5").map(e => e.id);
+  assert.deepEqual(opusEfforts, ["default", "low", "medium", "high"]);
+  const neonEfforts = agentEffortsForModel("agy", "gemini-4-neon").map(e => e.id);
+  assert.deepEqual(neonEfforts, ["default", "low", "medium", "high", "xhigh"]);
+  // Stale/unsupported effort ("max") must normalize to default, not emit mismatched --effort max.
+  const args = buildAgentArgs("agy", { model: "claude-opus-5-5", effort: "max", permission: "default" });
+  assert.deepEqual(args, ["agy", "--model", "claude-opus-5-5-medium"]);
+});
+
+test("AgentOptionsPopup passes its overlay id to closeOverlay and releases focus handle on close", t => {
+  project(t);
+  let released = false;
+  const cx = { ...taskContext(), focus_handle: () => ({ focus() {}, release() { released = true; } }) };
+  const popup = new AgentOptionsPopup();
+  popup.init({ agent: "agy", overlay: "ov-42" }, cx);
+  popup.dismiss();
+  popup.close();
+  assert.deepEqual(host.closedOverlays, ["ov-42"]);
+  assert.equal(released, true);
+});
+
+test("orchestration tabs match DeepSeek detection and unreported agent lists", t => {
+  project(t);
+  assert.equal(isDeepSeek({ tab: { named: true, name: "Оркестрация · DeepSeek" } }), true);
+  assert.equal(isDeepSeek({ tab: { named: true, name: "Orchestration · DeepSeek" } }), true);
+  assert.equal(isDeepSeek({ tab: { named: true, name: "mydeepseek-app" } }), false);
+  const space = {
+    id: "s1",
+    tabs: [
+      { id: "t1", named: true, name: "Оркестрация · Codex" },
+      { id: "t2", named: true, name: "DeepSeek" },
+      { id: "t3", named: true, name: "Shell" },
+    ],
+  };
+  const missing = unreportedAgentTabs(space, [{ tab: "t2" }]);
+  assert.deepEqual(missing.map(tab => tab.id), ["t1"]);
+});
+
+test("rememberSshSpaces prunes closed SSH spaces once local spaces are present", t => {
+  project(t);
+  host.spaces = [
+    { id: "s-open", machine: null, tabs: [] },
+    { id: "s-new", machine: null, tabs: [{ named: true, name: "SSH · prod · /srv/app" }] },
+  ];
+  host.prefs.set("herdr-customs.ru-en.ssh-projects", [
+    { target: "old", folder: "/old", space: "s-closed" },
+    { target: "keep", folder: "/keep", space: "s-open", allowAgentSsh: true },
+    { target: "prod", folder: "/srv/app" },
+  ]);
+  rememberSshSpaces();
+  assert.deepEqual(host.prefs.get("herdr-customs.ru-en.ssh-projects"), [
+    { target: "keep", folder: "/keep", space: "s-open", allowAgentSsh: true },
+    { target: "prod", folder: "/srv/app", space: "s-new" },
+  ]);
+});
+
+test("terminalSelection avoids scanning terminals() for the focused terminal when nothing is selected", t => {
+  project(t);
+  host.focusedState = { terminal: "t1", shown: null, selection: null };
+  host.terminalsList = [{ address: "t1", selection: null }, { address: "t2", selection: { start: { row: 0, col: 0 }, end: { row: 0, col: 3 } } }];
+  assert.equal(terminalSelection("t1"), null);
+  assert.equal(terminalSelection(), null);
+  assert.equal(host.terminalReads, 0);
+  // Non-focused terminal still falls back to terminals().
+  assert.ok(terminalSelection("t2"));
+  assert.equal(host.terminalReads, 1);
+});
+
+test("CopyView ignores late async responses after close", async t => {
+  project(t);
+  const cx = taskContext();
+  const view = new CopyView();
+  view.init({ terminal: null }, cx);
+  view.close();
+  view.applyText("late text");
+  assert.equal(view.editor, null);
+  assert.equal(view.text, "");
+});
+
+test("commit graph uses a virtual list for rows and load-more control", t => {
+  const root = project(t), cx = taskContext();
+  const panel = new Changes();
+  panel.context = { key: JSON.stringify({ cwd: root, on: null, space: "s1" }) };
+  panel.root = root;
+  panel.selected = "__uncommitted__";
+  panel.message = "";
+  panel.commitFilesCache = new Map();
+  panel.branches = [];
+  panel.remotes = [];
+  panel.worktree = { count: 0, limited: false, staged: { count: 0, files: [] }, unstaged: { count: 0, files: [] } };
+  panel.commits = [];
+  panel.graphRows = Array.from({ length: 120 }, (_, i) => ({
+    id: "c" + i, hash: "c" + i, shortHash: "c" + i, subject: "msg " + i, author: "dev", timestamp: 1,
+    refs: [], isMerge: false, isUncommitted: false,
+    graph: { col: 0, color: 0, laneCount: 1, topConnected: false, bottomConnected: false, passThrough: [], mergeIn: [], branchOut: [] },
+  }));
+  panel.hasMoreCommits = true;
+  panel.input = { value: () => "", set_value: () => {} };
+  panel.handle = { focus: () => {}, release: () => {} };
+  panel.render(cx);
+  const graphList = host.lists.get("git-graph-list");
+  assert.ok(graphList);
+  assert.equal(graphList.count, 121);
+  assert.equal(graphList.key(0), "graph-c0");
+  assert.equal(graphList.key(120), "graph-load-more");
+  const rendered = graphList.render({ start: 118, end: 121 });
+  assert.equal(rendered.length, 3);
+});
+
+test("Servers parses SSH hosts and releases inputs on close", t => {
+  project(t);
+  const parsed = savedHosts('Host prod "staging"\n  HostName 10.0.0.1\nHost *\n  User root\n');
+  assert.deepEqual(parsed, [["prod", "10.0.0.1"], ["staging", "10.0.0.1"]]);
+  const view = new Servers();
+  view.init({}, taskContext());
+  view.close();
+  assert.equal(view.closed, true);
+  assert.equal(view.search, null);
+  assert.equal(view.address, null);
+});
+
+if (process.platform === "win32") {
+  test("prepareAgentLaunchArgs + start-orchestration.ps1 safely forwards JSON, quotes, backslashes and metacharacters and cleans up", async t => {
+    const root = project(t);
+    host.appHomeDir = root;
+    const prompt = JSON.stringify({
+      task: 'Check "quotes", path C:\\dir\\, symbols & | > %PATH% and кириллица',
+      size: "x".repeat(9000),
+    });
+    const script = join(process.cwd(), "mods", "herdr-ru-en", "start-orchestration.ps1");
+    const argv = await prepareAgentLaunchArgs("claude", [process.execPath, "-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))"], prompt);
+    const fileIdx = argv.indexOf("-LaunchFile");
+    assert.ok(fileIdx >= 0, "expected -LaunchFile transport on Windows");
+    const launchFile = argv[fileIdx + 1];
+    assert.equal(existsSync(launchFile), true);
+    const res = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", script, "-LaunchFile", launchFile], { cwd: root });
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(existsSync(launchFile), false, "temporary launch file must be deleted");
+    const received = JSON.parse(res.stdout);
+    assert.deepEqual(received, [prompt]);
+  });
+
+  test("install.ps1 installs keys.json even when the profile has no keys.json yet", async t => {
+    const appHome = project(t);
+    const installer = join(process.cwd(), "install.ps1");
+    const res = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", installer, "-AppHome", appHome], { cwd: process.cwd() });
+    assert.equal(res.code, 0, res.stderr);
+    const keysPath = join(appHome, "keys.json");
+    assert.equal(existsSync(keysPath), true);
+    const parsed = JSON.parse(readFileSync(keysPath, "utf8"));
+    assert.equal(parsed.terminal["ctrl-shift-y"], "herdr-ru-en.copy-view");
+  });
+}

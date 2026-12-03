@@ -1,6 +1,6 @@
 // Derived from Herdr App 0.1.18, defaults/mods/new-menu/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
-import { agentPresets, deepSeekColor, deepSeekIconPath, inProject, openProjectTab, sshProject, terminalTabOptions } from "./projects.js";
+import { agentPresets, deepSeekColor, deepSeekIconPath, sshProject, terminalTabOptions } from "./projects.js";
 import { tr } from "./language.js";
 import { startAgent as startPreset } from "./launchers.js";
 import { openOrchestration } from "./orchestration.js";
@@ -82,6 +82,9 @@ export default class NewMenu {
       cx.notify();
     });
   }
+  close() {
+    this.handle?.release();
+  }
   row(id, icon, name, action, hint = "", enabled = true) {
     const t = theme();
     return h_flex().id(id).h(31).px(9).gap(10).rounded(7).items_center().flex_none()
@@ -97,13 +100,7 @@ export default class NewMenu {
     const overlay = props()?.overlay;
     const dismiss = () => closeOverlay(overlay);
     const afterClose = action => () => { dismiss(); action(); };
-    const startAgent = (agent, cx) => {
-      if (ssh || agent.key === "codex") {
-        startPreset(ssh ? agent : agent.key, false, cx, dismiss);
-        return;
-      }
-      inProject(cx, project => openProjectTab(project, { name: agent.name, argv: agent.run }), dismiss);
-    };
+    const startAgent = (agent, cx) => startPreset(agent, false, cx, dismiss);
     const installed = this.agents.filter(a => a.installed);
     const launchable = ssh ? agentPresets : installed;
     const choices = ssh || this.failed ? launchable : [...launchable, ...this.agents.filter(a => !a.installed).slice(0, 2)];

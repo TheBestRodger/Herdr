@@ -39,7 +39,7 @@ try {
     }
 
     if (-not $secret -and [string]::IsNullOrWhiteSpace($apiKey)) {
-        Write-Host 'DeepSeek Flash'
+        Write-Host "DeepSeek ($Model)"
         Write-Host (Message 'Вставьте ключ DeepSeek API и нажмите Enter. Windows сохранит его для следующих запусков.' 'Paste your DeepSeek API key and press Enter. Windows will save it for your next session.')
         $secret = Read-Host -Prompt 'DeepSeek API key' -AsSecureString
         if (-not $secret -or $secret.Length -eq 0) { return }
@@ -75,13 +75,24 @@ try {
     if ($SkipPermissions) { $cliArgs += '--dangerously-skip-permissions' }
     elseif (-not [string]::IsNullOrWhiteSpace($PermissionMode)) { $cliArgs += @('--permission-mode', $PermissionMode) }
     if ($InitialPrompt) {
-        # Windows PowerShell's native argument binder forwards literal quotes only when escaped.
-        if ($PSVersionTable.PSVersion.Major -lt 7 -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
-            $InitialPrompt = $InitialPrompt -replace '(\\*)"', '$1$1\"'
-        }
         $cliArgs += @('--', $InitialPrompt)
     }
     Write-Host (Message "Открываю DeepSeek ($Model)…" "Opening DeepSeek ($Model)…")
+    if ($client -match '\.(exe|com)$') {
+        $quoted = @($cliArgs | ForEach-Object {
+            $s = [string]$_
+            if ($s.Length -eq 0) { '""' }
+            elseif ($s -notmatch '[\s"]') { $s }
+            else { '"' + (($s -replace '(\\*)"', '$1$1\"') -replace '(\\*)$', '$1$1') + '"' }
+        }) -join ' '
+        $psi = [Diagnostics.ProcessStartInfo]::new($client)
+        $psi.UseShellExecute = $false
+        $psi.WorkingDirectory = (Get-Location).ProviderPath
+        $psi.Arguments = $quoted
+        $proc = [Diagnostics.Process]::Start($psi)
+        $proc.WaitForExit()
+        exit $proc.ExitCode
+    }
     & $client @cliArgs
     exit $LASTEXITCODE
 }
