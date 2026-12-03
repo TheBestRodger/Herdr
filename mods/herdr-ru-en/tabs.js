@@ -122,7 +122,7 @@ export default class Tabs {
           if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 238, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 238, height: 116, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(deepseek, el => el.child(svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)))
         .when(!deepseek && Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))

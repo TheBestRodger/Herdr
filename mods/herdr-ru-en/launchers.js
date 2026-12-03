@@ -8,6 +8,7 @@ import {
   rememberSshSpaces, requireSshAgentAccess, setSshAgentAccess, sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { openOrchestration } from "./orchestration.js";
+import { openCopyView } from "./terminal-copy.js";
 import {
   CONFIGURABLE_AGENTS,
   buildAgentArgs,
@@ -122,6 +123,7 @@ export default class Launchers {
         if (command === "open-project") chooseProject(task);
         if (command === "choose-server") chooseServer();
         if (command === "orchestration") openOrchestration(task);
+        if (command === "copy-view") openCopyView();
       }
     });
   }

@@ -14,9 +14,10 @@ import Files from "./files.js";
 import Changes from "./changes.js";
 import NewMenu from "./new-menu.js";
 import Menu from "./menu.js";
+import CopyView from "./copy-view.js";
 
 const panels = { tabs: Tabs, launchers: Launchers, agentOptions: AgentOptionsPopup, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
-  pane: Pane, files: Files, changes: Changes, newMenu: NewMenu, menu: Menu, orchestration: Orchestration };
+  pane: Pane, files: Files, changes: Changes, newMenu: NewMenu, menu: Menu, orchestration: Orchestration, copyView: CopyView };
 
 export default class BilingualWorkspace extends View {
   init(initialProps, cx) {

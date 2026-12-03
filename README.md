@@ -11,6 +11,7 @@
 1. В боковой панели **Проекты** нажмите **Открыть папку** и выберите каталог со своими файлами. Повторный выбор той же папки возвращает к уже открытым вкладкам проекта. Полный путь виден под вкладками и при наведении на имя проекта.
 2. В строке **Добавить агента** нажмите **Codex**, **AGY**, **DeepSeek** или **Claude**. Каждый щелчок открывает отдельную вкладку в корне выбранного проекта. Так несколько агентов могут работать с одними файлами. Если нажать кнопку агента из старой домашней сессии, сначала откроется выбор папки.
 3. Нажмите **Файлы**, чтобы посмотреть содержимое папки. При переключении проекта меняются его вкладки, список агентов и дерево файлов. Переход в другой каталог внутри терминала сохраняет выбранную папку проекта.
+4. Для копирования текста из консолей и чатов агентов доступны: сочетания клавиш (`Ctrl+C` при выделенном тексте копирует, а без выделения передаётся программе как `^C`; также работают `Ctrl+Shift+C`, `Ctrl+Insert`, `Ctrl+Shift+A` — выделить всё, `Ctrl+Shift+Y` — открыть окно чистого текста для выделения, включая русскую раскладку), контекстное меню по правой кнопке мыши (**Копировать**, **Вставить**, **Выделить всё**, **Текст для копирования…**) и кнопки на верхней панели каждой консоли (при выделении подсвечивается кнопка **Копировать**). В TUI-чатах с захватом мыши прямое выделение работает с удержанием `Shift`, либо через кнопку **Текст для копирования**.
 
 Для проекта на Linux-сервере нажмите **Сервер** рядом с **Открыть папку**. Выберите SSH-подключение из `~/.ssh/config` или введите `user@host`. Проводник начинает с домашней папки на сервере. Можно перейти по вложенным папкам или ввести абсолютный путь и нажать **Открыть папку**. Herdr откроет SSH-терминал в этой папке, а **Файлы** и **Изменения** будут читать выбранный сервер. Для просмотра нужен SSH-вход по ключу с уже подтверждённым ключом хоста. Первый вход можно выполнить через **Открыть SSH-терминал**.
 
@@ -66,7 +67,7 @@ Choose **Server**, select an SSH host or enter `user@host`, and open the project
 
 In a local or server project, choose **+ → Orchestration**. Pick a mode, an implementer, a reviewer and an optional tester. Enter the task and choose **Run team**. All roles work from your computer via SSH in an SSH project. A space on a connected Herdr machine runs the roles through that machine's Herdr Core.
 
-Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile.
+Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile. Terminal copy works via `Ctrl+C` (copies when text is selected, otherwise passes through to the program), `Ctrl+Shift+C`, `Ctrl+Shift+A` (select all), `Ctrl+Shift+Y` (read-only selectable text view for TUI chats), the right-click context menu, and the copy/paste/text-view toolbar buttons in each pane header.
 
 ## Публикация
 

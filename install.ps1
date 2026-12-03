@@ -43,7 +43,7 @@ function Install-File([string]$Source, [string]$Target) {
 [IO.Directory]::CreateDirectory($modTarget) | Out-Null
 [IO.Directory]::CreateDirectory($layouts) | Out-Null
 Install-File (Join-Path $modSource 'mod.json') $manifest
-foreach ($file in @('deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg', 'quota-reader.cjs', 'start-orchestration.ps1')) {
+foreach ($file in @('deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg', 'copy.svg', 'paste.svg', 'select-all.svg', 'quota-reader.cjs', 'start-orchestration.ps1')) {
     Install-File (Join-Path $modSource $file) (Join-Path $modTarget $file)
 }
 foreach ($name in @('herdr-orchestration', 'herdr-developer', 'herdr-reviewer', 'herdr-tester')) {
@@ -60,4 +60,35 @@ if (Test-Path -LiteralPath $thumbnail) {
     Install-File $thumbnail (Join-Path $layouts "$packageName.png")
 }
 Install-File (Join-Path (Join-Path $PSScriptRoot 'layouts') $layoutName) $layoutTarget
+
+$modKeysSource = Join-Path $modSource 'keys.json'
+$appKeysTarget = Join-Path $AppHome 'keys.json'
+if ((Test-Path -LiteralPath $modKeysSource) -and (Test-Path -LiteralPath $appKeysTarget)) {
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    $modKeys = ([IO.File]::ReadAllText($modKeysSource, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)) | ConvertFrom-Json
+    $appKeys = ([IO.File]::ReadAllText($appKeysTarget, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)) | ConvertFrom-Json
+    $changed = $false
+    foreach ($section in $modKeys.PSObject.Properties) {
+        if (-not $appKeys.PSObject.Properties[$section.Name]) {
+            $appKeys | Add-Member -NotePropertyName $section.Name -NotePropertyValue ([PSCustomObject]@{})
+            $changed = $true
+        }
+        $targetSection = $appKeys.PSObject.Properties[$section.Name].Value
+        foreach ($binding in $section.Value.PSObject.Properties) {
+            if (-not $targetSection.PSObject.Properties[$binding.Name]) {
+                $targetSection | Add-Member -NotePropertyName $binding.Name -NotePropertyValue $binding.Value
+                $changed = $true
+            }
+        }
+    }
+    if ($changed) {
+        $pending = Join-Path $AppHome ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
+        try {
+            $json = ($appKeys | ConvertTo-Json -Depth 5) + "`n"
+            [IO.File]::WriteAllText($pending, $json, $utf8NoBom)
+            [IO.File]::Replace($pending, $appKeysTarget, [NullString]::Value)
+        }
+        finally { if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) } }
+    }
+}
 Write-Output 'Installed Herdr RU/EN. Select it in Settings > Look.'

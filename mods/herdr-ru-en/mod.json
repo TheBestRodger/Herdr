@@ -1,6 +1,10 @@
 {
   "place": "none",
   "title": "Herdr RU/EN",
+  "overlay": {
+    "width": 296,
+    "height": 376
+  },
   "palette": [
     {
       "title": "Open project folder / Открыть папку проекта",
@@ -16,6 +20,11 @@
       "title": "Orchestration / Оркестрация",
       "command": "herdr-ru-en.orchestration",
       "words": "agents team review test implement агенты команда ревью тесты"
+    },
+    {
+      "title": "Copy terminal text / Текст терминала для копирования",
+      "command": "herdr-ru-en.copy-view",
+      "words": "copy text select clipboard chat terminal копировать текст выделить буфер чат терминал"
     }
   ]
 }

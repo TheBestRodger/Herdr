@@ -1,0 +1,14 @@
+{
+  "terminal": {
+    "ctrl-c": "terminal.copy",
+    "ctrl-shift-c": "terminal.copy",
+    "ctrl-shift-a": "terminal.select_all",
+    "ctrl-shift-y": "herdr-ru-en.copy-view",
+    "ctrl-с": "terminal.copy",
+    "ctrl-shift-с": "terminal.copy",
+    "ctrl-м": "terminal.paste_image",
+    "ctrl-shift-м": "terminal.paste",
+    "ctrl-shift-ф": "terminal.select_all",
+    "ctrl-shift-н": "herdr-ru-en.copy-view"
+  }
+}
