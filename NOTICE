@@ -10,3 +10,7 @@ The layout routes its panels to the bundled mod. The panels add bilingual
 labels, a persistent language selector, and compact toolbar controls.
 
 Icons, fonts and other runtime assets are provided by the installed Herdr App.
+
+The Windows installer includes Herdr App and herdr-core with their original
+licenses and third-party notices. Its initial keymap includes defaults/keys.json
+from Herdr App v0.1.20, distributed under Apache License 2.0.

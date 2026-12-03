@@ -49,6 +49,10 @@ Herdr автоматически подбирает навык по роли. М
 
 ## Установка в Windows
 
+Для нового ноутбука с Windows 10/11 x64 скачайте [полный релиз 1.0.0](releases/Herdr-RU-EN-1.0.0-windows-x64.zip). Извлеките ZIP, запустите `Herdr-RU-EN-Setup.exe` и откройте **Herdr RU-EN** из меню **Пуск**. Установщик включает Herdr App 0.1.20, Core 0.1.23 и макет, использует отдельный профиль и работает без интернета и прав администратора. [Краткая инструкция](INSTALL-RU.txt)
+
+### Добавить макет в уже установленный Herdr
+
 1. Установите настольный [Herdr App](https://herdr.dev/) и откройте его хотя бы один раз. Макет проверен с версией 0.1.18.
 2. Скачайте проект или клонируйте репозиторий. Откройте PowerShell в папке, где лежит этот README, и выполните `.\install.ps1`.
 3. В Herdr нажмите `Ctrl+,`, откройте **Look** и выберите **Herdr RU/EN**. Сочетание `Ctrl+Shift+L` листает установленные макеты.
@@ -70,6 +74,8 @@ In a local or server project, choose **+ → Orchestration**. Pick a mode, an im
 Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile. Terminal copy works via `Ctrl+C` (copies when text is selected, otherwise passes through to the program), `Ctrl+Shift+C`, `Ctrl+Shift+A` (select all), `Ctrl+Shift+Y` (read-only selectable text view for TUI chats), the right-click context menu, and the copy/paste/text-view toolbar buttons in each pane header.
 
 ## Публикация
+
+Полный релиз Windows собирается командой `.\scripts\package-windows.ps1` из Git-ревизии `HEAD` в папку `releases`. Для сборки нужны Inno Setup 6.4.3, Git, Windows PowerShell, системные tar и curl. Через `-IsccPath` можно указать путь к `ISCC.exe`, через `-Revision` — тег или коммит. Параметр `-AssetDirectory` принимает папку с заранее скачанными `herdr-app-windows-x86_64.tar.gz` и `herdr-core-windows-x86_64.zip`. Сборщик сверяет SHA-256 обоих архивов с зафиксированными значениями. [Версии и контрольные суммы](scripts/windows/release.psd1)
 
 В клоне репозитория запустите `node --test tests/workspace.test.mjs` для проверки панелей и операций Git (Node.js 22.15+). После коммита выполните `.\scripts\package-portable.ps1`, чтобы собрать оба portable-архива из `HEAD`. Параметр `-Revision` принимает тег или хеш коммита. Под обоими именами поставляется один комплект с поддержкой локальных и SSH-проектов.
 
