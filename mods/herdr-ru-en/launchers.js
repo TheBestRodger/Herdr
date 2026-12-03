@@ -167,17 +167,19 @@ export default class Launchers {
           baseHint = tr("Open DeepSeek. Shift-click to replace the API key.");
         }
         const hint = summary ? `${baseHint} (${summary})` : baseHint;
+        const launch = Button.new("launch-" + agent.id).tab_index(0).accessibility_label(agent.name)
+          .tooltip(hint).px(compact ? 6 : 9).flex_none().flex().items_center().justify_center()
+          .text_color(t.foreground).text_size(12).font_medium().cursor_pointer()
+          .hover(style => style.bg(t.hover))
+          .on_click((event, cx) => startAgent(agent, event.modifiers?.shift === true, cx))
+          .child(agent.name);
 
         if (!configurable) {
-          return Button.new("launch-" + agent.id).tab_index(0).accessibility_label(agent.name)
-            .tooltip(hint).h(25).px(compact ? 6 : 10).flex_none().flex().items_center().justify_center()
-            .rounded(6).border(1).border_color(t.border).bg(t.surface).text_color(t.foreground)
-            .text_size(12).font_medium().cursor_pointer().hover(style => style.bg(t.hover))
-            .on_click((event, cx) => startAgent(agent, event.modifiers?.shift === true, cx))
-            .child(agent.name);
+          return launch.h(25).rounded(6).border(1).border_color(t.border).bg(t.surface);
         }
 
-        const optsHint = `${agent.name} · ${tr("Model, depth & permissions")}${summary ? ` (${summary})` : ""}`;
+        const optsLabel = `${agent.name} · ${tr("Configure model, reasoning and permissions")}`;
+        const optsHint = summary ? `${optsLabel} (${summary})` : optsLabel;
         return h_flex()
           .id("launch-group-" + agent.id)
           .h(25)
@@ -188,22 +190,14 @@ export default class Launchers {
           .border_color(custom ? t.accent : t.border)
           .bg(t.surface)
           .overflow_hidden()
-          .child(
-            Button.new("launch-" + agent.id).tab_index(0).accessibility_label(agent.name)
-              .tooltip(hint).h_full().px(compact ? 6 : 9).flex().items_center().justify_center()
-              .text_color(t.foreground).text_size(12).font_medium().cursor_pointer()
-              .hover(style => style.bg(t.hover))
-              .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOptions(agent.id); })
-              .on_click((event, cx) => startAgent(agent, event.modifiers?.shift === true, cx))
-              .child(agent.name)
-          )
+          .child(launch.h_full()
+            .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOptions(agent.id); }))
           .child(div().w(1).h(15).flex_none().bg(t.border))
           .child(
-            div().id("launch-opts-" + agent.id).h_full().px(5).flex().items_center().justify_center().gap(3)
+            Button.new("launch-opts-" + agent.id).tab_index(0).h_full().px(5).flex().items_center().justify_center().gap(3)
               .cursor_pointer().text_size(10).text_color(custom ? t.accent : t.dim)
               .hover(style => style.bg(t.hover).text_color(t.foreground))
-              .tooltip(optsHint).accessibility_label(optsHint)
-              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .tooltip(optsHint).accessibility_label(optsLabel)
               .on_click(() => openOptions(agent.id))
               .when(custom, el => el.child(div().size(5).rounded(3).bg(t.accent)))
               .child("▾")

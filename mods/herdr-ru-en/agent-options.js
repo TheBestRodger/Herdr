@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { Button, h_flex, v_flex } from "gpui-base";
 import { closeOverlay, shared, setShared, theme } from "herdr";
 import { tr } from "./language.js";
 import { startAgent } from "./launchers.js";
@@ -64,13 +64,13 @@ export const AGENT_SCHEMAS = {
     name: "Codex",
     models: [
       { id: "default", label: "Default" },
-      { id: "gpt-5.4", label: "GPT-5.4" },
-      { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" },
-      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
-      { id: "gpt-5.2-codex", label: "GPT-5.2 Codex" },
-      { id: "gpt-5.1-codex-max", label: "GPT-5.1 Max" },
-      { id: "o3", label: "o3" },
-      { id: "o4-mini", label: "o4-mini" },
+      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+      { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+      { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
+      { id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
+      { id: "gpt-6-astra", label: "GPT-6 Astra" },
+      { id: "gpt-6-sol", label: "GPT-6 Sol" },
+      { id: "gpt-6-luna", label: "GPT-6 Luna", supportsUltra: false },
     ],
     efforts: [
       { id: "default", label: "Default" },
@@ -78,6 +78,8 @@ export const AGENT_SCHEMAS = {
       { id: "medium", label: "Medium" },
       { id: "high", label: "High" },
       { id: "xhigh", label: "XHigh" },
+      { id: "max", label: "Max" },
+      { id: "ultra", label: "Ultra" },
     ],
     permissions: [
       { id: "default", label: "Standard" },
@@ -114,6 +116,12 @@ export const AGENT_SCHEMAS = {
   },
 };
 
+export function agentEffortsForModel(agentId, modelId) {
+  const { models, efforts } = AGENT_SCHEMAS[agentId];
+  const model = models.find(item => item.id === modelId);
+  return model?.supportsUltra === false ? efforts.filter(item => item.id !== "ultra") : efforts;
+}
+
 export function defaultAgentOptions(agentId) {
   const schema = AGENT_SCHEMAS[agentId];
   if (!schema) return { model: "default", effort: "default", permission: "default" };
@@ -128,17 +136,17 @@ export function normalizeAgentOptions(agentId, raw, fallback = defaultAgentOptio
   const defaults = defaultAgentOptions(agentId);
   const schema = AGENT_SCHEMAS[agentId];
   if (!schema) return defaults;
-  const valid = (list, val, fb) => list.some(item => item.id === val) ? val : fb;
-  const base = {
-    model: valid(schema.models, fallback?.model, defaults.model),
-    effort: valid(schema.efforts, fallback?.effort, defaults.effort),
-    permission: valid(schema.permissions, fallback?.permission, defaults.permission),
+  const options = raw && typeof raw === "object" ? raw : {};
+  const resolve = (field, choices) => {
+    const saved = choices.find(item => item.id === options[field]);
+    const inherited = choices.find(item => item.id === fallback?.[field]);
+    return saved?.id ?? inherited?.id ?? defaults[field];
   };
-  if (!raw || typeof raw !== "object") return base;
+  const model = resolve("model", schema.models);
   return {
-    model: valid(schema.models, raw.model, base.model),
-    effort: valid(schema.efforts, raw.effort, base.effort),
-    permission: valid(schema.permissions, raw.permission, base.permission),
+    model,
+    effort: resolve("effort", agentEffortsForModel(agentId, model)),
+    permission: resolve("permission", schema.permissions),
   };
 }
 
@@ -215,21 +223,22 @@ export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh =
   }
 
   if (agentId === "codex") {
+    const { model, effort, permission } = normalizeAgentOptions(agentId, opts);
     const args = ["codex", "--no-daemon"];
-    if (opts.model && opts.model !== "default") args.push("-m", opts.model);
-    if (opts.effort && opts.effort !== "default") args.push("-c", `model_reasoning_effort="${opts.effort}"`);
-    if (ssh && opts.permission !== "full") {
-      const base = ["workspace", "auto"].includes(opts.permission) ? ":workspace" : ":read-only";
+    if (model !== "default") args.push("-m", model);
+    if (effort !== "default") args.push("-c", `model_reasoning_effort="${effort}"`);
+    if (ssh && permission !== "full") {
+      const base = ["workspace", "auto"].includes(permission) ? ":workspace" : ":read-only";
       args.push("-c", "default_permissions=herdr-ssh", "-c", `permissions.herdr-ssh.extends=${base}`,
         "-c", "permissions.herdr-ssh.network.enabled=true");
-      if (opts.permission !== "default") args.push("-a", "on-request");
-      if (opts.permission === "auto") args.push("-c", "approvals_reviewer=auto_review");
+      if (permission !== "default") args.push("-a", "on-request");
+      if (permission === "auto") args.push("-c", "approvals_reviewer=auto_review");
       return args;
     }
-    if (opts.permission === "read-only") args.push("-s", "read-only", "-a", "on-request");
-    else if (opts.permission === "workspace") args.push("-s", "workspace-write", "-a", "on-request");
-    else if (opts.permission === "auto") args.push("--approve-for-me");
-    else if (opts.permission === "full") args.push("--dangerously-bypass-approvals-and-sandbox");
+    if (permission === "read-only") args.push("-s", "read-only", "-a", "on-request");
+    else if (permission === "workspace") args.push("-s", "workspace-write", "-a", "on-request");
+    else if (permission === "auto") args.push("--approve-for-me");
+    else if (permission === "full") args.push("--dangerously-bypass-approvals-and-sandbox");
     return args;
   }
 
@@ -257,6 +266,7 @@ export default class AgentOptionsPopup {
   init(options, cx) {
     this.agentId = CONFIGURABLE_AGENTS.has(options?.agent) ? options.agent : "agy";
     this.handle = cx.focus_handle();
+    this.handle.focus();
   }
 
   render() {
@@ -270,10 +280,11 @@ export default class AgentOptionsPopup {
       const activeBg = danger ? t.ansi1 + "28" : t.selected;
       const activeBorder = danger ? t.ansi1 : t.accent;
       const activeFg = danger ? t.ansi1 : t.foreground;
-      return div()
-        .id(id)
+      return Button.new(id)
+        .tab_index(0)
         .h(26)
         .px(9)
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
@@ -282,7 +293,7 @@ export default class AgentOptionsPopup {
         .border_color(active ? activeBorder : t.border)
         .bg(active ? activeBg : t.surface)
         .text_size(11.5)
-        .text_color(active ? activeFg : danger ? t.muted : t.muted)
+        .text_color(active ? activeFg : t.muted)
         .cursor_pointer()
         .hover(s => s.bg(active ? activeBg : t.hover).text_color(danger ? t.ansi1 : t.foreground))
         .on_click(onClick)
@@ -331,17 +342,17 @@ export default class AgentOptionsPopup {
       // Body
       .child(v_flex().id("agent-options-body").flex_1().min_h(0).overflow_y_scroll().p(12).gap(14)
         .child(section("Model", schema.models, "model"))
-        .child(section("Depth", schema.efforts, "effort"))
+        .child(section("Reasoning effort", agentEffortsForModel(this.agentId, opts.model), "effort"))
         .child(section("Permissions", schema.permissions, "permission")))
       // Footer: preview + launch
       .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border).bg(t.raised)
         .child(div().w_full().truncate().text_size(10.5).text_color(t.dim).tooltip(preview).child(preview))
         .child(h_flex().gap(8).justify_end()
-          .child(div().id("opt-done").h(28).px(12).flex().items_center().rounded(6).border_1().border_color(t.border)
+          .child(Button.new("opt-done").tab_index(0).h(28).px(12).flex().items_center().rounded(6).border_1().border_color(t.border)
             .bg(t.surface).text_size(12).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click(() => closeOverlay()).child(tr("Done")))
           .child(
-            div().id("opt-launch").h(28).px(12).flex().items_center().rounded(6)
+            Button.new("opt-launch").tab_index(0).h(28).px(12).flex().items_center().rounded(6)
               .bg(t.solid).text_size(12).text_color(t.solid_foreground).font_medium().cursor_pointer()
               .on_click((_e, cx) => startAgent(this.agentId, false, cx, () => closeOverlay()))
               .child(`${tr("Launch")} ${schema.name}`)

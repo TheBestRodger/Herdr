@@ -98,8 +98,8 @@ export default class NewMenu {
     const dismiss = () => closeOverlay(overlay);
     const afterClose = action => () => { dismiss(); action(); };
     const startAgent = (agent, cx) => {
-      if (ssh) {
-        startPreset(agent, false, cx, dismiss);
+      if (ssh || agent.key === "codex") {
+        startPreset(ssh ? agent : agent.key, false, cx, dismiss);
         return;
       }
       inProject(cx, project => openProjectTab(project, { name: agent.name, argv: agent.run }), dismiss);

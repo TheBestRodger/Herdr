@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { Button, h_flex, Textarea, TextareaState, v_flex } from "gpui-base";
 import { appHome, closeOverlay, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
 import {
-  AGENT_SCHEMAS, agentOptionLabels, buildAgentArgs, defaultAgentOptions, getAgentOptions, normalizeAgentOptions,
+  AGENT_SCHEMAS, agentEffortsForModel, agentOptionLabels, buildAgentArgs, defaultAgentOptions, getAgentOptions, normalizeAgentOptions,
 } from "./agent-options.js";
 import { language, tr } from "./language.js";
 import { localDeepSeekArgs, remoteDeepSeekArgs } from "./launchers.js";
@@ -351,7 +351,7 @@ export default class Orchestration {
       .when(expanded && Boolean(schema), el => el.child(
         v_flex().flex_none().pt(8).gap(9).border_t(1).border_color(t.border)
           .child(this.optionGroup(role, agentId, "Model", schema.models, "model", opts))
-          .child(this.optionGroup(role, agentId, "Reasoning effort", schema.efforts, "effort", opts))
+          .child(this.optionGroup(role, agentId, "Reasoning effort", agentEffortsForModel(agentId, opts.model), "effort", opts))
           .child(this.optionGroup(role, agentId, "Permissions", schema.permissions, "permission", opts))
           .child(h_flex().flex_none().items_center().gap(8).pt(2)
             .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim)
