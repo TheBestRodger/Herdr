@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { Button, exec, host, renderButtons, taskContext } from "./host.mjs";
+import { Button, div, exec, host, renderButtons, taskContext, v_virtual_list } from "./host.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
@@ -183,18 +183,59 @@ test("file refresh batches open directories, prunes a missing subtree and update
   assert.equal(panel.error, null);
 });
 
-test("a virtual file range retains both section headers and independent stage actions", () => {
+test("working files expose independent preview and stage buttons while commit files virtualize via on_item_click", t => {
+  const root = project(t), cx = taskContext();
   const panel = new Changes();
-  const files = Array.from({ length: 1000 }, (_, i) => ({ path: "f" + i, status: "M" }));
-  panel.worktree = { staged: { count: 1000, files }, unstaged: { count: 1000, files } };
-  const visible = [];
-  panel.renderFileRow = (file, _theme, group, enabled) => visible.push([group, file.path, enabled]);
-  panel.fileList({}, true, [], true);
-  assert.equal(host.list.count, 2002);
-  assert.equal(visible.length, 0);
-  assert.notEqual(host.list.key(1), host.list.key(1002));
-  host.list.render({ start: 1000, end: 1003 });
-  assert.deepEqual(visible, [["staged", "f999", true], ["unstaged", "f0", true]]);
+  panel.context = { key: JSON.stringify({ cwd: root, on: null, space: "s1" }) };
+  panel.root = root;
+  panel.selected = "__uncommitted__";
+  panel.message = "";
+  panel.commitFilesCache = new Map();
+  panel.branches = [];
+  panel.remotes = [];
+  panel.commits = [];
+  panel.graphRows = [];
+  panel.input = { value: () => "", set_value: () => {} };
+  panel.handle = { focus: () => {}, release: () => {} };
+  panel.worktree = {
+    count: 1, limited: false,
+    staged: { count: 1, files: [{ path: "same.js", status: "M", add: 1, del: 0 }] },
+    unstaged: { count: 1, files: [{ path: "same.js", status: "M", add: 2, del: 1 }] },
+  };
+  const actions = [];
+  panel.pickFile = (file, group) => actions.push(["pick", group, file.path]);
+  panel.updateIndex = (group, path) => actions.push(["index", group, path]);
+
+  const buttons = renderButtons(panel, cx);
+  assert.equal(host.lists.has("changes-list"), false);
+  for (const id of ["file-preview-staged-same.js", "index-staged-same.js", "index-staged-all-files",
+    "file-preview-unstaged-same.js", "index-unstaged-same.js", "index-unstaged-all-files"]) {
+    assert.ok(buttons.has(id), "expected working file control " + id);
+    buttons.get(id)({}, cx);
+  }
+  assert.deepEqual(actions, [
+    ["pick", "staged", "same.js"], ["index", "staged", "same.js"], ["index", "staged", null],
+    ["pick", "unstaged", "same.js"], ["index", "unstaged", "same.js"], ["index", "unstaged", null],
+  ]);
+
+  actions.length = 0;
+  panel.selected = "abc123";
+  panel.commits = [{ hash: "abc123", shortHash: "abc123", subject: "test", author: "dev" }];
+  const commitFiles = Array.from({ length: 1000 }, (_, i) => ({ path: "f" + i, status: "M", add: 1, del: 0 }));
+  panel.commitFilesCache.set("abc123", { files: commitFiles, limited: false });
+  panel.render(cx);
+  const commitList = host.lists.get("commit-files-list");
+  assert.ok(commitList);
+  assert.equal(commitList.count, 1000);
+  assert.equal(commitList.key(42), "file-abc123-f42");
+  assert.equal(commitList.render({ start: 40, end: 43 }).length, 3);
+  commitList.onItemClick("file-abc123-f42", cx);
+  assert.deepEqual(actions, [["pick", null, "f42"]]);
+});
+
+test("virtual list renderer rejects event handlers like gpui-shell", () => {
+  v_virtual_list("bad-list", 1, 28, () => "k0", () => [div().id("row").on_click(() => {})]);
+  assert.throws(() => host.lists.get("bad-list").render({ start: 0, end: 1 }), /on_click.*virtual list renderer/);
 });
 
 test("one pane snapshot supplies a hundred tabs", t => {
@@ -535,6 +576,9 @@ test("commit graph uses a virtual list for rows and load-more control", t => {
   panel.hasMoreCommits = true;
   panel.input = { value: () => "", set_value: () => {} };
   panel.handle = { focus: () => {}, release: () => {} };
+  const clicks = [];
+  panel.selectRow = id => clicks.push(["select", id]);
+  panel.loadMoreCommits = () => clicks.push(["more"]);
   panel.render(cx);
   const graphList = host.lists.get("git-graph-list");
   assert.ok(graphList);
@@ -543,6 +587,9 @@ test("commit graph uses a virtual list for rows and load-more control", t => {
   assert.equal(graphList.key(120), "graph-load-more");
   const rendered = graphList.render({ start: 118, end: 121 });
   assert.equal(rendered.length, 3);
+  graphList.onItemClick("graph-c0", cx);
+  graphList.onItemClick("graph-load-more", cx);
+  assert.deepEqual(clicks, [["select", "c0"], ["more"]]);
 });
 
 test("Servers parses SSH hosts and releases inputs on close", t => {

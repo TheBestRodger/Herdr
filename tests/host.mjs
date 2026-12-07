@@ -66,21 +66,37 @@ export { noOp as props, noOp as layout,
 
 // Style methods return the element. Conditions and list ranges still run the panel's own code.
 let renderingButtons;
-export function renderButtons(view) {
+let virtualListRenderDepth = 0;
+const layoutForbiddenHandlers = new Set([
+  "on_click", "on_mouse_down", "on_mouse_up", "on_mouse_move", "on_mouse_down_out",
+  "on_window_mouse_move", "on_window_mouse_up", "on_hover", "on_key_down", "on_key_up",
+  "on_modifiers_changed", "on_scroll_wheel", "on_pinch", "on_action", "on_drop",
+  "on_size_change", "on_change", "on_step", "on_open_change", "on_confirm", "on_dismiss",
+  "on_item_click", "on_item_secondary_click",
+]);
+export function renderButtons(view, cx) {
   const buttons = new Map();
   const previous = renderingButtons;
   renderingButtons = buttons;
-  try { view.render(); } finally { renderingButtons = previous; }
+  try { view.render(cx); } finally { renderingButtons = previous; }
   return buttons;
 }
 
-export function div(id) {
+export function div(id, listInfo) {
+  let elementId = typeof id === "string" ? id : null;
   const el = new Proxy({}, { get: (_, method) => {
     if (method === "when") return (condition, fn) => condition ? fn(el) : el;
-    if (method === "on_click" && renderingButtons && typeof id === "string") {
+    if (method === "id") return nextId => { if (typeof nextId === "string") elementId = nextId; return el; };
+    if (virtualListRenderDepth > 0 && layoutForbiddenHandlers.has(method)) {
+      throw Error(`${method} cannot be registered inside a virtual list renderer`);
+    }
+    if (method === "on_item_click" && listInfo) {
+      return handler => { listInfo.onItemClick = handler; return el; };
+    }
+    if (method === "on_click" && renderingButtons && elementId) {
       return handler => {
-        if (renderingButtons.has(id)) throw Error("Duplicate button ID in one render: " + id);
-        renderingButtons.set(id, handler);
+        if (renderingButtons.has(elementId)) throw Error("Duplicate button ID in one render: " + elementId);
+        renderingButtons.set(elementId, handler);
         return el;
       };
     }
@@ -101,10 +117,16 @@ export const TextareaState = { new({ value = "" }) {
 } };
 export const Scrollbar = { vertical: div };
 export function v_virtual_list(id, count, size, key, render) {
-  const info = { id, count, size, key, render };
+  const info = {
+    id, count, size, key, onItemClick: null,
+    render(range, cx) {
+      virtualListRenderDepth++;
+      try { return render(range, cx); } finally { virtualListRenderDepth--; }
+    },
+  };
   host.list = info;
   host.lists.set(id, info);
-  return div();
+  return div(undefined, info);
 }
 
 export function taskContext() {

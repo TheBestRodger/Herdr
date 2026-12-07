@@ -287,7 +287,7 @@ function actionButton(t, id, label, enabled, click, variant = "secondary") {
   return div().id(id).h(30).px(8).min_w(0).flex().items_center().justify_center().rounded(6).text_size(12)
     .bg(enabled && primary ? t.solid : t.raised)
     .text_color(!enabled ? t.dim : primary ? t.solid_foreground : danger ? t.ansi1 : t.foreground)
-    .when(enabled, e => e.cursor_pointer().hover(s => s.bg(primary ? t.solid : t.hover)).on_click(click))
+    .when(enabled, e => e.cursor_pointer().hover(s => s.bg(primary ? t.solid : t.hover)).when(Boolean(click), el => el.on_click(click)))
     .accessibility_label(label)
     .child(div().min_w(0).truncate().child(label));
 }
@@ -941,7 +941,6 @@ export default class Changes {
       .cursor_pointer()
       .when(isSelected, e => e.bg(t.selected))
       .hover(s => s.bg(isSelected ? t.selected : t.hover))
-      .on_click((_e, cx) => this.selectRow(row.id, cx))
       .child(this.renderGraphCell(row, laneCols, t))
       .when(row.isUncommitted, e => e.child(
         h_flex().flex_1().min_w(0).items_center().gap(6)
@@ -980,9 +979,11 @@ export default class Changes {
     const dir = parts.join("/");
     const renamed = f.oldPath && f.oldPath !== f.path;
     const open = this.open?.path === f.path && this.open.group === group;
+    const rowId = `${group ?? this.selected}-${f.path}`;
     return h_flex()
-      .id(`change-${group ?? this.selected}-${f.path}`)
+      .id(`change-${rowId}`)
       .h(28)
+      .w_full()
       .flex_none()
       .px(8)
       .gap(4)
@@ -990,8 +991,8 @@ export default class Changes {
       .rounded(7)
       .when(open, e => e.bg(t.selected))
       .hover(s => s.bg(open ? t.selected : t.hover))
-      .child(h_flex().id("file-preview").flex_1().h_full().min_w(0).items_center().gap(7).cursor_pointer().tooltip(f.path)
-        .on_click((_e, cx) => this.pickFile(f, group, cx))
+      .child(h_flex().id(`file-preview-${rowId}`).flex_1().h_full().min_w(0).items_center().gap(7).cursor_pointer().tooltip(f.path)
+        .when(Boolean(group), e => e.on_click((_e, cx) => this.pickFile(f, group, cx)))
         .child(div().w(12).flex_none().text_size(11).text_color(statusColor(f.status, t)).child(f.status))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
           .child(div().min_w(0).truncate().child(renamed ? `${f.oldPath.split("/").pop()} → ${name}` : name))
@@ -1001,34 +1002,64 @@ export default class Changes {
       .when(Boolean(group), e => e.child(this.indexButton(t, group, f.path, editable)));
   }
 
-  fileList(t, working, commitFiles, editable) {
-    const { staged, unstaged } = this.worktree;
-    const sectionSize = group => group.count ? 1 + group.files.length : 0;
-    const stagedSize = sectionSize(staged);
-    const count = working ? stagedSize + sectionSize(unstaged) : commitFiles.length;
+  renderWorkingFiles(t, editable) {
+    return ["staged", "unstaged"].flatMap(group => {
+      const { count, files } = this.worktree[group];
+      if (!count) return [];
+      return [
+        h_flex().h(28).flex_none().px(8).gap(6).items_center().text_color(t.muted).text_size(11)
+          .child(div().font_medium().child(tr(group === "staged" ? "Staged changes" : "Unstaged changes")))
+          .child(div().text_color(t.dim).child(String(count)))
+          .child(div().flex_1()).child(this.indexButton(t, group, null, editable)),
+        ...files.map(file => this.renderFileRow(file, t, group, editable)),
+      ];
+    });
+  }
+
+  commitFileList(t, commitFiles) {
     const selected = this.selected;
-    const rowAt = index => {
-      if (!working) return { file: commitFiles[index], group: null };
-      const group = index < stagedSize ? "staged" : "unstaged";
-      const section = group === "staged" ? staged : unstaged;
-      const offset = group === "staged" ? index : index - stagedSize;
-      return { file: section.files[offset - 1], group, count: section.count };
-    };
-    return v_virtual_list("changes-list", count, 28, index => {
-      const { file, group } = rowAt(index);
-      return file ? `file-${group ?? selected}-${file.path}` : `header-${group}`;
-    }, range => {
-      const rows = [];
-      for (let index = range.start; index < range.end; index++) {
-        const { file, group, count } = rowAt(index);
-        rows.push(file ? this.renderFileRow(file, t, group, editable) :
-          h_flex().h(28).px(8).gap(6).items_center().text_color(t.muted).text_size(11)
-            .child(div().font_medium().child(tr(group === "staged" ? "Staged changes" : "Unstaged changes")))
-            .child(div().text_color(t.dim).child(String(count)))
-            .child(div().flex_1()).child(this.indexButton(t, group, null, editable)));
+    const prefix = `file-${selected}-`;
+    return v_virtual_list(
+      "commit-files-list",
+      commitFiles.length,
+      28,
+      index => `${prefix}${commitFiles[index].path}`,
+      range => commitFiles.slice(range.start, range.end).map(file => this.renderFileRow(file, t, null, false)),
+    ).size_full().on_item_click((itemKey, cx) => {
+      if (this.selected !== selected || !itemKey.startsWith(prefix)) return;
+      const path = itemKey.slice(prefix.length);
+      const files = this.commitFilesCache.get(selected)?.files ?? commitFiles;
+      const file = files.find(entry => entry.path === path);
+      if (file) this.pickFile(file, null, cx);
+    });
+  }
+
+  commitGraphList(t, lang, nowSec) {
+    return v_virtual_list(
+      "git-graph-list",
+      this.graphRows.length + (this.hasMoreCommits ? 1 : 0),
+      GRAPH_ROW_HEIGHT,
+      index => {
+        const row = this.graphRows[index];
+        return row ? `graph-${row.id}` : "graph-load-more";
+      },
+      range => {
+        const items = [];
+        for (let index = range.start; index < range.end; index++) {
+          const row = this.graphRows[index];
+          if (row) items.push(this.renderGraphRow(row, this.maxLanes, lang, nowSec, t));
+          else items.push(h_flex().h(GRAPH_ROW_HEIGHT).px(10).items_center().child(
+            actionButton(t, "load-more-commits", tr(this.loadingMore ? "Loading history…" : "Load more commits"), !this.loadingMore, null).flex_1()));
+        }
+        return items;
+      },
+    ).size_full().on_item_click((itemKey, cx) => {
+      if (itemKey === "graph-load-more") {
+        if (!this.loadingMore) this.loadMoreCommits(cx);
+      } else if (itemKey.startsWith("graph-")) {
+        this.selectRow(itemKey.slice("graph-".length), cx);
       }
-      return rows;
-    }).size_full();
+    });
   }
 
   branchTrigger(t, action, label, title, canAct) {
@@ -1055,7 +1086,8 @@ export default class Changes {
       .child(div().w(12).flex_none().text_color(t.accent).child(ref === chosen ? "✓" : " "))
       .child(div().min_w(0).truncate().child(name));
     const local = this.branches.filter(branch => branch.local), remote = this.branches.filter(branch => !branch.local);
-    return v_flex().id(`branch-picker-${mode}`).flex_none().max_h(146).overflow_y_scrollbar().px(6).py(3)
+    const rowsHeight = ((graph ? 2 : 0) + local.length + (graph ? remote.length : 0)) * 26 + (graph && remote.length > 0 ? 20 : 0);
+    return v_flex().id(`branch-picker-${mode}`).flex_none().h(Math.min(146, 7 + Math.max(rowsHeight, 26))).overflow_y_scrollbar().px(6).py(3)
       .border_b(1).border_color(t.border)
       .when(graph, e => e.child(option(null, tr("Current branch"))).child(option(ALL_BRANCHES, tr("All branches"))))
       .children(local.map(branch => option(branch.ref, branch.name)))
@@ -1173,10 +1205,14 @@ export default class Changes {
                 div().id("working-tree").flex_none().px(5).py(2).rounded(4).text_size(11).text_color(t.accent).cursor_pointer()
                   .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.selectRow(UNCOMMITTED_ID, cx)).child(tr("Working tree")))))
             .child(div().flex_1().min_h(0).relative()
-              .child(v_flex().absolute().inset_0().p(5).child(fileCount
-                ? this.fileList(t, working, commitFiles?.files ?? [], available && !this.prompt)
-                : div().p(6).text_color(t.dim).child(tr(emptyFiles))))
-              .when(fileCount > 0, e => e.child(Scrollbar.vertical("changes-list").viewport_from_layout().absolute().inset_0())))
+              .when(working || !fileCount, e => e
+                .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(5)
+                  .when(working && fileCount > 0, el => el.children(this.renderWorkingFiles(t, available && !this.prompt)))
+                  .when(!fileCount, el => el.child(div().p(6).text_color(t.dim).child(tr(emptyFiles)))))
+                .when(fileCount > 0, el => el.child(Scrollbar.vertical("changes-list").absolute().inset_0())))
+              .when(!working && fileCount > 0, e => e
+                .child(v_flex().absolute().inset_0().p(5).child(this.commitFileList(t, commitFiles?.files ?? [])))
+                .child(Scrollbar.vertical("commit-files-list").viewport_from_layout().absolute().inset_0())))
             .when(limited, e => e.child(div().px(10).py(4).flex_none().text_size(11).text_color(t.dim)
               .child(tr(working ? "Showing up to 1,000 files per group" : "Showing the first 1,000 files")))))
           .when(showDiff, e => e.child(
@@ -1200,28 +1236,7 @@ export default class Changes {
           .when(this.prompt?.action === "graph", e => e.child(this.renderBranchPicker(t, "graph", available)))
           .child(div().flex_1().min_h(0).relative()
             .child(this.graphRows.length
-              ? v_flex().absolute().inset_0().py(4).child(
-                  v_virtual_list(
-                    "git-graph-list",
-                    this.graphRows.length + (this.hasMoreCommits ? 1 : 0),
-                    GRAPH_ROW_HEIGHT,
-                    index => {
-                      const row = this.graphRows[index];
-                      return row ? `graph-${row.id}` : "graph-load-more";
-                    },
-                    range => {
-                      const items = [];
-                      for (let index = range.start; index < range.end; index++) {
-                        const row = this.graphRows[index];
-                        if (row) items.push(this.renderGraphRow(row, this.maxLanes, lang, nowSec, t));
-                        else items.push(h_flex().h(GRAPH_ROW_HEIGHT).px(10).items_center().child(
-                          actionButton(t, "load-more-commits", tr(this.loadingMore ? "Loading history…" : "Load more commits"), !this.loadingMore,
-                            (_e, cx) => this.loadMoreCommits(cx)).flex_1()));
-                      }
-                      return items;
-                    },
-                  ).size_full(),
-                )
+              ? v_flex().absolute().inset_0().py(4).child(this.commitGraphList(t, lang, nowSec))
               : div().p(10).text_color(t.dim).child(tr(this.loading ? "Loading history…" : "No commits yet")))
             .when(this.graphRows.length > 0, e => e.child(Scrollbar.vertical("git-graph-list").viewport_from_layout().absolute().inset_0())))
       ));
