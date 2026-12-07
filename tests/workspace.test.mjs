@@ -149,6 +149,114 @@ test("the changed file list and its preview compare a merge to its first parent"
   assert.ok(panel.rows.some(row => row.kind === "+" && row.text === "added"));
 });
 
+async function trackedProject(t) {
+  const root = project(t);
+  const remote = join(root, "shared.git"), peer = join(root, "peer"), work = join(root, "work");
+  await git(root, "init", "--bare", "-qb", "release", remote);
+  await git(root, "init", "-qb", "release", peer);
+  await git(peer, "commit", "--allow-empty", "-qm", "base");
+  await git(peer, "remote", "add", "team", remote);
+  await git(peer, "push", "-qu", "team", "release");
+  await git(root, "clone", "-q", "--origin", "team", remote, work);
+  await git(work, "branch", "-m", "my-work");
+  await git(work, "config", "user.name", "Test");
+  await git(work, "config", "user.email", "test@localhost");
+  host.space.folder = work;
+  return { root, remote, peer, work };
+}
+
+for (const connection of ["local", "SSH"]) {
+  test(`Changes offers Pull for unseen remote commits and Push after committing (${connection})`, async t => {
+    const { root, remote, peer, work } = await trackedProject(t), cx = taskContext();
+    if (connection === "SSH") {
+      host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target: "test-host", folder: work.replaceAll("\\", "/") }]);
+      // Run the actual SSH payload through Git's shell in the temporary project.
+      host.execSsh = args => {
+        assert.equal(args.at(-2), "test-host");
+        return exec("git", ["-c", "alias.herdr-test-ssh=!" + args.at(-1), "herdr-test-ssh"], { cwd: root });
+      };
+      t.after(() => { delete host.execSsh; });
+    }
+
+    const panel = await changes(cx);
+    const buttons = () => renderButtons(panel, cx);
+    assert.equal(panel.sync?.state, "synced", panel.sync?.detail);
+    assert.equal(buttons().has("git-push"), false);
+    const base = panel.headHash;
+    await git(peer, "commit", "--allow-empty", "-qm", "incoming");
+    await git(peer, "push", "-q", "team", "release");
+    const incoming = await git(peer, "rev-parse", "HEAD");
+    panel.sync.checkedAt = 1; // Next regular poll, before any fetch in the working clone.
+    panel.refresh(cx); await cx.drain();
+    assert.equal(panel.sync.state, "incoming", panel.sync.detail);
+    assert.equal(await git(work, "rev-parse", "team/release"), base);
+    assert.equal(buttons().has("git-push"), false);
+    buttons().get("git-pull")({}, cx); await cx.drain();
+    assert.equal(panel.headHash, incoming, panel.note?.detail);
+    assert.equal(panel.graphRows[0].id, incoming);
+    assert.equal(panel.sync.state, "synced");
+
+    writeFileSync(join(work, "change.txt"), "local change");
+    await git(work, "add", "change.txt");
+    panel.refresh(cx, true); await cx.drain();
+    panel.message = "outgoing";
+    buttons().get("commit")({}, cx); await cx.drain();
+    assert.equal(panel.worktree.count, 0, panel.note?.detail);
+    assert.equal(panel.sync.state, "outgoing");
+    panel.toggleBranchPicker("graph", cx);
+    panel.chooseGraph("refs/remotes/team/release", cx); await cx.drain();
+
+    // A file can change after the button was drawn.
+    const push = buttons().get("git-push");
+    writeFileSync(join(work, "change.txt"), "another edit");
+    push({}, cx); await cx.drain();
+    assert.match(panel.note?.detail ?? "", /Commit all changes/);
+    assert.equal(await git(remote, "rev-parse", "release"), incoming);
+    assert.equal(buttons().has("git-push"), false);
+    writeFileSync(join(work, "change.txt"), "local change");
+    panel.refresh(cx, true); await cx.drain();
+
+    await git(work, "branch", "private");
+    await git(work, "config", "remote.team.push", "refs/heads/*:refs/heads/*");
+    buttons().get("git-push")({}, cx); await cx.drain();
+    assert.equal(await git(remote, "rev-parse", "release"), panel.headHash, panel.note?.detail);
+    assert.equal(await git(remote, "for-each-ref", "--format=%(refname)", "refs/heads/"), "refs/heads/release");
+    assert.equal(panel.sync.state, "synced");
+    assert.equal(panel.graphChoice, "refs/remotes/team/release");
+    assert.equal(panel.graphRows[0].id, panel.headHash);
+  });
+}
+
+test("a rejected push offers a pull and an upstream change cancels a stale push", async t => {
+  const { remote, peer, work } = await trackedProject(t), cx = taskContext();
+  await git(work, "commit", "--allow-empty", "-qm", "outgoing");
+  const panel = await changes(cx), outgoing = panel.headHash;
+  const buttons = () => renderButtons(panel, cx);
+  await git(peer, "commit", "--allow-empty", "-qm", "incoming");
+  await git(peer, "push", "-q");
+  const incoming = await git(peer, "rev-parse", "HEAD");
+  buttons().get("git-push")({}, cx); await cx.drain();
+  assert.equal(panel.note?.label, "Push failed");
+  assert.equal(panel.headHash, outgoing);
+  assert.equal(await git(remote, "rev-parse", "release"), incoming);
+  assert.equal(panel.sync.state, "incoming");
+
+  await git(work, "fetch", "-q", "team");
+  await git(work, "config", "pull.rebase", "false");
+  panel.refresh(cx, true); await cx.drain();
+  assert.equal(panel.sync.state, "diverged");
+  assert.equal(buttons().has("git-push"), false);
+  buttons().get("git-pull")({}, cx); await cx.drain();
+  assert.deepEqual(panel.commits[0].parents, [outgoing, incoming], panel.note?.detail);
+  assert.equal(panel.sync.state, "outgoing");
+
+  await git(work, "config", "branch.my-work.merge", "refs/heads/another");
+  buttons().get("git-push")({}, cx); await cx.drain();
+  assert.equal(panel.note?.detail, "The remote configuration changed. Try again.");
+  assert.equal(await git(remote, "for-each-ref", "--format=%(refname)", "refs/heads/"), "refs/heads/release");
+  assert.equal(await git(remote, "rev-parse", "release"), incoming);
+});
+
 test("file refresh batches open directories, prunes a missing subtree and updates only notified folders", async t => {
   const root = project(t), cx = taskContext();
   await git(root, "init", "-qb", "main");

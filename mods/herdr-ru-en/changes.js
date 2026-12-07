@@ -73,6 +73,17 @@ const FILE_LIMIT = 1000;
 const ALL_BRANCHES = "all";
 const LOCAL_REFS = "refs/heads/";
 const REMOTE_REFS = "refs/remotes/";
+const BRANCH_FORMAT = "%(refname)%00%(objectname)%00%(upstream)%00%(symref)%00%(upstream:remotename)%00%(upstream:remoteref)";
+const REMOTE_CHECK_INTERVAL = 60000;
+const syncLabels = {
+  checking: "Checking remote branch…",
+  incoming: "Incoming commits available",
+  outgoing: "Local commits to push",
+  diverged: "Incoming and outgoing commits",
+  synced: "Branch is up to date",
+  missing: "Remote branch does not exist",
+  unknown: "Cannot check remote branch",
+};
 
 function output(result) {
   if (result.code !== 0) throw new Error((result.stderr || result.stdout).trim() || `Git exited with code ${result.code}`);
@@ -149,13 +160,29 @@ const branchName = ref => ref.replace(/^(refs\/heads\/|refs\/remotes\/)/, "");
 
 function parseBranchesOutput(refs) {
   return refs.split(/\r?\n/).filter(Boolean).map(line => {
-    const [ref, hash, upstream, symref] = line.split("\0");
-    return { ref, name: branchName(ref), hash, upstream, symref, local: ref.startsWith(LOCAL_REFS) };
+    const [ref, hash, upstream, symref, remote, remoteRef] = line.split("\0");
+    return { ref, name: branchName(ref), hash, upstream, symref, remote, remoteRef, local: ref.startsWith(LOCAL_REFS) };
   }).filter(branch => !branch.symref);
 }
 
-async function readBranches(git) {
-  return parseBranchesOutput(output(await git(["for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(symref)", LOCAL_REFS, REMOTE_REFS])));
+async function readBranches(git, refs = [LOCAL_REFS, REMOTE_REFS]) {
+  return parseBranchesOutput(output(await git(["for-each-ref", `--format=${BRANCH_FORMAT}`, "--", ...refs])));
+}
+
+async function readSyncState(git, branch, headHash) {
+  const refs = output(await git(["-c", "credential.interactive=false", "ls-remote", "--refs", "--", branch.remote, branch.remoteRef], 15000));
+  const tip = refs.split(/\r?\n/).map(line => line.split("\t")).find(([, ref]) => ref === branch.remoteRef)?.[0];
+  if (!tip) return "missing";
+  if (tip === headHash) return "synced";
+
+  // A commit advertised by the server may not have been fetched in this clone yet.
+  const local = await git(["rev-parse", "--verify", "--quiet", `${tip}^{commit}`]);
+  if (local.code === 1) return "incoming";
+  const remoteHash = output(local).trim();
+  const counts = output(await git(["rev-list", "--left-right", "--count", `${headHash}...${remoteHash}`, "--"]));
+  const [ahead, behind] = counts.trim().split(/\s+/).map(Number);
+  if (behind) return ahead ? "diverged" : "incoming";
+  return ahead ? "outgoing" : "synced";
 }
 
 function applyNumstat(result, { files }) {
@@ -171,17 +198,18 @@ function applyNumstat(result, { files }) {
 
 const SSH_BATCH_SEP = "\0\x1eHERDR-GIT-SEP\x1e\0";
 const SSH_REPO_META_SCRIPT = [
-  'sep=$(printf "\\000\\036HERDR-GIT-SEP\\036\\000")',
+  'sep() { printf "\\000\\036HERDR-GIT-SEP\\036\\000"; }',
   'g() { git --no-optional-locks -c core.fsmonitor=false -c diff.autoRefreshIndex=false "$@"; }',
   'ref=$(g symbolic-ref --quiet HEAD 2>&1); ref_rc=$?',
   'hash=$(g rev-parse --verify --quiet HEAD 2>&1); hash_rc=$?',
-  'printf "%s\\n%s%s%s\\n%s%s" "$ref_rc" "$ref" "$sep" "$hash_rc" "$hash" "$sep"',
-  'g for-each-ref --format="%(refname)%00%(objectname)%00%(upstream)%00%(symref)" refs/heads/ refs/remotes/ || exit 1',
-  'printf "%s" "$sep"',
+  'printf "%s\\n%s" "$ref_rc" "$ref"; sep',
+  'printf "%s\\n%s" "$hash_rc" "$hash"; sep',
+  `g for-each-ref --format="${BRANCH_FORMAT}" refs/heads/ refs/remotes/ || exit 1`,
+  'sep',
   'g remote || exit 1',
-  'printf "%s" "$sep"',
+  'sep',
   'if [ "$1" = 1 ]; then g diff --cached --numstat -z --no-renames || exit 1; fi',
-  'printf "%s" "$sep"',
+  'sep',
   'if [ "$2" = 1 ]; then g diff --numstat -z --no-renames || exit 1; fi',
 ].join("\n");
 
@@ -327,6 +355,7 @@ export default class Changes {
 
   close() {
     this.context?.watch?.pending?.cancel();
+    this.sync = null;
     this.input?.release();
     this.input = null;
     this.handle?.release();
@@ -387,6 +416,33 @@ export default class Changes {
     return this.commits.find(c => c.hash === this.selected) ?? null;
   }
 
+  checkRemote(git, context, cx, force) {
+    const branch = this.branches.find(branch => branch.ref === this.branchRef);
+    const headHash = this.headHash;
+    if (!headHash || !branch?.upstream || !branch.remote || !branch.remoteRef) {
+      this.sync = null;
+      return;
+    }
+    const trackingHash = this.branches.find(ref => ref.ref === branch.upstream)?.hash;
+    const key = JSON.stringify([this.root, branch.ref, branch.upstream, branch.remote, branch.remoteRef, headHash, trackingHash]);
+    const previous = this.sync;
+    if (previous?.key === key && (!previous.checkedAt || (!force && Date.now() - previous.checkedAt < REMOTE_CHECK_INTERVAL))) return;
+    const sync = { key, branch, state: previous?.key === key ? previous.state : "checking" };
+    this.sync = sync;
+    // Keep local edits, commits and the graph available while the remote answers.
+    cx.spawn(async task => {
+      try {
+        sync.state = await readSyncState(git, branch, headHash);
+      } catch (error) {
+        sync.state = "unknown";
+        sync.detail = error.message ?? String(error);
+      } finally {
+        sync.checkedAt = Date.now();
+        if (this.sync === sync && this.current(context)) task.notify();
+      }
+    });
+  }
+
   refresh(cx, force = false, forceHistory = force) {
     const { cwd, on } = location(), next = key();
     const visiting = next !== this.context?.key;
@@ -407,6 +463,7 @@ export default class Changes {
       this.branchRef = null;
       this.upstream = "";
       this.remotes = [];
+      this.sync = null;
       this.prompt = null;
       this.selected = UNCOMMITTED_ID;
       this.commitFilesCache = new Map();
@@ -446,6 +503,7 @@ export default class Changes {
         if (!this.current(context)) return;
         if (top.code !== 0) {
           this.root = null;
+          this.sync = null;
           this.worktree = emptyWorktree();
           this.history = null;
           this.commits = [];
@@ -457,7 +515,7 @@ export default class Changes {
           this.error = "Not a git repository";
           return;
         }
-        const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
+        const root = top.stdout.trim(), git = (args, timeout) => exec("git", [...READ, ...args], { cwd: root, on, timeout });
         this.watch(root, context, cx);
         const scan = await repoStatus(root, on, request, cx, () => this.context === context);
         if (!scan || !this.current(context)) return;
@@ -507,6 +565,7 @@ export default class Changes {
         this.worktree = worktree;
         this.statusSnapshot = status.stdout;
         this.error = null;
+        this.checkRemote(git, context, cx, forceHistory);
 
         const viewed = branches.find(branch => branch.ref === this.graphChoice);
         if (!viewed && this.graphChoice !== ALL_BRANCHES) this.graphChoice = null;
@@ -700,7 +759,10 @@ export default class Changes {
         if (this.current(context)) this.note = { label: errorLabel, detail: e.message ?? String(e), folder: e.folder };
       } finally {
         this.operation = null;
-        if (this.current(context)) this.refresh(cx, true, false);
+        if (this.current(context)) {
+          if (action === "pull" || action === "push") this.sync = null;
+          this.refresh(cx, true, false);
+        }
         cx.notify();
       }
     });
@@ -806,6 +868,29 @@ export default class Changes {
       }
       if (!await verifyHead()) return;
       output(await git(["push", "--set-upstream", "--no-follow-tags", "--", remote, `${branchRef}:${branchRef}`], 120000));
+    });
+  }
+
+  canSync(action) {
+    if (!this.sync) return false;
+    const { state } = this.sync;
+    if (action === "pull") return state !== "missing";
+    return action === "push" && !this.worktree.count && ["outgoing", "missing", "unknown", "checking"].includes(state);
+  }
+
+  syncBranch(action, cx) {
+    if (!this.canAct() || this.prompt || !this.canSync(action)) return;
+    const { branch } = this.sync, pull = action === "pull";
+    this.runOperation(cx, action, pull ? "Pull failed" : "Push failed", async (git, { headHash, verifyHead }) => {
+      const [current] = await readBranches(git, [branch.ref]);
+      if (!current || current.remote !== branch.remote || current.remoteRef !== branch.remoteRef || current.upstream !== branch.upstream) {
+        throw new Error("The remote configuration changed. Try again.");
+      }
+      if (!pull && output(await git(STATUS_ARGS))) throw new Error("Commit all changes before pushing.");
+      if (!await verifyHead()) return;
+      const args = pull ? ["pull", "--no-edit", "--", branch.remote, branch.remoteRef]
+        : ["push", "--no-follow-tags", "--", branch.remote, `${headHash}:${branch.remoteRef}`];
+      output(await git(args, 120000));
     });
   }
 
@@ -1095,6 +1180,27 @@ export default class Changes {
         .children(remote.map(branch => option(branch.ref, branch.name))));
   }
 
+  renderSync(t, available) {
+    const { branch, state, detail } = this.sync;
+    const remoteBranch = branchName(branch.remoteRef);
+    const upstream = branch.remote === "." ? remoteBranch : `${branch.remote}/${remoteBranch}`;
+    const target = `${branch.name} ↔ ${upstream}`;
+    const status = tr(syncLabels[state]);
+    const action = this.operation?.context === this.context ? this.operation?.action : null;
+    const incoming = state === "incoming" || state === "diverged";
+    const enabled = available && !this.prompt;
+    return h_flex().flex_none().h(42).px(10).gap(6).items_center().border_b(1).border_color(t.border)
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().truncate().text_size(11).text_color(t.muted).tooltip(target).child(target))
+        .child(div().truncate().text_size(11).text_color(incoming ? t.accent : t.dim).tooltip(detail || status).child(status)))
+      .child(actionButton(t, "git-pull", tr(action === "pull" ? "Pulling…" : "Pull"), enabled && this.canSync("pull"),
+        (_e, cx) => this.syncBranch("pull", cx), incoming ? "primary" : "secondary").h(26).flex_none()
+        .tooltip(`git pull · ${branch.name} ← ${upstream}`))
+      .child(actionButton(t, "git-push", tr(action === "push" ? "Pushing…" : "Push"), enabled && this.canSync("push"),
+        (_e, cx) => this.syncBranch("push", cx), state === "outgoing" ? "primary" : "secondary").h(26).flex_none()
+        .tooltip(this.worktree.count ? tr("Commit all changes before pushing.") : `git push · ${branch.name} → ${upstream}`));
+  }
+
   renderControls(t, available) {
     const canEdit = available && !this.prompt && this.worktree.count > 0;
     const action = this.operation?.context === this.context ? this.operation?.action : null;
@@ -1234,6 +1340,7 @@ export default class Changes {
             .child(div().flex_1().min_w(0).text_size(12).font_medium().truncate().child(tr("Commit graph")))
             .child(this.branchTrigger(t, "graph", graphLabel, tr("Choose branch history"), available)))
           .when(this.prompt?.action === "graph", e => e.child(this.renderBranchPicker(t, "graph", available)))
+          .when(Boolean(this.sync), e => e.child(this.renderSync(t, available)))
           .child(div().flex_1().min_h(0).relative()
             .child(this.graphRows.length
               ? v_flex().absolute().inset_0().py(4).child(this.commitGraphList(t, lang, nowSec))
