@@ -45,29 +45,36 @@ export function localDeepSeekArgs(opts, replaceKey = false) {
     : ["bash", dir + "/deepseek.sh", language(), "", model, effort, permission];
 }
 
-export async function remoteDeepSeekArgs(opts) {
+async function scriptDeepSeekLauncher() {
   const dir = appHome() + "/mods/herdr-ru-en";
   const [script, config] = await Promise.all([
     readTextFile(dir + "/deepseek.sh"),
     readTextFile(dir + "/deepseek-settings.json"),
   ]);
   if (!script || !config) throw new Error("DeepSeek launcher files");
-  return [
-    "bash", "-c", script.replace(/\r\n/g, "\n"), "deepseek", language(),
-    JSON.stringify(JSON.parse(config)), opts.model || "deepseek-flash[1m]",
-    opts.effort === "default" ? "" : opts.effort ?? "",
-    opts.permission === "default" ? "" : opts.permission ?? "",
-  ];
+  return {
+    prefix: ["bash", "-c", script.replace(/\r\n/g, "\n"), "deepseek", language(), JSON.stringify(JSON.parse(config))],
+    argsFor: opts => [
+      opts.model || "deepseek-flash[1m]",
+      opts.effort === "default" ? "" : opts.effort ?? "",
+      opts.permission === "default" ? "" : opts.permission ?? "",
+    ],
+  };
 }
 
-export async function machineDeepSeekArgs(opts, machine, { notifyOnError = true } = {}) {
+export async function remoteDeepSeekArgs(opts) {
+  const launcher = await scriptDeepSeekLauncher();
+  return launcher.prefix.concat(launcher.argsFor(opts));
+}
+
+export async function resolveMachineDeepSeekLauncher(machine, { notifyOnError = true } = {}) {
   try {
     const choices = await knownAgents({ on: machine });
-    const launcher = choices.find(item => item.key === "deepseek" && item.installed);
-    if (launcher) return launcher.run;
+    const launcher = choices.find(item => item.key === "deepseek" && item.installed && Array.isArray(item.run) && item.run.length);
+    if (launcher) return { prefix: [], argsFor: () => launcher.run };
     const claude = choices.some(item => item.key === "claude" && item.installed);
     const bash = claude && await exec("bash", ["--version"], { on: machine }).catch(() => null);
-    if (bash?.code === 0) return await remoteDeepSeekArgs(opts);
+    if (bash?.code === 0) return await scriptDeepSeekLauncher();
     const message = tr("DeepSeek needs Claude Code and Bash or a DeepSeek launcher on this server.");
     if (notifyOnError) notify({ title: "DeepSeek · " + machine, body: message });
     else throw new Error(message);
@@ -76,6 +83,11 @@ export async function machineDeepSeekArgs(opts, machine, { notifyOnError = true 
     notify({ title: "DeepSeek", body: tr("Could not check the remote agents.") });
   }
   return null;
+}
+
+export async function machineDeepSeekArgs(opts, machine, options) {
+  const launcher = await resolveMachineDeepSeekLauncher(machine, options);
+  return launcher && launcher.prefix.concat(launcher.argsFor(opts));
 }
 
 export function startAgent(agentOrId, replaceKey, cx, dismiss) {

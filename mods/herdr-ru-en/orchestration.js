@@ -5,7 +5,7 @@ import {
   AGENT_SCHEMAS, agentEffortsForModel, agentOptionLabels, buildAgentArgs, defaultAgentOptions, getAgentOptions, normalizeAgentOptions,
 } from "./agent-options.js";
 import { language, tr } from "./language.js";
-import { localDeepSeekArgs, machineDeepSeekArgs } from "./launchers.js";
+import { localDeepSeekArgs, resolveMachineDeepSeekLauncher } from "./launchers.js";
 import {
   agentPresets, inProject, openProjectTab, prepareAgentLaunchArgs, requireSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
@@ -24,7 +24,8 @@ const modes = [
   { id: "review-first", label: "Review → Fix → Test" },
   { id: "implement-first", label: "Implement → Review → Test" },
 ];
-const roleKeys = ["implement", "review", "test"];
+export const MAX_REVIEW_ROUNDS = 10;
+const reviewRoundCounts = Array.from({ length: MAX_REVIEW_ROUNDS }, (_, index) => index + 1);
 const defaultPermission = {
   codex: { implement: "workspace", review: "read-only", test: "workspace" },
   agy: { implement: "accept-edits", review: "plan", test: "default" },
@@ -42,29 +43,51 @@ function initialRoleOptions(role, agentId) {
   return normalizeAgentOptions(agentId, { permission: defaultPermission[agentId]?.[role] }, globalOpts);
 }
 
-function loadRoleOptions(savedOptions) {
-  const result = { implement: {}, review: {}, test: {} };
-  if (!savedOptions || typeof savedOptions !== "object") return result;
-  for (const role of roleKeys) {
-    const byAgent = savedOptions[role];
-    if (!byAgent || typeof byAgent !== "object") continue;
-    for (const agentId of Object.keys(agents)) {
-      const raw = byAgent[agentId];
-      if (!raw || typeof raw !== "object") continue;
-      result[role][agentId] = normalizeAgentOptions(agentId, raw, initialRoleOptions(role, agentId));
-    }
+function loadAgentOptionsMap(role, byAgent) {
+  const result = {};
+  if (!byAgent || typeof byAgent !== "object") return result;
+  for (const agentId of Object.keys(agents)) {
+    const raw = byAgent[agentId];
+    if (!raw || typeof raw !== "object") continue;
+    result[agentId] = normalizeAgentOptions(agentId, raw, initialRoleOptions(role, agentId));
   }
   return result;
 }
 
-function agentArgs(id, opts, { machine, ssh }) {
-  const resolved = normalizeAgentOptions(id, opts);
-  if (id === "deepseek") {
-    return machine
-      ? machineDeepSeekArgs(resolved, machine, { notifyOnError: false })
-      : localDeepSeekArgs(resolved);
+function serializeAgentOptionsMap(byAgent) {
+  return Object.fromEntries(
+    Object.entries(byAgent ?? {}).map(([id, opts]) => [id, { ...opts }]),
+  );
+}
+
+function selectedOptions(role, { agent, options }) {
+  return agent ? normalizeAgentOptions(agent, options[agent], initialRoleOptions(role, agent)) : null;
+}
+
+function knownAgent(id) {
+  return typeof id === "string" && Object.hasOwn(agents, id);
+}
+
+function loadReviewStages(saved) {
+  const stages = [];
+  if (Array.isArray(saved?.reviewStages)) {
+    for (const rawStage of saved.reviewStages) {
+      if (stages.length >= MAX_REVIEW_ROUNDS) break;
+      if (!rawStage || typeof rawStage !== "object" || Array.isArray(rawStage)) continue;
+      const agent = knownAgent(rawStage.agent) ? rawStage.agent : "agy";
+      stages.push({ agent, options: loadAgentOptionsMap("review", rawStage.options) });
+    }
   }
-  return buildAgentArgs(id, resolved, { ssh });
+  if (stages.length) return stages;
+  const legacyAgent = knownAgent(saved?.review) ? saved.review : "agy";
+  return [{ agent: legacyAgent, options: loadAgentOptionsMap("review", saved?.options?.review) }];
+}
+
+function cloneReviewStage(stage) {
+  return {
+    agent: stage.agent,
+    options: serializeAgentOptionsMap(stage.options),
+  };
 }
 
 function previewArgs(id, opts, { ssh }) {
@@ -82,20 +105,20 @@ export function openOrchestration(cx) {
       return;
     }
     openOverlay({
-      mod: "herdr-ru-en", kind: "dialog", width: 660, height: 560,
+      mod: "herdr-ru-en", kind: "dialog", width: 660, height: 620,
       props: { part: "orchestration", space: space?.id, folder: projectFolder,
         machine: space?.machine ?? null, target: ssh?.target ?? null },
     });
   });
 }
 
-function chip(id, label, active, onClick) {
+function chip(id, label, active, onClick, accessibleLabel = label) {
   const t = theme();
   return Button.new(id).tab_index(0).h(27).px(8).flex_none()
     .items_center().justify_center().rounded(6).border_1()
     .border_color(active ? t.accent : t.border).bg(active ? t.selected : t.surface)
     .text_size(12).text_color(t.foreground).cursor_pointer().hover(style => style.bg(t.hover))
-    .on_click(onClick).child(label);
+    .accessibility_label(accessibleLabel).on_click(onClick).child(label);
 }
 
 export default class Orchestration {
@@ -106,17 +129,23 @@ export default class Orchestration {
     this.savedDraft = shared(this.draftKey) ?? "";
     const saved = shared(preferencesKey) ?? {};
     this.mode = modes.some(mode => mode.id === saved.mode) ? saved.mode : modes[0].id;
-    this.roles = {
-      implement: Object.hasOwn(agents, saved.implement) ? saved.implement : "codex",
-      review: Object.hasOwn(agents, saved.review) ? saved.review : "agy",
-      test: saved.test === "" || Object.hasOwn(agents, saved.test) ? saved.test : "codex",
+    this.implementer = {
+      agent: knownAgent(saved.implement) ? saved.implement : "codex",
+      options: loadAgentOptionsMap("implement", saved.options?.implement),
     };
-    this.roleOptions = loadRoleOptions(saved.options);
+    this.reviewStages = loadReviewStages(saved);
+    this.tester = {
+      agent: saved.test === "" || knownAgent(saved.test) ? saved.test : "codex",
+      options: loadAgentOptionsMap("test", saved.options?.test),
+    };
     this.expandedRole = null;
     this.preferencesDirty = false;
     this.task = TextareaState.new({ placeholder: tr("Describe the task, files in scope, and how to verify the result."),
-      value: this.savedDraft, rows: 4 });
+      value: this.savedDraft });
+    this.task.set_auto_grow(4, 8);
     this.task.on("change", (_event, task) => task.notify());
+    this.task.on("focus", (_event, cx) => { this.taskFocused = true; cx.notify(); });
+    this.task.on("blur", (_event, cx) => { this.taskFocused = false; cx.notify(); });
     this.task.focus();
   }
 
@@ -133,69 +162,76 @@ export default class Orchestration {
     this.savedDraft = task;
   }
 
-  serializedOptions() {
-    const options = {};
-    for (const role of roleKeys) {
-      if (Object.keys(this.roleOptions[role]).length) {
-        options[role] = Object.fromEntries(
-          Object.entries(this.roleOptions[role]).map(([id, opts]) => [id, { ...opts }]),
-        );
-      }
-    }
-    return options;
+  preferences() {
+    return {
+      mode: this.mode, implement: this.implementer.agent, test: this.tester.agent,
+      options: {
+        implement: serializeAgentOptionsMap(this.implementer.options),
+        test: serializeAgentOptionsMap(this.tester.options),
+      },
+      reviewStages: this.reviewStages.map(cloneReviewStage),
+    };
   }
 
-  savePreferences(force = false, mode = this.mode, roles = this.roles, options = this.serializedOptions()) {
-    if (!force && !this.preferencesDirty) return;
-    setShared(preferencesKey, { mode, ...roles, options });
+  savePreferences(snapshot) {
+    if (!snapshot && !this.preferencesDirty) return;
+    setShared(preferencesKey, snapshot ?? this.preferences());
     this.preferencesDirty = false;
   }
 
-  optionsFor(role, agentId) {
-    if (!agentId) return null;
-    const saved = this.roleOptions[role]?.[agentId];
-    return normalizeAgentOptions(agentId, saved, initialRoleOptions(role, agentId));
-  }
-
-  hasCustomRoleOptions(role, agentId) {
-    if (!agentId) return false;
-    const cur = this.optionsFor(role, agentId);
-    const def = roleDefaults(role, agentId);
-    return cur.model !== def.model || cur.effort !== def.effort || cur.permission !== def.permission;
-  }
-
-  selectRoleAgent(role, agentId, cx) {
-    if (this.roles[role] === agentId) return;
-    this.roles[role] = agentId;
-    if (!agentId && this.expandedRole === role) this.expandedRole = null;
+  setReviewRounds(count, cx) {
+    if (!reviewRoundCounts.includes(count) || count === this.reviewStages.length) return;
+    const removed = this.reviewStages.splice(count);
+    if (removed.includes(this.expandedRole)) this.expandedRole = null;
+    while (this.reviewStages.length < count) {
+      this.reviewStages.push(cloneReviewStage(this.reviewStages.at(-1)));
+    }
     this.preferencesDirty = true;
     cx.notify();
   }
 
-  toggleRole(role, cx) {
-    this.expandedRole = this.expandedRole === role ? null : role;
+  removeReviewStage(stage, cx) {
+    const index = this.reviewStages.indexOf(stage);
+    if (index < 0 || this.reviewStages.length === 1) return;
+    this.reviewStages.splice(index, 1);
+    if (this.expandedRole === stage) this.expandedRole = null;
+    this.preferencesDirty = true;
     cx.notify();
   }
 
-  setRoleOption(role, agentId, field, value, cx) {
-    const cur = this.optionsFor(role, agentId);
+  selectRoleAgent(slot, agentId, cx) {
+    if (slot.agent === agentId) return;
+    slot.agent = agentId;
+    if (!agentId && this.expandedRole === slot) this.expandedRole = null;
+    this.preferencesDirty = true;
+    cx.notify();
+  }
+
+  toggleRole(slot, cx) {
+    this.expandedRole = this.expandedRole === slot ? null : slot;
+    cx.notify();
+  }
+
+  setRoleOption(role, slot, field, value, cx) {
+    const cur = selectedOptions(role, slot);
     if (!cur || cur[field] === value) return;
-    this.roleOptions[role][agentId] = normalizeAgentOptions(
-      agentId,
+    slot.options[slot.agent] = normalizeAgentOptions(
+      slot.agent,
       { ...cur, [field]: value },
-      roleDefaults(role, agentId),
+      roleDefaults(role, slot.agent),
     );
     this.preferencesDirty = true;
     cx.notify();
   }
 
-  resetRoleOptions(role, agentId, cx) {
+  resetRoleOptions(role, slot, cx) {
+    const agentId = slot.agent;
     const def = roleDefaults(role, agentId);
     const init = initialRoleOptions(role, agentId);
     if (def.model === init.model && def.effort === init.effort && def.permission === init.permission) {
-      delete this.roleOptions[role][agentId];
+      delete slot.options[agentId];
     } else {
-      this.roleOptions[role][agentId] = def;
+      slot.options[agentId] = def;
     }
     this.preferencesDirty = true;
     cx.notify();
@@ -204,14 +240,11 @@ export default class Orchestration {
   launch(cx) {
     const task = this.task.value();
     if (!task.trim() || this.launching) return;
-    const roles = { ...this.roles };
-    const mode = this.mode;
-    const savedOptionsSnapshot = this.serializedOptions();
-    const roleOpts = {
-      implement: this.optionsFor("implement", roles.implement),
-      review: this.optionsFor("review", roles.review),
-      test: roles.test ? this.optionsFor("test", roles.test) : null,
-    };
+    const snapshot = this.preferences();
+    const { mode, implement, test } = snapshot;
+    const leadOptions = selectedOptions("implement", this.implementer);
+    const reviewChoices = this.reviewStages.map(slot => ({ id: slot.agent, options: selectedOptions("review", slot) }));
+    const testOptions = selectedOptions("test", this.tester);
     this.launching = true;
     this.error = "";
     cx.notify();
@@ -220,10 +253,8 @@ export default class Orchestration {
       try {
         if (this.closed) return;
         this.saveDraft(task);
-        const { implement, review, test } = roles;
         const { folder, overlay, space: spaceId, machine = null, target = null } = this.project;
         const remote = Boolean(machine);
-        const launchMode = { machine, ssh: Boolean(target) };
         const required = ["orchestration", "implement", "review", ...(test ? ["test"] : [])];
         const skillsRoot = appHome() + "/mods/herdr-ru-en/skills/";
         const skills = Object.fromEntries(required.map(role => [role, skillsRoot + skillNames[role] + "/SKILL.md"]));
@@ -235,16 +266,18 @@ export default class Orchestration {
           this.error = tr("Run the layout installer to restore these skills.") + " " + missing.map(role => skillNames[role]).join(", ");
           return;
         }
-        const helper = async (id, role) => ({
-          id, argv: await agentArgs(id, roleOpts[role], launchMode),
-          ...(remote ? { skillText: content[role] } : { skill: skills[role] }),
-        });
-        const [lead, reviewer, tester] = await Promise.all([
-          agentArgs(implement, roleOpts.implement, launchMode),
-          helper(review, "review"),
-          test ? helper(test, "test") : null,
-        ]);
+        const skillSource = role => remote ? { skillText: content[role] } : { skill: skills[role] };
+        const hasDeepSeekHelper = test === "deepseek" || reviewChoices.some(choice => choice.id === "deepseek");
+        const machineDeepSeek = remote && (implement === "deepseek" || hasDeepSeekHelper)
+          ? await resolveMachineDeepSeekLauncher(machine, { notifyOnError: false }) : null;
         if (this.closed) return;
+        const argsFor = (id, options) => {
+          if (id === "deepseek") return machineDeepSeek ? machineDeepSeek.argsFor(options) : localDeepSeekArgs(options);
+          return buildAgentArgs(id, options, { ssh: Boolean(target) });
+        };
+        const reviewers = reviewChoices.map(({ id, options }, index) => ({
+          round: index + 1, id, argv: argsFor(id, options),
+        }));
         const cwd = target ? await sshAgentWorkspace(spaceId) : folder;
         if (this.closed) return;
         const space = spaces().find(space => space.id === spaceId);
@@ -258,8 +291,13 @@ export default class Orchestration {
           this.error = tr("Allow agent SSH access in this project.");
           return;
         }
+        const [firstReviewer, ...additionalReviewers] = reviewers;
         const plan = {
-          mode, task, folder: cwd, language: language(), implementer: implement, reviewer, tester,
+          mode, task, folder: cwd, language: language(), implementer: implement,
+          reviewRounds: reviewers.length,
+          reviewer: { ...firstReviewer, ...skillSource("review") }, additionalReviewers,
+          tester: test ? { id: test, argv: argsFor(test, testOptions), ...skillSource("test") } : null,
+          ...(hasDeepSeekHelper && machineDeepSeek?.prefix.length ? { deepSeekArgvPrefix: machineDeepSeek.prefix } : {}),
           ...(remote ? { server: machine, orchestrationSkill: content.orchestration, developerSkill: content.implement } : {}),
           ...(ssh ? { ssh: { target: sshTarget(target), directory: folder } } : {}),
         };
@@ -273,9 +311,11 @@ export default class Orchestration {
         const prompt = instruction + sshContext + "Use the role assignments from this form. " +
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
         const name = tr("Orchestration") + " · " + agents[implement].name;
+        const leadArgs = argsFor(implement, leadOptions);
+        const lead = implement === "deepseek" && machineDeepSeek ? machineDeepSeek.prefix.concat(leadArgs) : leadArgs;
         const launchArgv = await prepareAgentLaunchArgs(implement, lead, prompt, { local: !remote });
         openProjectTab({ space, folder: cwd }, { name, argv: launchArgv });
-        this.savePreferences(true, mode, roles, savedOptionsSnapshot);
+        this.savePreferences(snapshot);
         closeOverlay(overlay);
       } catch (error) {
         this.error = String(error);
@@ -286,40 +326,43 @@ export default class Orchestration {
     });
   }
 
-  optionGroup(role, agentId, title, items, field, opts) {
+  optionGroup(sectionId, title, items, selected, onSelect) {
     const t = theme();
     return v_flex().flex_none().gap(5)
       .child(div().text_size(11).font_medium().text_color(t.muted).child(tr(title)))
       .child(h_flex().flex_wrap().gap(5)
         .children(items.map(item => {
-          const active = opts[field] === item.id;
+          const active = selected === item.id;
           const danger = Boolean(item.danger);
           const activeBg = danger ? t.ansi1 + "28" : t.selected;
           const activeBorder = danger ? t.ansi1 : t.accent;
           const activeFg = danger ? t.ansi1 : t.foreground;
-          return Button.new(`orch-${role}-${agentId}-${field}-${item.id}`).tab_index(0)
+          return Button.new(`${sectionId}-${item.id}`).tab_index(0)
             .h(25).px(8).flex_none().items_center().justify_center().rounded(6).border_1()
             .border_color(active ? activeBorder : t.border)
             .bg(active ? activeBg : t.surface)
             .text_size(11.5).text_color(active ? activeFg : t.muted).cursor_pointer()
             .hover(s => s.bg(active ? activeBg : t.hover).text_color(danger ? t.ansi1 : t.foreground))
-            .on_click((_e, cx) => this.setRoleOption(role, agentId, field, item.id, cx))
+            .on_click((_e, cx) => onSelect(item.id, cx))
             .child(tr(item.label));
         })));
   }
 
-  roleSection(role, label) {
+  roleSection(role, slot, label, round) {
     const t = theme();
-    const agentId = this.roles[role];
+    const sectionId = round ? "review-" + round : role;
+    const agentId = slot.agent;
     const choices = role === "test" ? [...agentPresets, { id: "", name: tr("No tester") }] : agentPresets;
-    const expanded = Boolean(agentId) && this.expandedRole === role;
+    const expanded = Boolean(agentId) && this.expandedRole === slot;
     const schema = agentId ? AGENT_SCHEMAS[agentId] : null;
-    const opts = agentId ? this.optionsFor(role, agentId) : null;
+    const opts = selectedOptions(role, slot);
     const labels = agentId ? agentOptionLabels(agentId, opts) : null;
     const defaults = agentId ? roleDefaults(role, agentId) : null;
-    const custom = agentId ? this.hasCustomRoleOptions(role, agentId) : false;
+    const custom = opts && (opts.model !== defaults.model || opts.effort !== defaults.effort || opts.permission !== defaults.permission);
     const ssh = Boolean(this.project.target);
     const preview = agentId ? previewArgs(agentId, opts, { ssh }) : "";
+    const options = (title, items, field) => this.optionGroup(`orch-${sectionId}-${agentId}-${field}`,
+      title, items, opts[field], (value, cx) => this.setRoleOption(role, slot, field, value, cx));
 
     const summaryPill = (caption, value, { accent = false, danger = false } = {}) =>
       h_flex().h(22).px(7).gap(4).flex_none().items_center().rounded(5).border_1()
@@ -333,16 +376,21 @@ export default class Orchestration {
       .border_color(expanded ? t.accent : t.border).bg(t.raised)
       .child(h_flex().flex_none().items_center().gap(6)
         .child(div().w(96).flex_none().text_size(12).font_medium().text_color(t.muted)
-          .tooltip(skillNames[role]).child(tr(label)))
+          .tooltip(skillNames[role]).child(label))
         .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6)
-          .children(choices.map(({ id, name }) => chip(role + "-" + id, name, agentId === id,
-            (_e, cx) => this.selectRoleAgent(role, id, cx))))))
+          .children(choices.map(({ id, name }) => chip(sectionId + "-" + id, name, agentId === id,
+            (_e, cx) => this.selectRoleAgent(slot, id, cx), label + " · " + name))))
+        .when(Boolean(round && this.reviewStages.length > 1), row => {
+          const removeLabel = tr("Remove review round") + " " + round;
+          return row.child(chip("orch-remove-" + sectionId, "×", false,
+            (_e, cx) => this.removeReviewStage(slot, cx), removeLabel).tooltip(removeLabel));
+        }))
       .when(Boolean(agentId && schema && labels), el => el.child(
-        Button.new(`orch-toggle-${role}`).tab_index(0).w_full().px(4).py(3).rounded(6)
+        Button.new(`orch-toggle-${sectionId}`).tab_index(0).w_full().px(4).py(3).rounded(6)
           .flex().items_center().gap(6).cursor_pointer().hover(s => s.bg(t.hover))
           .tooltip(tr("Configure model, reasoning and permissions"))
-          .accessibility_label(`${tr(label)} · ${tr("Configure model, reasoning and permissions")}`)
-          .on_click((_e, cx) => this.toggleRole(role, cx))
+          .accessibility_label(`${label} · ${tr("Configure model, reasoning and permissions")}`)
+          .on_click((_e, cx) => this.toggleRole(slot, cx))
           .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(5)
             .child(summaryPill(tr("Model"), tr(labels.model.label), { accent: opts.model !== defaults.model }))
             .child(summaryPill(tr("Reasoning"), tr(labels.effort.label), { accent: opts.effort !== defaults.effort }))
@@ -355,18 +403,18 @@ export default class Orchestration {
       ))
       .when(expanded && Boolean(schema), el => el.child(
         v_flex().flex_none().pt(8).gap(9).border_t(1).border_color(t.border)
-          .child(this.optionGroup(role, agentId, "Model", schema.models, "model", opts))
-          .child(this.optionGroup(role, agentId, "Reasoning effort", agentEffortsForModel(agentId, opts.model), "effort", opts))
-          .child(this.optionGroup(role, agentId, "Permissions", schema.permissions, "permission", opts))
+          .child(options("Model", schema.models, "model"))
+          .child(options("Reasoning effort", agentEffortsForModel(agentId, opts.model), "effort"))
+          .child(options("Permissions", schema.permissions, "permission"))
           .child(h_flex().flex_none().items_center().gap(8).pt(2)
             .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim)
               .tooltip(preview).child(preview))
             .when(custom, el => el.child(
-              Button.new(`orch-reset-${role}`).tab_index(0).h(22).px(8).flex_none()
+              Button.new(`orch-reset-${sectionId}`).tab_index(0).h(22).px(8).flex_none()
                 .items_center().justify_center().rounded(5).border_1().border_color(t.border)
                 .bg(t.surface).text_size(11).text_color(t.muted).cursor_pointer()
                 .hover(s => s.bg(t.hover).text_color(t.foreground))
-                .on_click((_e, cx) => this.resetRoleOptions(role, agentId, cx))
+                .on_click((_e, cx) => this.resetRoleOptions(role, slot, cx))
                 .child(tr("Reset")),
             ))),
       ));
@@ -383,19 +431,29 @@ export default class Orchestration {
           this.launch(cx);
         }
       })
-      .child(v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(10)
+      .child(v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().mode("always").p(16).gap(10)
         .child(div().text_size(18).font_medium().child(tr("Orchestration")))
         .child(div().truncate().text_size(11).text_color(t.muted).tooltip(location).child(location))
         .child(h_flex().flex_none().flex_wrap().gap(6).children(modes.map(({ id, label }) => chip(id, tr(label), this.mode === id,
           (_e, cx) => { if (this.mode === id) return; this.mode = id; this.preferencesDirty = true; cx.notify(); }))))
-        .child(this.roleSection("implement", "Implementer"))
-        .child(this.roleSection("review", "Reviewer"))
-        .child(this.roleSection("test", "Tester"))
-        .child(div().text_size(12).font_medium().child(tr("Task")))
-        .child(Textarea.new(this.task).w_full().h(90).px(9).py(7).flex_none()
-          .rounded(6).border_1().border_color(t.input).bg(t.surface).text_size(13).accessibility_label(tr("Task")))
-        .when(Boolean(this.error), el => el.child(div().text_size(12).text_color(t.blocked).child(this.error))))
-      .child(h_flex().flex_none().items_center().justify_end().px(16).py(10).gap(8).border_t(1).border_color(t.border)
+        .child(this.roleSection("implement", this.implementer, tr("Implementer")))
+        .child(h_flex().flex_none().items_center().flex_wrap().gap(6)
+          .child(div().text_size(12).font_medium().child(tr("Review rounds")))
+          .children(reviewRoundCounts.map(count => chip("review-rounds-" + count, String(count),
+            this.reviewStages.length === count, (_e, cx) => this.setReviewRounds(count, cx), tr("Review rounds") + " · " + count))))
+        .children(this.reviewStages.map((stage, index) => this.roleSection("review", stage,
+          this.reviewStages.length === 1 ? tr("Reviewer") : tr("Reviewer") + " " + (index + 1), index + 1)))
+        .child(this.roleSection("test", this.tester, tr("Tester"))))
+      .child(v_flex().flex_none().px(16).pt(10).gap(6).border_t(1).border_color(t.border)
+        .child(h_flex().items_center().justify_between().gap(8)
+          .child(div().text_size(12).font_medium().child(tr("Task")))
+          .child(div().text_size(11).text_color(t.muted).child(tr("Enter for a new line"))))
+        .child(Textarea.new(this.task).w_full().flex_none().px(10).py(8).text_size(14).cursor_text()
+          .rounded(6).border_1().border_color(this.taskFocused ? t.accent : t.input).bg(t.surface)
+          .accessibility_label(tr("Task")))
+        .when(Boolean(this.error), el => el.child(div().id("orchestration-error").max_h(60).overflow_y_scrollbar()
+          .text_size(12).text_color(t.blocked).child(this.error))))
+      .child(h_flex().flex_none().items_center().justify_end().px(16).py(10).gap(8)
         .child(chip("cancel-orchestration", tr("Cancel"), false, () => closeOverlay(this.project.overlay)))
         .child(Button.new("run-orchestration").tab_index(0).h(28).px(12).items_center().justify_center().rounded(6)
           .bg(ready ? t.solid : t.surface).text_color(ready ? t.solid_foreground : t.dim).text_size(12).font_medium()

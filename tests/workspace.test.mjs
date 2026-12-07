@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { exec, host, taskContext } from "./host.mjs";
+import { Button, exec, host, renderButtons, taskContext } from "./host.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
 const { default: Tabs } = await import("../mods/herdr-ru-en/tabs.js");
 const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
+const { default: Orchestration, MAX_REVIEW_ROUNDS } = await import("../mods/herdr-ru-en/orchestration.js");
 const { default: AgentOptionsPopup, agentEffortsForModel, buildAgentArgs } = await import("../mods/herdr-ru-en/agent-options.js");
 const { isDeepSeek, prepareAgentLaunchArgs, rememberSshSpaces, unreportedAgentTabs } = await import("../mods/herdr-ru-en/projects.js");
 const { terminalSelection } = await import("../mods/herdr-ru-en/terminal-copy.js");
@@ -248,6 +249,212 @@ test("AgentOptionsPopup passes its overlay id to closeOverlay and releases focus
   popup.close();
   assert.deepEqual(host.closedOverlays, ["ov-42"]);
   assert.equal(released, true);
+});
+
+function clickOrchestration(form, cx, id) {
+  const click = renderButtons(form).get(id);
+  assert.ok(click, "expected orchestration control " + id);
+  click({}, cx);
+}
+
+function latestOrchestrationLaunch() {
+  const command = host.commands.findLast(event => event.command === "tab.new");
+  assert.ok(command, "expected a team tab to open");
+  const { argv } = command.args;
+  const file = argv.indexOf("-LaunchFile");
+  const prompt = file < 0 ? argv.at(-1) : JSON.parse(readFileSync(argv[file + 1], "utf8")).args.at(-1);
+  const marker = "Run configuration: ";
+  const start = prompt.indexOf(marker);
+  assert.notEqual(start, -1);
+  return { argv, plan: JSON.parse(prompt.slice(start + marker.length)) };
+}
+
+test("duplicate button IDs fail within a render and can be reused on the next render", () => {
+  const button = () => Button.new("round").on_click(() => {});
+  assert.throws(() => renderButtons({ render() { button(); button(); } }), /Duplicate button ID.*round/);
+  assert.ok(renderButtons({ render: button }).has("round"));
+  assert.ok(renderButtons({ render: button }).has("round"));
+});
+
+test("saved review stages recover from empty, malformed and oversized lists", t => {
+  const folder = project(t);
+  const agents = ["agy", "claude", "codex"];
+  const long = Array.from({ length: MAX_REVIEW_ROUNDS + 3 }, (_, i) => ({ agent: agents[i % agents.length] }));
+  for (const [reviewStages, expected] of [
+    [[], ["claude"]],
+    [[null, "old", []], ["claude"]],
+    [[{ agent: "unknown" }, { agent: "constructor" }, { agent: { toString: null } }, { agent: "codex" }], ["agy", "agy", "agy", "codex"]],
+    [[null, ...long], long.slice(0, MAX_REVIEW_ROUNDS).map(stage => stage.agent)],
+  ]) {
+    host.prefs.set("herdr-customs.ru-en.orchestration", { review: "claude", reviewStages });
+    const form = new Orchestration();
+    form.init({ folder });
+    assert.deepEqual(form.reviewStages.map(stage => stage.agent), expected);
+    assert.doesNotThrow(() => renderButtons(form));
+  }
+});
+
+test("removing a middle review card preserves neighboring settings, order and expansion", t => {
+  const folder = project(t), cx = taskContext(), form = new Orchestration();
+  form.init({ folder });
+  assert.equal(renderButtons(form).has("orch-remove-review-1"), false);
+  clickOrchestration(form, cx, "review-rounds-3");
+  clickOrchestration(form, cx, "review-2-claude");
+  clickOrchestration(form, cx, "review-3-codex");
+  clickOrchestration(form, cx, "orch-toggle-review-3");
+  clickOrchestration(form, cx, "orch-review-3-codex-effort-high");
+  const last = form.reviewStages[2];
+  clickOrchestration(form, cx, "orch-remove-review-2");
+  assert.deepEqual(form.reviewStages.map(stage => stage.agent), ["agy", "codex"]);
+  assert.equal(form.expandedRole, last);
+  assert.ok(renderButtons(form).has("orch-review-2-codex-effort-high"));
+  form.close();
+
+  const reopened = new Orchestration();
+  reopened.init({ folder });
+  assert.deepEqual(reopened.reviewStages.map(stage => stage.agent), ["agy", "codex"]);
+  assert.equal(reopened.reviewStages[1].options.codex.effort, "high");
+  clickOrchestration(reopened, cx, "orch-toggle-review-2");
+  clickOrchestration(reopened, cx, "orch-remove-review-2");
+  assert.equal(reopened.expandedRole, null);
+  assert.equal(renderButtons(reopened).has("orch-remove-review-1"), false);
+});
+
+test("review rounds inherit the legacy reviewer and persist independent settings when resized", t => {
+  const folder = project(t), cx = taskContext();
+  const key = "herdr-customs.ru-en.orchestration";
+  const options = { model: "sonnet", effort: "high", permission: "plan" };
+  host.prefs.set(key, { mode: "implement-first", review: "claude", options: { review: { claude: options } }, test: "" });
+  const form = new Orchestration();
+  form.init({ folder });
+  assert.deepEqual(form.reviewStages, [{ agent: "claude", options: { claude: options } }]);
+  clickOrchestration(form, cx, "review-rounds-3");
+  clickOrchestration(form, cx, "orch-toggle-review-2");
+  clickOrchestration(form, cx, "orch-review-2-claude-model-haiku");
+  clickOrchestration(form, cx, "review-3-codex");
+  form.close();
+
+  const reopened = new Orchestration();
+  reopened.init({ folder });
+  assert.equal(reopened.mode, "implement-first");
+  assert.equal(reopened.tester.agent, "");
+  assert.deepEqual(reopened.reviewStages.map(stage => stage.agent), ["claude", "claude", "codex"]);
+  assert.deepEqual(reopened.reviewStages.map(stage => stage.options.claude.model), ["sonnet", "haiku", "sonnet"]);
+  clickOrchestration(reopened, cx, "review-rounds-" + MAX_REVIEW_ROUNDS);
+  assert.equal(reopened.reviewStages.length, MAX_REVIEW_ROUNDS);
+  assert.equal(reopened.reviewStages.at(-1).agent, "codex");
+  clickOrchestration(reopened, cx, "orch-toggle-review-" + MAX_REVIEW_ROUNDS);
+  clickOrchestration(reopened, cx, "review-rounds-1");
+  assert.equal(reopened.expandedRole, null);
+  reopened.close();
+  assert.deepEqual(host.prefs.get(key).reviewStages, [{ agent: "claude", options: { claude: options } }]);
+});
+
+for (const kind of ["local", "ssh", "machine"]) {
+  test("orchestration launches the selected review rounds (" + kind + " project)", async t => {
+    const root = project(t), cx = taskContext();
+    const folder = kind === "local" ? root : "/work/project";
+    const machine = kind === "machine" ? "build" : null;
+    const target = kind === "ssh" ? "dev@build" : null;
+    host.appHomeDir = root;
+    host.space.machine = machine;
+    const skillsDir = join("mods", "herdr-ru-en", "skills");
+    cpSync(join(process.cwd(), skillsDir), join(root, skillsDir), { recursive: true });
+    if (target) host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target, folder, allowAgentSsh: true }]);
+
+    const form = new Orchestration();
+    form.init({ folder, space: "s1", machine, target, overlay: "orchestration-test" });
+    const task = "Первая строка\n\n" + "ы".repeat(700) + "\nПоследняя строка.\n";
+    form.task.set_value(task);
+    if (kind !== "local") {
+      clickOrchestration(form, cx, "review-rounds-3");
+      clickOrchestration(form, cx, "review-2-claude");
+      clickOrchestration(form, cx, "orch-toggle-review-2");
+      clickOrchestration(form, cx, "orch-review-2-claude-model-sonnet");
+      clickOrchestration(form, cx, "review-3-codex");
+    }
+    if (machine) clickOrchestration(form, cx, "implement-first");
+    if (target) clickOrchestration(form, cx, "test-");
+    clickOrchestration(form, cx, "run-orchestration");
+    await cx.drain();
+    assert.equal(form.error, "");
+    assert.deepEqual(host.closedOverlays, ["orchestration-test"]);
+    const { plan } = latestOrchestrationLaunch();
+    assert.equal(plan.task, task);
+    assert.equal(host.prefs.get(form.draftKey), task);
+    const reviewers = [plan.reviewer, ...plan.additionalReviewers];
+    assert.equal(plan.mode, machine ? "implement-first" : "review-first");
+    assert.equal(plan.reviewRounds, kind === "local" ? 1 : 3);
+    assert.deepEqual(reviewers.map(entry => entry.round), kind === "local" ? [1] : [1, 2, 3]);
+    assert.deepEqual(reviewers.map(entry => entry.id), kind === "local" ? ["agy"] : ["agy", "claude", "codex"]);
+    assert.ok(reviewers.every(entry => entry.argv.includes(entry.id)));
+    if (kind !== "local") {
+      assert.deepEqual(reviewers[1].argv, ["claude", "--model", "sonnet", "--permission-mode", "plan"]);
+      assert.deepEqual(reviewers[2].argv, buildAgentArgs("codex", { permission: "read-only" }, { ssh: Boolean(target) }));
+    }
+    assert.equal(plan.tester?.id ?? null, target ? null : "codex");
+    assert.equal(plan.server ?? null, machine);
+    assert.deepEqual(plan.ssh ?? null, target ? { target, directory: folder } : null);
+    if (machine) {
+      assert.equal(plan.reviewer.skillText, readFileSync(join(root, skillsDir, "herdr-reviewer", "SKILL.md"), "utf8").trim());
+    } else {
+      assert.ok(existsSync(plan.reviewer.skill));
+    }
+  });
+}
+
+test("ten machine DeepSeek rounds resolve one launcher and carry its script once per run", async t => {
+  const folder = project(t), cx = taskContext(), machine = "build";
+  host.space.machine = machine;
+  host.appHomeDir = process.cwd();
+  const lookup = t.mock.method(host, "knownAgents", async ({ on }) => {
+    assert.equal(on, machine);
+    return [{ key: "claude", installed: true }];
+  });
+  const probe = t.mock.method(host, "execOnMachine", async (on, program, args) => {
+    assert.deepEqual([on, program, args], [machine, "bash", ["--version"]]);
+    return { code: 0 };
+  });
+  host.prefs.set("herdr-customs.ru-en.orchestration", { implement: "deepseek", review: "deepseek", test: "deepseek" });
+  const open = () => {
+    const form = new Orchestration();
+    form.init({ folder, space: "s1", machine });
+    form.task.set_value("Review the current changes");
+    return form;
+  };
+  const form = open();
+  clickOrchestration(form, cx, "review-rounds-10");
+  clickOrchestration(form, cx, "orch-toggle-review-4");
+  clickOrchestration(form, cx, "orch-review-4-deepseek-model-deepseek-chat");
+  clickOrchestration(form, cx, "run-orchestration");
+  await cx.drain();
+  assert.equal(form.error, "");
+  const { argv, plan } = latestOrchestrationLaunch();
+  const script = readFileSync(join(host.appHomeDir, "mods", "herdr-ru-en", "deepseek.sh"), "utf8").replaceAll("\r\n", "\n");
+  assert.equal(JSON.stringify(plan).split(JSON.stringify(script)).length - 1, 1);
+  assert.deepEqual(plan.deepSeekArgvPrefix.slice(0, 3), ["bash", "-c", script]);
+  assert.deepEqual(argv.slice(0, -1), [...plan.deepSeekArgvPrefix, "deepseek-flash[1m]", "", "acceptEdits"]);
+  assert.deepEqual(plan.tester.argv, ["deepseek-flash[1m]", "", ""]);
+  const reviewers = [plan.reviewer, ...plan.additionalReviewers];
+  assert.equal(reviewers.length, 10);
+  for (const [index, round] of reviewers.entries()) {
+    assert.equal(round.round, index + 1);
+    assert.deepEqual(round.argv, [index === 3 ? "deepseek-chat" : "deepseek-flash[1m]", "", "plan"]);
+  }
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal(probe.mock.callCount(), 1);
+
+  const native = ["/opt/tools/deepseek"];
+  lookup.mock.mockImplementation(async () => [{ key: "deepseek", installed: true, run: native }]);
+  const next = open();
+  clickOrchestration(next, cx, "run-orchestration");
+  await cx.drain();
+  assert.equal(next.error, "");
+  const second = latestOrchestrationLaunch();
+  assert.equal(second.plan.deepSeekArgvPrefix, undefined);
+  assert.deepEqual(second.plan.reviewer.argv, native);
+  assert.equal(lookup.mock.callCount(), 2);
+  assert.equal(probe.mock.callCount(), 1);
 });
 
 test("orchestration tabs match DeepSeek detection and unreported agent lists", t => {

@@ -32,10 +32,15 @@
 ## Оркестрация агентов
 
 1. Откройте локальную папку или папку через **Проекты → Сервер**. Выберите **+ → Оркестрация**. В широком окне эта кнопка также видна в строке **Добавить агента**.
-2. Для уже написанного кода выберите **Ревью → исправление → тесты**, назначьте **AGY** ревьюером, **Codex** исполнителем, а тестировщика выберите отдельно. Для новой задачи используйте **Реализация → ревью → тесты**. В обоих режимах исполнитель разбирает замечания до запуска тестировщика.
-3. Опишите, какие изменения проверить или сделать, какие файлы входят в задачу и как проверить результат. Нажмите **Запустить команду**.
+2. Для уже написанного кода выберите **Ревью → исправление → тесты**, для новой задачи — **Реализация → ревью → тесты**. Назначьте исполнителя и при необходимости тестировщика.
+3. В строке **Раунды ревью** выберите число от 1 до 10. По умолчанию раунд один. Каждый добавленный раунд получает настройки предыдущего. Для любого раунда можно отдельно выбрать ревьюера и модель. Кнопка **×** убирает выбранный раунд и сохраняет порядок остальных.
+4. Опишите, какие изменения проверить или сделать, какие файлы входят в задачу и как проверить результат. Нажмите **Запустить команду**.
 
-Исполнитель ведёт задачу в новой вкладке и запускает выбранных помощников через `hc`. Вкладка исполнителя показывает ход работы и итог. Ревьюер сообщает замечания, а тестировщик указывает команды и их результаты. Если выбрано **Без тестов**, исполнитель пропускает отдельный запуск тестировщика. Выбор режима и ролей сохраняется для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
+Исполнитель ведёт задачу в новой вкладке и запускает ревьюеров по очереди через `hc`. Каждый ревьюер самостоятельно проверяет весь заданный объём кода, затем сверяет прежние замечания. Исполнитель исправляет подтверждённые проблемы между раундами.
+
+Если ревью завершилось без подтверждённых замечаний, повтор того же агента с теми же аргументами на неизменённом коде пропускается. Например, в цепочке **AGY → AGY → Claude → AGY** после чистого первого ревью второй AGY пропускается, а Claude проводит своё ревью. Если после Claude код изменился, последний AGY проверит его снова. В отчёте видны номера пропущенных раундов. Назначенный тестировщик запускается в конце.
+
+Режим, число раундов и настройки ролей сохраняются для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
 
 Нужны установленные CLI выбранных агентов и их обычный вход. Если агент запрашивает вход или разрешение, откройте его терминал из списка **Агенты проекта**. Навык [herdr-orchestration](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md) поставляется вместе с макетом.
 
@@ -69,7 +74,9 @@ Choose **Server**, select an SSH host or enter `user@host`, and open the project
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 
-In a local or server project, choose **+ → Orchestration**. Pick a mode, an implementer, a reviewer and an optional tester. Enter the task and choose **Run team**. All roles work from your computer via SSH in an SSH project. A space on a connected Herdr machine runs the roles through that machine's Herdr Core.
+In a local or server project, choose **+ → Orchestration**. Pick a mode, an implementer and an optional tester. Under **Review rounds**, choose 1–10 rounds (default 1). Each new round copies the preceding reviewer's settings and can use a different agent or model. Use **×** to remove an individual round. Enter the task and choose **Run team**.
+
+Each reviewer independently checks the full scope before verifying prior fixes. After a clean report, the lead skips repeat rounds with the same client and arguments on unchanged code. A different configuration gets its own review, and edits invalidate earlier clean reports. The lead reports skipped round numbers and starts the optional tester after review. All roles work from your computer via SSH in an SSH project. A space on a connected Herdr machine runs the roles through that machine's Herdr Core.
 
 Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile. Terminal copy works via `Ctrl+C` (copies when text is selected, otherwise passes through to the program), `Ctrl+Shift+C`, `Ctrl+Shift+A` (select all), `Ctrl+Shift+Y` (read-only selectable text view for TUI chats), the right-click context menu, and the copy/paste/text-view toolbar buttons in each pane header.
 
