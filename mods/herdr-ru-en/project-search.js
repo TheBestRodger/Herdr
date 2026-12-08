@@ -52,14 +52,18 @@ function pathspecs(value = "", exclude = false) {
   });
 }
 
+export function literalPattern(query) {
+  return query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function grepPattern({ query, regex, wholeWord, matchCase }) {
   if (!regex && !wholeWord) return [...(matchCase ? [] : ["-i"]), "-F", "-e", query];
-  const expression = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const expression = regex ? query : literalPattern(query);
   const pattern = wholeWord ? "(?<!\\w)(?:" + expression + ")(?!\\w)" : expression;
   return ["-P", "-e", "(*UTF)(*UCP)(*ANYCRLF)" + (matchCase ? "" : "(?i)") + pattern];
 }
 
-function snippet(line, start, end) {
+export function snippet(line, start, end) {
   return {
     column: start, length: end - start,
     before: (start > 22 ? "…" : "") + line.slice(Math.max(0, start - 22), start),
@@ -104,15 +108,18 @@ function lineMatches(decorated, byteColumn, remaining) {
   return spans.map(([start, end]) => snippet(line, start, end));
 }
 
-export async function searchProject(context, options) {
+export async function searchProject(context, options, file = null) {
+  const paths = file === null
+    ? [...pathspecs(options.include), ...pathspecs(options.exclude, true), ":(exclude,glob)**/.git/**", ":(exclude,glob)**/node_modules/**"]
+    : [":(literal)" + file];
   const args = [
     "--no-optional-locks", "-c", "core.fsmonitor=false",
     "-c", "alias.herdr-search=" + searchAlias,
     "-c", "color.grep.matchSelected=#123456", "-c", "color.grep.selected=",
     "-c", "color.grep.filename=", "-c", "color.grep.lineNumber=", "-c", "color.grep.column=", "-c", "color.grep.separator=",
-    "herdr-search", "--no-index", "--exclude-standard", "--no-full-name", "--no-heading", "--no-break",
+    "herdr-search", "--no-index", ...(file === null ? ["--exclude-standard"] : []), "--no-full-name", "--no-heading", "--no-break",
     "--no-textconv", "--color=always", "-I", "-H", "-n", "--column", "-z", ...grepPattern(options),
-    "--", ...pathspecs(options.include), ...pathspecs(options.exclude, true), ":(exclude,glob)**/.git/**", ":(exclude,glob)**/node_modules/**",
+    "--", ...paths,
   ];
   let result;
   try { result = await projectExec("git", args, { cwd: context.cwd, on: context.on, timeout: 30000 }); }

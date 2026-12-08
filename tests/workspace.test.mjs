@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { Button, div, exec, host, renderButtons, taskContext, v_virtual_list } from "./host.mjs";
+import { Button, div, exec, host, renderButtons, renderHandlers, taskContext, v_virtual_list } from "./host.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
@@ -331,6 +331,67 @@ test("file search works outside Git, treats shell punctuation literally and boun
   assert.equal(result.groups[0].hits.at(-1).line, MATCH_LIMIT + 1);
 });
 
+test("the preview button and Ctrl+F find literal text throughout the open file and wrap in both directions", async t => {
+  const root = project(t), cx = taskContext(), panel = new Files();
+  const path = "кириллица.txt", first = "К[от].*", last = "к[ОТ].*";
+  const text = "İ😀 " + first + "\r\n" + "x".repeat(400000) + "\r\n" + last;
+  writeFileSync(join(root, path), text);
+  writeFileSync(join(root, "другой.txt"), last);
+  panel.init({}, cx); await cx.drain();
+  t.after(() => panel.close());
+  const buttons = () => renderButtons(panel, cx);
+  const press = keystroke => {
+    let handled = false;
+    const eventCx = { ...cx, stop_propagation() { handled = true; } };
+    const binding = host.bindings.find(b => b.keystroke === keystroke);
+    const action = binding && renderHandlers(panel, cx, "on_action").get(binding.action);
+    if (action) action({ action: binding.action }, eventCx);
+    else renderHandlers(panel, cx, "on_key_down").get("files")?.({ key: keystroke, keystroke }, eventCx);
+    return handled;
+  };
+  assert.equal(press("ctrl-f"), false);
+  buttons().get("file-" + path)({}, cx); await cx.drain();
+  assert.ok(!panel.code.value().includes(last));
+  assert.equal(press("ctrl-shift-f"), false);
+  buttons().get("files-find")({}, cx);
+  const input = panel.find.query, selected = () => panel.code.selected_range();
+  let focused;
+  panel.code.focus = () => { focused = "preview"; };
+  input.focus = () => { focused = "query"; };
+  const start = text.indexOf(first), end = text.indexOf(last);
+  input.set_value(first); input.emit("change", cx);
+  assert.equal(panel.find.excerpt.matched, first);
+  assert.deepEqual(selected(), { start, end: start + first.length });
+  assert.equal(press("shift-enter"), true);
+  assert.equal(focused, "preview");
+  assert.deepEqual(selected(), { start: end, end: end + last.length });
+  assert.equal(press("enter"), true);
+  assert.equal(selected().start, start);
+  buttons().get("find-next")({}, cx);
+  assert.equal(selected().start, end);
+  buttons().get("find-previous")({}, cx);
+  assert.equal(selected().start, start);
+  assert.equal(press("ctrl-f"), true);
+  assert.equal(focused, "query");
+  assert.deepEqual(input.selected_range(), { start: 0, end: first.length });
+  input.set_value("missing"); input.emit("change", cx);
+  assert.equal(selected().start, selected().end);
+  assert.equal(buttons().has("find-next"), false);
+  input.set_value(""); input.emit("change", cx); press("enter");
+  assert.equal(press("escape"), true);
+  assert.equal(panel.file, path);
+  for (const chord of ["ctrl-f", "ctrl-а"]) {
+    assert.equal(press(chord), true);
+    buttons().get("find-close")({}, cx);
+    assert.equal(panel.find, null);
+  }
+  assert.equal(press("ctrl-f"), true);
+  buttons().get("files-back")({}, cx);
+  buttons().get("file-другой.txt")({}, cx); await cx.drain();
+  assert.equal(panel.find, null);
+  assert.equal(panel.code.value(), last);
+});
+
 test("the Files controls search, collapse results, select a match in the preview and return to the same query", async t => {
   const root = project(t), cx = taskContext(), panel = new Files();
   const path = "кириллица.txt", text = "a".repeat(400010) + "\r\n😀 Кот и кот\r\n";
@@ -354,6 +415,10 @@ test("the Files controls search, collapse results, select a match in the preview
   list().onItemClick(list().key(2), cx); await cx.drain();
   assert.equal(panel.file, path);
   assert.deepEqual(panel.code.selected_range(), { start: text.lastIndexOf("кот"), end: text.lastIndexOf("кот") + 3 });
+  buttons().get("files-find")({}, cx);
+  assert.equal(panel.find.query.value(), "кот");
+  buttons().get("find-close")({}, cx);
+  assert.equal(panel.file, path);
   buttons().get("files-back")({}, cx);
   assert.equal(input.value(), "Кот");
   assert.equal(list().count, 3);
@@ -376,7 +441,8 @@ test("the Files controls search, collapse results, select a match in the preview
 test("an SSH search reads just the matching excerpt of a file over the host preview limit", async t => {
   const root = project(t), folder = join(root, "сервер 'one'"), path = "-large [1].txt";
   mkdirSync(folder);
-  writeFileSync(join(folder, path), "x".repeat(1 << 20) + "\n😀 needle\nnext line\n");
+  writeFileSync(join(folder, path), "x".repeat(1 << 20) + "\n😀 needle\nnext line\n" + "\n".repeat(20) + "ещё 🐈 tail\n");
+  writeFileSync(join(folder, "-large 1.txt"), "decoy tail\n");
   host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target: "test-host", folder: folder.replaceAll("\\", "/") }]);
   host.execSsh = args => {
     assert.equal(args.at(-2), "test-host");
@@ -392,8 +458,19 @@ test("an SSH search reads just the matching excerpt of a file over the host prev
   assert.equal(panel.file, path);
   assert.equal(panel.hit.line, 2);
   assert.equal(panel.previewNote, "Showing an excerpt from the matched line.");
-  assert.equal(panel.code.value(), "😀 needle\nnext line\n");
+  assert.ok(panel.code.value().startsWith("😀 needle\nnext line\n"));
+  assert.ok(!panel.code.value().includes("tail"));
   assert.deepEqual(panel.code.selected_range(), { start: 3, end: 9 });
+  renderButtons(panel, cx).get("files-find")({}, cx);
+  const input = panel.find.query;
+  input.set_value("tail"); input.emit("change", cx); await cx.drain();
+  assert.equal(panel.find.matches.length, 1, panel.find.error);
+  assert.equal(panel.code.value(), "ещё 🐈 tail\n");
+  assert.deepEqual(panel.code.selected_range(), { start: 7, end: 11 });
+  input.set_value("next line"); input.emit("change", cx);
+  renderButtons(panel, cx).get("files-back")({}, cx); await cx.drain();
+  assert.equal(panel.file, null);
+  assert.equal(panel.search.query.value(), "needle");
   panel.close();
 });
 

@@ -31,7 +31,9 @@
 
 ## Поиск в файлах
 
-Нажмите лупу в панели **Файлы** или `Ctrl+Alt+F` и начните вводить текст. Поиск идёт по содержимому всей папки проекта. Сочетание `Ctrl+Shift+F` тоже открывает поиск по файлам, а при фокусе в терминале ищет по его выводу.
+В открытом текстовом файле нажмите лупу **Найти в файле** или `Ctrl+F` и введите текст. Текущее совпадение выделяется. `Enter` переходит к следующему совпадению, `Shift+Enter` — к предыдущему, `Esc` закрывает строку поиска.
+
+Для поиска по всей папке проекта нажмите лупу в дереве **Файлы** или `Ctrl+Alt+F`. Сочетание `Ctrl+Shift+F` тоже открывает поиск по файлам, а при фокусе в терминале ищет по его выводу.
 
 Кнопки `Aa`, `ab` и `.*` включают учёт регистра, поиск слова целиком и регулярные выражения. Под кнопкой **…** можно включить или исключить файлы по маске, например `*.{js,ts}` или `dist/`. Щёлкните строку результата или выберите её стрелками и нажмите `Enter`. Файл откроется с выделенным совпадением. Кнопка **←** возвращает к результатам.
 
@@ -80,7 +82,9 @@ Under **Projects**, choose **Open folder** and select the directory containing y
 
 Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
 
-Use the magnifying glass in **Files** or press `Ctrl+Alt+F` to search project contents. Use **Aa**, **ab**, or `.*` for case-sensitive, whole-word, or regex matches. Under **…**, include or exclude paths such as `*.{js,ts}` and `dist/`. Click a match, or use the arrow keys and `Enter`, to open the file at the selected text. **←** returns to the results. Search uses Git on the project machine and also works outside a repository.
+In an open text file, click the **Find in file** magnifying glass or press `Ctrl+F` and type your query. Press `Enter` for the next match, `Shift+Enter` for the previous match, or `Esc` to close the find bar.
+
+Use the magnifying glass in the **Files** tree or press `Ctrl+Alt+F` to search project contents. Use **Aa**, **ab**, or `.*` for case-sensitive, whole-word, or regex matches. Under **…**, include or exclude paths such as `*.{js,ts}` and `dist/`. Click a match, or use the arrow keys and `Enter`, to open the file at the selected text. **←** returns to the results. Search uses Git on the project machine and also works outside a repository.
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 

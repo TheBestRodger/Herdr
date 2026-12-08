@@ -3,7 +3,7 @@ import { Button, h_flex, Input, InputState, Scrollbar, v_flex, v_virtual_list, V
 import { run, setShared } from "herdr";
 import { counted, tr } from "./language.js";
 import { projectLocation } from "./projects.js";
-import { searchProject } from "./project-search.js";
+import { literalPattern, readSearchExcerpt, searchProject, snippet } from "./project-search.js";
 
 export const searchRequestKey = "herdr-customs.ru-en.open-file-search";
 
@@ -26,6 +26,142 @@ function field(t, state, label, placeholder = tr(label), clear = null) {
     .when(!state.value(), el => el.child(div().absolute().left(7).right(5).truncate().text_size(12).text_color(t.dim).child(placeholder)))
     .child(Input.new(state).flex_1().min_w(0).h_full().px(7).text_size(12).accessibility_label(tr(label)))
     .when(Boolean(clear && state.value()), el => el.child(button(t, "search-clear", "Clear search", "×", clear)));
+}
+
+function matchText(t, { before, matched, after }) {
+  return h_flex().flex_1().min_w(0).items_center().overflow_hidden().text_size(12)
+    .when(Boolean(before), el => el.child(div().flex_none().max_w(140).truncate().text_color(t.muted).child(before)))
+    .child(div().flex_none().bg(t.selected).text_color(t.accent).child(matched || "▏"))
+    .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(after));
+}
+
+export class FindInFile {
+  constructor(files) {
+    this.files = files;
+    this.context = files.context;
+    const text = files.code.value(), range = files.code.selected_range();
+    this.start = Math.min(range.start, range.end);
+    const selection = text.slice(this.start, Math.max(range.start, range.end));
+    this.query = InputState.new({ value: /[\r\n]/.test(selection) ? "" : selection });
+    this.text = files.excerptLine ? null : text;
+    this.originHit = files.hit;
+    this.matches = [];
+    this.index = 0;
+    this.query.on("change", (_e, cx) => this.search(cx));
+  }
+
+  focus(cx) {
+    this.query.focus();
+    this.query.set_selected_range({ start: 0, end: this.query.value().length });
+    if (!this.request && this.query.value()) this.search(cx);
+    else cx.notify();
+  }
+
+  close() {
+    this.request = null;
+    this.query.release();
+  }
+
+  search(cx) {
+    if (this.files.find !== this) return;
+    const request = this.request = {}, query = this.query.value();
+    this.matches = [];
+    this.index = 0;
+    this.pending = this.limited = false;
+    this.error = null;
+    if (!query || this.text !== null) {
+      if (query) {
+        const pattern = new RegExp(literalPattern(query), "giu");
+        for (const match of this.text.matchAll(pattern)) this.matches.push(match.index);
+        this.index = Math.max(0, this.matches.findIndex(offset => offset >= this.start));
+      }
+      this.select(cx);
+      return;
+    }
+
+    // The host could only open an excerpt. Search the exact file on its machine.
+    const path = this.files.file;
+    const current = () => this.request === request && this.files.current(this.context);
+    this.pending = true;
+    cx.spawn(async task => {
+      await task.sleep(200);
+      if (!current()) return;
+      try {
+        const result = await searchProject(this.context, { query }, path);
+        if (!current()) return;
+        this.matches = result.groups[0]?.hits ?? [];
+        this.limited = result.limited;
+        const origin = this.originHit;
+        this.index = Math.max(0, this.matches.findIndex(hit =>
+          hit.line > origin.line || (hit.line === origin.line && hit.column >= origin.column)));
+      } catch (error) {
+        if (!current()) return;
+        this.error = error.message || String(error);
+      }
+      this.pending = false;
+      this.select(task);
+    });
+    cx.notify();
+  }
+
+  move(step, cx) {
+    const count = this.matches.length;
+    if (!count || this.files.find !== this) return;
+    this.error = null;
+    this.index = (this.index + step + count) % count;
+    this.files.code.focus();
+    this.select(cx);
+  }
+
+  select(cx) {
+    const code = this.files.code, match = this.matches[this.index];
+    if (match === undefined) {
+      const start = this.text === null ? code.selected_range().start : this.start;
+      code.set_selected_range({ start, end: start });
+    } else if (this.text !== null) {
+      const end = match + this.query.value().length;
+      code.set_selected_range({ start: match, end });
+      // The editor paints its selection only while focused. Keep the match visible while typing.
+      this.excerpt = snippet(this.text, match, end);
+      this.excerpt.before = this.excerpt.before.split(/[\r\n]/).at(-1);
+      this.excerpt.after = this.excerpt.after.split(/[\r\n]/, 1)[0];
+    } else if (!this.files.selectHit(match)) {
+      const request = this.request, path = this.files.file;
+      const current = () => this.request === request && this.matches[this.index] === match && this.files.current(this.context);
+      cx.spawn(async task => {
+        try {
+          const text = await readSearchExcerpt(this.context, path, match.line);
+          if (!current()) return;
+          if (text === null) throw new Error("This file is no longer available");
+          if (text.includes("\0")) throw new Error("Binary file · no text preview");
+          if (!this.files.selectHit(match, text)) throw new Error("The file has changed. Run the search again.");
+        } catch (error) {
+          if (current()) this.error = error.message || String(error);
+        }
+        if (current()) task.notify();
+      });
+    }
+    cx.notify();
+  }
+
+  render(t) {
+    const count = this.matches.length;
+    let status = this.error;
+    if (this.pending) status = "Searching…";
+    else if (!status && !count && this.query.value()) status = this.limited ? "Result limit reached. Narrow your search." : "No matches";
+    return v_flex().flex_none().px(7).pb(5).gap(3)
+      .child(h_flex().items_center().gap(2)
+        .child(field(t, this.query, "Find in file"))
+        .when(count > 0, el => el
+          .child(div().px(3).flex_none().text_size(11).text_color(t.muted).child(`${this.index + 1} / ${count}${this.limited ? "+" : ""}`))
+          .child(button(t, "find-previous", "Previous match (Shift+Enter)", "↑", cx => this.move(-1, cx)))
+          .child(button(t, "find-next", "Next match (Enter)", "↓", cx => this.move(1, cx))))
+        .child(button(t, "find-close", "Close search (Esc)", "×", cx => this.files.closeFind(cx))))
+      .when(count > 0, el => el.child(h_flex().h(20).px(2).items_center()
+        .child(matchText(t, this.text === null ? this.matches[this.index] : this.excerpt))))
+      .when(Boolean(status), el => el.child(div().px(2).text_size(12).whitespace_normal()
+        .text_color(this.error ? t.blocked : t.muted).child(tr(status))));
+  }
 }
 
 export class FileSearch {
@@ -169,13 +305,10 @@ export class FileSearch {
       .child(svg("mods/files/chevron-" + (this.collapsed.has(row.path) ? "right" : "down") + ".svg").size(12).flex_none())
       .child(div().flex_1().min_w(0).truncate().font_medium().child(row.path))
       .child(div().flex_none().text_color(t.dim).child(String(row.count)));
-    const { line, before, matched, after } = row.hit;
     return h_flex().size_full().pl(13).pr(6).items_center().cursor_pointer().overflow_hidden().text_size(12)
       .when(this.rows[this.selected] === row, el => el.bg(t.hover))
-      .child(div().mr(7).flex_none().text_color(t.dim).child(String(line)))
-      .when(Boolean(before), el => el.child(div().flex_none().text_color(t.muted).child(before)))
-      .child(div().flex_none().bg(t.selected).text_color(t.accent).child(matched || "▏"))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(after));
+      .child(div().mr(7).flex_none().text_color(t.dim).child(String(row.hit.line)))
+      .child(matchText(t, row.hit));
   }
 
   status() {

@@ -12,7 +12,7 @@ registerHooks({ resolve(name, context, next) {
 export const host = {
   calls: [], commands: [], prefs: new Map(), paneReads: 0, terminalReads: 0,
   closedOverlays: [], focusedState: null, terminalsList: [], appHomeDir: null, homeDir: null,
-  lists: new Map(),
+  lists: new Map(), bindings: [],
   knownAgents: () => [],
   execOnMachine: () => { throw Error("Unexpected machine command in the test host"); },
 };
@@ -70,7 +70,7 @@ export { noOp as props, noOp as layout,
   noOp as checking, noOp as hc, noOp as machines, noOp as terminalRows };
 
 // Style methods return the element. Conditions and list ranges still run the panel's own code.
-let renderingButtons;
+let capturing;
 let virtualListRenderDepth = 0;
 const layoutForbiddenHandlers = new Set([
   "on_click", "on_mouse_down", "on_mouse_up", "on_mouse_move", "on_mouse_down_out",
@@ -79,13 +79,14 @@ const layoutForbiddenHandlers = new Set([
   "on_size_change", "on_change", "on_step", "on_open_change", "on_confirm", "on_dismiss",
   "on_item_click", "on_item_secondary_click",
 ]);
-export function renderButtons(view, cx) {
-  const buttons = new Map();
-  const previous = renderingButtons;
-  renderingButtons = buttons;
-  try { view.render(cx); } finally { renderingButtons = previous; }
-  return buttons;
+export function renderHandlers(view, cx, event) {
+  const handlers = new Map(), previous = capturing;
+  capturing = { event, handlers };
+  try { view.render(cx); } finally { capturing = previous; }
+  return handlers;
 }
+
+export const renderButtons = (view, cx) => renderHandlers(view, cx, "on_click");
 
 export function div(id, listInfo) {
   let elementId = typeof id === "string" ? id : null;
@@ -98,10 +99,14 @@ export function div(id, listInfo) {
     if (method === "on_item_click" && listInfo) {
       return handler => { listInfo.onItemClick = handler; return el; };
     }
-    if (method === "on_click" && renderingButtons && elementId) {
-      return handler => {
-        if (renderingButtons.has(elementId)) throw Error("Duplicate button ID in one render: " + elementId);
-        renderingButtons.set(elementId, handler);
+    if (capturing?.event === method && elementId) {
+      return (...args) => {
+        const id = method === "on_action" ? args[0] : elementId;
+        if (capturing.handlers.has(id)) {
+          const kind = method === "on_click" ? "button" : method;
+          throw Error(`Duplicate ${kind} ID in one render: ${id}`);
+        }
+        capturing.handlers.set(id, args.at(-1));
         return el;
       };
     }
@@ -146,6 +151,7 @@ export function v_virtual_list(id, count, size, key, render) {
 export function taskContext() {
   const tasks = [];
   const cx = { notify: noOp, focus_handle: div, timer: { every: noOp },
+    bind_keys(bindings) { host.bindings.push(...bindings); return bindings.length; },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     spawn(fn) {
       let done = false;

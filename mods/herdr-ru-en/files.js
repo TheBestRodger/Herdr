@@ -8,7 +8,7 @@ import { projectLocation as location } from "./projects.js";
 import { watchFolder, theme, settings, window, props, shared, setShared } from "herdr";
 import { pathBatches, projectExec as exec, projectRead as readTextFile, sshHost } from "./ssh.js";
 import { listDirectories } from "./directory-list.js";
-import { FileSearch, searchRequestKey } from "./file-search.js";
+import { FileSearch, FindInFile, searchRequestKey } from "./file-search.js";
 import { locateHit, readSearchExcerpt } from "./project-search.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -59,6 +59,9 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
 const key = () => JSON.stringify(location());
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
+const findAction = "herdr_find_in_file";
+const nextMatch = "herdr_find_next", previousMatch = "herdr_find_previous";
+let findKeysBound = false;
 
 // Local watches return absolute paths. Keep original spellings for display and exec.
 const pathKey = (path, windows) => windows ? path.replace(/\\/g, "/").toLowerCase() : path;
@@ -66,6 +69,18 @@ const pathKey = (path, windows) => windows ? path.replace(/\\/g, "/").toLowerCas
 export default class Files {
   init(_props, cx) {
     this.saved = new Map();
+    this.focus = cx.focus_handle();
+    if (!findKeysBound) {
+      // Match the native editor/input's context depth so its own Ctrl+F yields to this bar.
+      const preview = "HerdrFilePreview || (HerdrFilePreview > Input)", find = "HerdrFileFind > Input";
+      cx.bind_keys([
+        { keystroke: "ctrl-f", action: findAction, context: preview },
+        { keystroke: "ctrl-а", action: findAction, context: preview },
+        { keystroke: "enter", action: nextMatch, context: find },
+        { keystroke: "shift-enter", action: previousMatch, context: find },
+      ]);
+      findKeysBound = true;
+    }
     this.search = new FileSearch(this, cx);
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
@@ -75,6 +90,8 @@ export default class Files {
     this.context?.watch?.pending?.cancel();
     this.context = null;
     this.search.close();
+    this.closeFind();
+    this.focus.release();
     this.code?.release();
     this.code = null;
   }
@@ -294,9 +311,45 @@ export default class Files {
     cx.notify();
   }
 
+  openFind(cx) {
+    if (!this.code) return;
+    if (this.fullText !== null) {
+      const range = this.code.selected_range();
+      this.code.set_value(this.fullText);
+      this.code.set_selected_range(range);
+      this.fullText = null;
+    }
+    this.find ??= new FindInFile(this);
+    this.find.focus(cx);
+  }
+
+  closeFind(cx) {
+    this.find?.close();
+    this.find = null;
+    if (cx) { this.code?.focus(); cx.notify(); }
+  }
+
+  selectHit(hit, excerpt) {
+    const range = excerpt === undefined
+      ? locateHit(this.code.value(), hit, this.excerptLine || 1)
+      : locateHit(excerpt, hit, hit.line);
+    if (!range) return false;
+    if (excerpt !== undefined) {
+      this.code.set_value(excerpt);
+      this.excerptLine = hit.line;
+    }
+    this.hit = hit;
+    this.code.set_selected_range(range);
+    this.previewNote = this.excerptLine ? "Showing an excerpt from the matched line." : null;
+    return true;
+  }
+
   show(path, cx, hit = null) {
+    this.closeFind();
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
     this.hit = hit;
+    this.excerptLine = null;
+    this.fullText = null;
     this.previewNote = null;
     const request = this.previewRequest = {};
     if (!path || !cx) return;
@@ -316,17 +369,13 @@ export default class Files {
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
+        this.excerptLine = excerpt ? hit.line : null;
+        this.fullText = !hit && text.length > 400000 ? text : null;
         this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true, line_numbers: !excerpt,
-          value: !hit && text.length > 400000 ? text.slice(0, 400000) + "\n…" : text,
+          value: this.fullText ? text.slice(0, 400000) + "\n…" : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
-        if (hit) {
-          const range = locateHit(this.code.value(), hit, excerpt ? hit.line : 1);
-          if (range) {
-            this.code.set_selected_range(range);
-            if (excerpt) this.previewNote = "Showing an excerpt from the matched line.";
-          } else this.previewNote = "The file has changed. Run the search again.";
-          this.code.focus();
-        }
+        if (hit && !this.selectHit(hit)) this.previewNote = "The file has changed. Run the search again.";
+        if (hit || this.focus.is_focused()) this.code.focus();
       } catch { if (current()) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { if (current()) cx.notify(); }
     });
@@ -338,7 +387,10 @@ export default class Files {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[pathKey(`${this.root}/${path}`, this.context.windows)];
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
+        .on_click((_e, cx) => {
+          if (entry.dir) this.toggle(path, cx);
+          else { this.focus.focus(); this.show(path, cx); }
+        })
         .child(entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
@@ -366,9 +418,21 @@ export default class Files {
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
     const error = this.error || this.folderErrors.values().next().value;
+    const searchLabel = this.file ? tr("Find in file") + " (Ctrl+F)" : tr("Search in files");
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
-      .when(this.file && this.search.active, el => el.on_key_down((e, cx) => {
-        if (e.key === "escape") { this.search.back(cx); cx.stop_propagation(); }
+      .track_focus(this.focus)
+      .when(Boolean(this.code), el => el.key_context(this.find ? "HerdrFilePreview HerdrFileFind" : "HerdrFilePreview").on_action(findAction, (_e, cx) => {
+        this.openFind(cx);
+        cx.stop_propagation();
+      }))
+      .when(Boolean(this.find), el => el
+        .on_action(nextMatch, (_e, cx) => { this.find.move(1, cx); cx.stop_propagation(); })
+        .on_action(previousMatch, (_e, cx) => { this.find.move(-1, cx); cx.stop_propagation(); }))
+      .when(Boolean(this.file), el => el.on_key_down((e, cx) => {
+        if (e.key === "escape" && this.find) this.closeFind(cx);
+        else if (e.key === "escape" && this.search.active) this.search.back(cx);
+        else return;
+        cx.stop_propagation();
       }))
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
@@ -385,11 +449,11 @@ export default class Files {
         .child((bare ? div().font_medium() : div().font_semibold()).child(tr(this.search.active ? "Search" : "Files")))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim)
           .child(this.file ? this.file + (this.hit ? ":" + this.hit.line : "") : this.root?.split(/[\\/]/).pop() ?? ""))
-        .when(Boolean(this.root) && (!this.search.active || this.file), el => el.child(
-          div().id("files-search").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+        .when(this.file ? Boolean(this.code) : this.root && !this.search.active, el => el.child(
+          div().id(this.file ? "files-find" : "files-search").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
             .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .tooltip(tr("Search in files")).accessibility_label(tr("Search in files"))
-            .on_click((_e, cx) => this.search.open(cx)).child(svg("mods/workspace-chrome/search.svg").size(15))))
+            .tooltip(searchLabel).accessibility_label(searchLabel)
+            .on_click((_e, cx) => this.file ? this.openFind(cx) : this.search.open(cx)).child(svg("mods/workspace-chrome/search.svg").size(15))))
         .when(Boolean(this.root) && !this.file, el => el.child(
           div().id("files-refresh").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
             .text_size(13).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -402,6 +466,7 @@ export default class Files {
             .child("↻")
         )))
       .when(!this.file && this.search.active, el => el.child(this.search.render(t)))
+      .when(Boolean(this.find), el => el.child(this.find.render(t)))
       .when(!this.file && !this.search.active, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(error || tr(this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limitedFolders.size > 0, el => el.child(div().p(8).text_size(11).text_color(t.dim).child(tr("File list limited to 500 entries per folder and 5,000 total"))))))
