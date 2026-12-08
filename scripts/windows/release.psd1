@@ -1,5 +1,5 @@
 @{
-    Version = '1.0.0'
+    Version = '1.0.1'
     # windows-x86_64 entries in each version's manifest.json on releases.herdr.dev.
     AppVersion = '0.1.20'
     AppSHA256 = 'f6c44134449aba6faa3c50e06abd109535eaf62af48bc5b9e96565a88aa93327'

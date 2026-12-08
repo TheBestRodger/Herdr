@@ -1,4 +1,4 @@
-Herdr RU/EN 1.0.0 для Windows 10/11 x64
+Herdr RU/EN 1.0.1 для Windows 10/11 x64
 
 1. Перенесите ZIP на ноутбук. В Проводнике нажмите «Извлечь всё».
 2. Откройте извлечённую папку и запустите Herdr-RU-EN-Setup.exe.
@@ -12,8 +12,9 @@ Herdr RU/EN 1.0.0 для Windows 10/11 x64
 
 Для кнопок агентов установите на ноутбуке нужный CLI и войдите в него.
 Codex использует Codex CLI, AGY — Antigravity CLI, Claude — Claude Code.
-Для DeepSeek нужны Claude Code и ваш ключ DeepSeek API. Для вкладки
-«Изменения» нужен Git, для SSH-проектов — OpenSSH, для показа лимитов — Node.js.
+Для DeepSeek нужны Claude Code и ваш ключ DeepSeek API. Для поиска по
+файлам и вкладки «Изменения» нужен Git, для SSH-проектов — OpenSSH,
+для показа лимитов — Node.js.
 
 Профиль сборки — %USERPROFILE%\.config\herdr-ru-en.
 Удалить программу можно в параметрах Windows в разделе «Приложения».
