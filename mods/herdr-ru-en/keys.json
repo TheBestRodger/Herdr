@@ -1,5 +1,14 @@
 {
+  "layout:herdr-ru-en": {
+    "ctrl-shift-f": "herdr-ru-en.search-files",
+    "ctrl-shift-а": "herdr-ru-en.search-files",
+    "ctrl-alt-f": "herdr-ru-en.search-files",
+    "ctrl-alt-а": "herdr-ru-en.search-files",
+    "cmd-shift-f": "herdr-ru-en.search-files"
+  },
   "terminal": {
+    "ctrl-shift-f": "terminal.search",
+    "ctrl-shift-а": "terminal.search",
     "ctrl-c": "terminal.copy",
     "ctrl-shift-c": "terminal.copy",
     "ctrl-shift-a": "terminal.select_all",

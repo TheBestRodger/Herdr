@@ -7,6 +7,9 @@ import { Button, div, exec, host, renderButtons, taskContext, v_virtual_list } f
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
+const { MATCH_LIMIT, searchProject } = await import("../mods/herdr-ru-en/project-search.js");
+const { openFileSearch } = await import("../mods/herdr-ru-en/file-search.js");
+const { selectLanguage } = await import("../mods/herdr-ru-en/language.js");
 const { default: Tabs } = await import("../mods/herdr-ru-en/tabs.js");
 const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
 const { default: Orchestration, MAX_REVIEW_ROUNDS } = await import("../mods/herdr-ru-en/orchestration.js");
@@ -289,6 +292,148 @@ test("file refresh batches open directories, prunes a missing subtree and update
   panel.refresh(cx); await cx.drain();
   assert.deepEqual(panel.entries.get(folders[2]).map(e => e.name), ["later"]);
   assert.equal(panel.error, null);
+});
+
+test("file search scans the selected folder, honors ignores and filters, and locates individual Unicode matches", async t => {
+  const root = project(t), folder = join(root, "sub project");
+  await git(root, "init", "-qb", "main");
+  mkdirSync(join(folder, "src"), { recursive: true });
+  mkdirSync(join(folder, ".config"));
+  mkdirSync(join(folder, "node_modules"));
+  writeFileSync(join(root, "outside.txt"), "Ёж");
+  writeFileSync(join(folder, ".gitignore"), "ignored.txt\n");
+  for (const name of ["ignored.txt", "node_modules/dep.js", "notes.log"]) writeFileSync(join(folder, name), "Ёж");
+  writeFileSync(join(folder, "binary"), Buffer.from("Ёж\0x"));
+  writeFileSync(join(folder, ".config", "keep.ts"), "hidden setting\r\n");
+  const filename = "src/-[тест] 'x'.js";
+  writeFileSync(join(folder, filename), "first\r\n😀 ёж, ЁЖ и ёжик.\r\n");
+  const find = (options = {}) => searchProject({ cwd: folder, on: null }, { query: "Ёж", include: "", exclude: "", ...options });
+  const all = await find();
+  assert.deepEqual(all.groups.map(g => g.path), ["notes.log", filename]);
+  assert.equal(all.count, 4);
+  const words = await find({ wholeWord: true, exclude: "*.log" });
+  assert.deepEqual(words.groups[0].hits.map(h => [h.line, h.column, h.matched]), [[2, 3, "ёж"], [2, 7, "ЁЖ"]]);
+  assert.equal((await find({ query: "ёж", matchCase: true, include: "src/**" })).count, 2);
+  assert.equal((await find({ query: "ё[жз]", regex: true, include: "*.js, *.ts", exclude: "src/" })).count, 0);
+  assert.equal((await find({ query: "setting$", regex: true, include: "**/*.{js,ts}" })).groups[0].path, ".config/keep.ts");
+  assert.equal((await find({ query: ".*" })).count, 0);
+  await assert.rejects(find({ query: "[", regex: true }));
+});
+
+test("file search works outside Git, treats shell punctuation literally and bounds common queries", async t => {
+  const root = project(t), token = "-e '[x]' $HOME ; &";
+  writeFileSync(join(root, "source.txt"), token + "\n" + "find me\n".repeat(MATCH_LIMIT + 2));
+  const find = query => searchProject({ cwd: root, on: null }, { query, include: "", exclude: "" });
+  assert.equal((await find(token)).groups[0].hits[0].matched, token);
+  const result = await find("FIND ME");
+  assert.equal(result.count, MATCH_LIMIT);
+  assert.equal(result.limited, true);
+  assert.equal(result.groups[0].hits.at(-1).line, MATCH_LIMIT + 1);
+});
+
+test("the Files controls search, collapse results, select a match in the preview and return to the same query", async t => {
+  const root = project(t), cx = taskContext(), panel = new Files();
+  const path = "кириллица.txt", text = "a".repeat(400010) + "\r\n😀 Кот и кот\r\n";
+  writeFileSync(join(root, path), text);
+  panel.init({}, cx); await cx.drain();
+  const buttons = () => renderButtons(panel, cx);
+  buttons().get("files-search")({}, cx);
+  const input = panel.search.query;
+  input.set_value("кот"); input.emit("change", cx);
+  input.set_value("Кот"); input.emit("submit", cx); await cx.drain();
+  const list = () => { buttons(); return host.lists.get("file-search-results"); };
+  assert.equal(panel.search.status(), "2 совпадения · 1 файл");
+  selectLanguage("en");
+  assert.equal(panel.search.status(), "2 matches · 1 file");
+  selectLanguage("ru");
+  assert.equal(list().count, 3);
+  assert.equal(list().render({ start: 0, end: 3 }).length, 3);
+  list().onItemClick(list().key(0), cx);
+  assert.equal(list().count, 1);
+  list().onItemClick(list().key(0), cx);
+  list().onItemClick(list().key(2), cx); await cx.drain();
+  assert.equal(panel.file, path);
+  assert.deepEqual(panel.code.selected_range(), { start: text.lastIndexOf("кот"), end: text.lastIndexOf("кот") + 3 });
+  buttons().get("files-back")({}, cx);
+  assert.equal(input.value(), "Кот");
+  assert.equal(list().count, 3);
+  buttons().get("search-matchCase")({}, cx); await cx.drain();
+  assert.equal(list().count, 2);
+  input.emit("submit", cx); await cx.drain();
+  assert.equal(panel.file, path);
+  buttons().get("files-back")({}, cx);
+  buttons().get("search-clear")({}, cx);
+  assert.equal(panel.search.result, null);
+  buttons().get("files-back")({}, cx);
+  assert.ok(buttons().has("file-" + path));
+  openFileSearch();
+  assert.deepEqual(host.commands.slice(-2).map(c => c.command), ["layout.select", "layout.show"]);
+  buttons(); await cx.drain();
+  assert.ok(panel.search.active);
+  panel.close();
+});
+
+test("an SSH search reads just the matching excerpt of a file over the host preview limit", async t => {
+  const root = project(t), folder = join(root, "сервер 'one'"), path = "-large [1].txt";
+  mkdirSync(folder);
+  writeFileSync(join(folder, path), "x".repeat(1 << 20) + "\n😀 needle\nnext line\n");
+  host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target: "test-host", folder: folder.replaceAll("\\", "/") }]);
+  host.execSsh = args => {
+    assert.equal(args.at(-2), "test-host");
+    return exec("git", ["-c", "alias.herdr-test-ssh=!" + args.at(-1), "herdr-test-ssh"], { cwd: root });
+  };
+  t.after(() => { delete host.execSsh; });
+  const panel = new Files(), cx = taskContext();
+  panel.init({}, cx); await cx.drain();
+  panel.search.open(cx);
+  panel.search.query.set_value("needle"); panel.search.query.emit("submit", cx); await cx.drain();
+  assert.equal(panel.search.result?.count, 1, panel.search.error);
+  panel.search.query.emit("submit", cx); await cx.drain();
+  assert.equal(panel.file, path);
+  assert.equal(panel.hit.line, 2);
+  assert.equal(panel.previewNote, "Showing an excerpt from the matched line.");
+  assert.equal(panel.code.value(), "😀 needle\nnext line\n");
+  assert.deepEqual(panel.code.selected_range(), { start: 3, end: 9 });
+  panel.close();
+});
+
+test("late machine searches cannot overwrite newer results or follow the user into a different project", async t => {
+  const root = project(t);
+  writeFileSync(join(root, "old.txt"), "old");
+  writeFileSync(join(root, "new.txt"), "new");
+  host.space.machine = "builder";
+  let started, finish;
+  const previous = host.execOnMachine;
+  host.execOnMachine = async (on, program, args) => {
+    assert.equal(on, "builder");
+    if (program === "sh") return { code: 0, stdout: ".\0", stderr: "" };
+    if (args.includes("herdr-search") && args.includes("old")) {
+      started.resolve();
+      await finish.promise;
+    }
+    return exec(program, args, { cwd: root });
+  };
+  t.after(() => { host.execOnMachine = previous; finish?.resolve(); });
+  const panel = new Files(), cx = taskContext(), slow = taskContext();
+  panel.init({}, cx); await cx.drain();
+  panel.search.open(cx);
+  async function beginOld() {
+    started = Promise.withResolvers(); finish = Promise.withResolvers();
+    panel.search.query.set_value("old"); panel.search.query.emit("change", slow);
+    await started.promise;
+  }
+  await beginOld();
+  panel.search.query.set_value("new"); panel.search.query.emit("change", cx); await cx.drain();
+  finish.resolve(); await slow.drain();
+  assert.equal(panel.search.result.groups[0].path, "new.txt");
+  await beginOld();
+  host.space = { ...host.space, id: "s2", machine: null };
+  renderButtons(panel, cx); await cx.drain();
+  finish.resolve(); await slow.drain();
+  assert.equal(panel.search.active, false);
+  assert.equal(panel.search.query.value(), "");
+  assert.equal(panel.search.result, null);
+  panel.close();
 });
 
 test("working files expose independent preview and stage buttons while commit files virtualize via on_item_click", t => {
@@ -742,5 +887,7 @@ if (process.platform === "win32") {
     assert.equal(existsSync(keysPath), true);
     const parsed = JSON.parse(readFileSync(keysPath, "utf8"));
     assert.equal(parsed.terminal["ctrl-shift-y"], "herdr-ru-en.copy-view");
+    assert.equal(parsed["layout:herdr-ru-en"]["ctrl-alt-f"], "herdr-ru-en.search-files");
+    assert.equal(parsed.terminal["ctrl-shift-f"], "terminal.search");
   });
 }

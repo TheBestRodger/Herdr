@@ -1,6 +1,7 @@
 import { Button, Checkbox, h_flex } from "gpui-base";
 import { div } from "gpui-kit";
 import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay, readTextFile, settings, spaces, theme, window } from "herdr";
+import { openFileSearch } from "./file-search.js";
 import { language, tr } from "./language.js";
 import { chooseServer } from "./servers.js";
 import {
@@ -140,6 +141,7 @@ export default class Launchers {
       for (;;) {
         const command = await nextCommand();
         if (command === "open-project") chooseProject(task);
+        if (command === "search-files") openFileSearch();
         if (command === "choose-server") chooseServer();
         if (command === "orchestration") openOrchestration(task);
         if (command === "copy-view") openCopyView();

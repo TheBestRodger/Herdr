@@ -5,9 +5,11 @@ import { tr } from "./language.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { projectLocation as location } from "./projects.js";
-import { watchFolder, theme, settings, window, props } from "herdr";
+import { watchFolder, theme, settings, window, props, shared, setShared } from "herdr";
 import { pathBatches, projectExec as exec, projectRead as readTextFile, sshHost } from "./ssh.js";
 import { listDirectories } from "./directory-list.js";
+import { FileSearch, searchRequestKey } from "./file-search.js";
+import { locateHit, readSearchExcerpt } from "./project-search.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -64,12 +66,15 @@ const pathKey = (path, windows) => windows ? path.replace(/\\/g, "/").toLowerCas
 export default class Files {
   init(_props, cx) {
     this.saved = new Map();
+    this.search = new FileSearch(this, cx);
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
 
   close() {
     this.context?.watch?.pending?.cancel();
+    this.context = null;
+    this.search.close();
     this.code?.release();
     this.code = null;
   }
@@ -108,7 +113,7 @@ export default class Files {
   }
 
   current(context) {
-    return this.context === context && key() === context.key;
+    return Boolean(context) && this.context === context && key() === context.key;
   }
 
   changedFolders(paths, context) {
@@ -193,10 +198,11 @@ export default class Files {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders, file: this.file });
+        this.saved.set(this.context.key, { folders: this.folders, file: this.search.active ? null : this.file });
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
+      this.search.reset();
       this.context = { key: next, cwd, on, windows: !on && window()?.platform === "windows",
         dirtyAt: 0, dirtyFolders: new Set(), listAll: true };
       this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
@@ -288,22 +294,41 @@ export default class Files {
     cx.notify();
   }
 
-  show(path, cx) {
+  show(path, cx, hit = null) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
+    this.hit = hit;
+    this.previewNote = null;
+    const request = this.previewRequest = {};
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
+    const current = () => this.previewRequest === request && this.current(context);
     cx.spawn(async cx => {
       try {
-        const text = await readTextFile(`${root}/${path}`, { on });
-        if (this.file !== path || !this.current(context)) return;
+        let text;
+        try { text = await readTextFile(`${root}/${path}`, { on }); }
+        catch (error) { if (!hit) throw error; }
+        let excerpt = false;
+        if (hit && text == null && current()) {
+          text = await readSearchExcerpt(context, path, hit.line);
+          excerpt = text !== null;
+        }
+        if (!current()) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
-        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
-          value: text.length > 400000 ? text.slice(0, 400000) + "\n…" : text,
+        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true, line_numbers: !excerpt,
+          value: !hit && text.length > 400000 ? text.slice(0, 400000) + "\n…" : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
-      } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
-      finally { cx.notify(); }
+        if (hit) {
+          const range = locateHit(this.code.value(), hit, excerpt ? hit.line : 1);
+          if (range) {
+            this.code.set_selected_range(range);
+            if (excerpt) this.previewNote = "Showing an excerpt from the matched line.";
+          } else this.previewNote = "The file has changed. Run the search again.";
+          this.code.focus();
+        }
+      } catch { if (current()) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
+      finally { if (current()) cx.notify(); }
     });
   }
 
@@ -326,31 +351,61 @@ export default class Files {
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
+    const context = this.context;
+    if (!this.openingSearch && shared(searchRequestKey) === context.key) {
+      this.openingSearch = true;
+      cx.spawn(async task => {
+        this.openingSearch = false;
+        if (this.current(context) && shared(searchRequestKey) === context.key) {
+          setShared(searchRequestKey, null);
+          this.search.open(task);
+        }
+      });
+    }
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
     const error = this.error || this.folderErrors.values().next().value;
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .when(this.file && this.search.active, el => el.on_key_down((e, cx) => {
+        if (e.key === "escape") { this.search.back(cx); cx.stop_propagation(); }
+      }))
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
-        .child((bare ? div().font_medium() : div().font_semibold()).child(tr("Files")))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(Boolean(this.file) || this.search.active, el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted)
+          .tooltip(tr(this.file && this.search.active ? "Back to results" : "Back to files"))
+          .accessibility_label(tr(this.file && this.search.active ? "Back to results" : "Back to files"))
+          .on_click((_e, cx) => {
+            if (this.file && this.search.active) this.search.back(cx);
+            else if (this.file) { this.show(null); cx.notify(); }
+            else this.search.leave(cx);
+          }).child("←")))
+        .child((bare ? div().font_medium() : div().font_semibold()).child(tr(this.search.active ? "Search" : "Files")))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim)
+          .child(this.file ? this.file + (this.hit ? ":" + this.hit.line : "") : this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(Boolean(this.root) && (!this.search.active || this.file), el => el.child(
+          div().id("files-search").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+            .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(tr("Search in files")).accessibility_label(tr("Search in files"))
+            .on_click((_e, cx) => this.search.open(cx)).child(svg("mods/workspace-chrome/search.svg").size(15))))
         .when(Boolean(this.root) && !this.file, el => el.child(
           div().id("files-refresh").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
             .text_size(13).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
             .tooltip(tr("Refresh")).accessibility_label(tr("Refresh"))
             .on_click((_e, cx) => {
+              if (this.search.active) { this.search.search(cx, 0); return; }
               if (this.context) { this.context.listAll = true; this.context.catchUp = true; }
               this.refresh(cx);
             })
             .child("↻")
         )))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+      .when(!this.file && this.search.active, el => el.child(this.search.render(t)))
+      .when(!this.file && !this.search.active, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(error || tr(this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limitedFolders.size > 0, el => el.child(div().p(8).text_size(11).text_color(t.dim).child(tr("File list limited to 500 entries per folder and 5,000 total"))))))
+      .when(Boolean(this.previewNote), el => el.child(div().px(10).py(4).text_size(12).text_color(t.blocked).child(tr(this.previewNote))))
       .when(Boolean(this.file), el => el.child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(tr(this.fileError || "Loading file…"))));

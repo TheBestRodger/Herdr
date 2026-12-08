@@ -7,6 +7,11 @@
   },
   "palette": [
     {
+      "title": "Search in files / Поиск в файлах",
+      "command": "herdr-ru-en.search-files",
+      "words": "find text project grep поиск текст проект файлы"
+    },
+    {
       "title": "Open project folder / Открыть папку проекта",
       "command": "herdr-ru-en.open-project",
       "words": "project folder папка проект"

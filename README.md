@@ -4,7 +4,7 @@
 
 ![Выбор папки проекта, переключатель RU/EN и четыре кнопки агентов в Herdr](preview.png)
 
-Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **+** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск, общие настройки и системные диалоги открывает сам Herdr.
+Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **+** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск вкладок, общие настройки и системные диалоги открывает сам Herdr.
 
 ## Как работать с проектом
 
@@ -28,6 +28,14 @@
 При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. **Shift + щелчок по DeepSeek** позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
 На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. В пространстве из раздела **Машины Herdr** кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
+
+## Поиск в файлах
+
+Нажмите лупу в панели **Файлы** или `Ctrl+Alt+F` и начните вводить текст. Поиск идёт по содержимому всей папки проекта. Сочетание `Ctrl+Shift+F` тоже открывает поиск по файлам, а при фокусе в терминале ищет по его выводу.
+
+Кнопки `Aa`, `ab` и `.*` включают учёт регистра, поиск слова целиком и регулярные выражения. Под кнопкой **…** можно включить или исключить файлы по маске, например `*.{js,ts}` или `dist/`. Щёлкните строку результата или выберите её стрелками и нажмите `Enter`. Файл откроется с выделенным совпадением. Кнопка **←** возвращает к результатам.
+
+Для поиска нужен Git на машине проекта. Подходят и обычные папки без репозитория. Поиск учитывает `.gitignore` и пропускает двоичные файлы, `.git` и `node_modules`. При достижении предела выдачи панель предлагает уточнить запрос. За один поиск можно увидеть до 500 совпадений.
 
 ## Оркестрация агентов
 
@@ -71,6 +79,8 @@ Herdr автоматически подбирает навык по роли. М
 Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Add agent** row. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
 
 Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
+
+Use the magnifying glass in **Files** or press `Ctrl+Alt+F` to search project contents. Use **Aa**, **ab**, or `.*` for case-sensitive, whole-word, or regex matches. Under **…**, include or exclude paths such as `*.{js,ts}` and `dist/`. Click a match, or use the arrow keys and `Enter`, to open the file at the selected text. **←** returns to the results. Search uses Git on the project machine and also works outside a repository.
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 

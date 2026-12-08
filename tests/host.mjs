@@ -37,7 +37,11 @@ export async function exec(program, args, { cwd, timeout = 30000, on } = {}) {
   }
 }
 export async function readTextFile(path) {
-  try { return await readFile(path, "utf8"); }
+  try {
+    const bytes = await readFile(path);
+    if (bytes.length > 1 << 20) throw Error("File exceeds the Herdr text preview limit");
+    return bytes.toString("utf8");
+  }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 export async function writeTextFile(path, text, _expected) {
@@ -106,10 +110,19 @@ export function div(id, listInfo) {
   return el;
 }
 export { div as h_flex, div as v_flex, div as svg, div as image };
-export const InputState = { new: div };
-export { InputState as Input, InputState as Editor, InputState as EditorState, InputState as Radio,
-  InputState as Button, InputState as Checkbox, InputState as ScrollHandle,
-  InputState as Textarea };
+export const Input = { new: div };
+export { Input as Editor, Input as Radio, Input as Button, Input as Checkbox, Input as ScrollHandle, Input as VirtualListScrollHandle, Input as Textarea };
+export const InputState = { new({ value = "" } = {}) {
+  const handlers = new Map();
+  let range = { start: 0, end: 0 };
+  return {
+    value: () => value, set_value: next => { value = next; },
+    selected_range: () => range, set_selected_range: next => { range = next; },
+    on: (event, fn) => handlers.set(event, fn), emit: (event, cx) => handlers.get(event)?.({}, cx),
+    focus: noOp, release: noOp,
+  };
+} };
+export { InputState as EditorState };
 export const TextareaState = { new({ value = "" }) {
   return {
     value: () => value, set_value: next => { value = next; },
@@ -137,7 +150,7 @@ export function taskContext() {
     spawn(fn) {
       let done = false;
       tasks.push(Promise.resolve().then(() => fn(cx)).finally(() => { done = true; }));
-      return { is_done: () => done };
+      return { is_done: () => done, cancel: noOp };
     },
     async drain() { while (tasks.length) await tasks.shift(); },
   };
