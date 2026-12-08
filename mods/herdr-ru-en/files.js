@@ -58,7 +58,7 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
 
 const key = () => JSON.stringify(location());
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
-const PER_FOLDER = 500, TOTAL = 5000;
+const PER_FOLDER = 500, TOTAL = 5000, PREVIEW_LIMIT = 400000;
 const findAction = "herdr_find_in_file";
 const nextMatch = "herdr_find_next", previousMatch = "herdr_find_previous";
 let findKeysBound = false;
@@ -70,12 +70,16 @@ export default class Files {
   init(_props, cx) {
     this.saved = new Map();
     this.focus = cx.focus_handle();
-    if (!findKeysBound) {
+    if (!findKeysBound && typeof cx.bind_keys === "function") {
       // Match the native editor/input's context depth so its own Ctrl+F yields to this bar.
       const preview = "HerdrFilePreview || (HerdrFilePreview > Input)", find = "HerdrFileFind > Input";
       cx.bind_keys([
         { keystroke: "ctrl-f", action: findAction, context: preview },
         { keystroke: "ctrl-а", action: findAction, context: preview },
+        ...(window()?.platform === "macos" ? [
+          { keystroke: "cmd-f", action: findAction, context: preview },
+          { keystroke: "cmd-а", action: findAction, context: preview },
+        ] : []),
         { keystroke: "enter", action: nextMatch, context: find },
         { keystroke: "shift-enter", action: previousMatch, context: find },
       ]);
@@ -316,7 +320,12 @@ export default class Files {
     if (this.fullText !== null) {
       const range = this.code.selected_range();
       this.code.set_value(this.fullText);
-      this.code.set_selected_range(range);
+      if (range) {
+        this.code.set_selected_range({
+          start: Math.min(range.start, PREVIEW_LIMIT),
+          end: Math.min(range.end, PREVIEW_LIMIT),
+        });
+      }
       this.fullText = null;
     }
     this.find ??= new FindInFile(this);
@@ -370,9 +379,9 @@ export default class Files {
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
         this.excerptLine = excerpt ? hit.line : null;
-        this.fullText = !hit && text.length > 400000 ? text : null;
+        this.fullText = !hit && text.length > PREVIEW_LIMIT ? text : null;
         this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true, line_numbers: !excerpt,
-          value: this.fullText ? text.slice(0, 400000) + "\n…" : text,
+          value: this.fullText ? text.slice(0, PREVIEW_LIMIT) + "\n…" : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
         if (hit && !this.selectHit(hit)) this.previewNote = "The file has changed. Run the search again.";
         if (hit || this.focus.is_focused()) this.code.focus();

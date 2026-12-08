@@ -32,16 +32,17 @@ function splitGlobs(value) {
 
 function pathspecs(value = "", exclude = false) {
   const patterns = splitGlobs(value).map(pattern => pattern.trim()).filter(Boolean);
+  if (patterns.length > 128) throw new Error("Too many file patterns");
   for (let i = 0; i < patterns.length; i++) {
     const pattern = patterns[i], brace = /\{([^{}]*,[^{}]*)\}/.exec(pattern);
     if (!brace) continue;
     const alternatives = splitGlobs(brace[1]);
-    if (patterns.length + alternatives.length > 128) throw new Error("Too many file patterns");
+    if (patterns.length + alternatives.length - 1 > 128) throw new Error("Too many file patterns");
     patterns.splice(i, 1, ...alternatives.map(part =>
       pattern.slice(0, brace.index) + part + pattern.slice(brace.index + brace[0].length)));
     i--;
   }
-  return patterns.map(pattern => {
+  return patterns.filter(Boolean).map(pattern => {
     const rooted = pattern.startsWith("./") || pattern.startsWith("/");
     let glob = pattern.replace(/^\.?\//, "");
     const folder = glob.endsWith("/");
@@ -56,8 +57,11 @@ export function literalPattern(query) {
   return query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function grepPattern({ query, regex, wholeWord, matchCase }) {
+function grepPattern({ query, regex, wholeWord, matchCase }, pcre = true) {
   if (!regex && !wholeWord) return [...(matchCase ? [] : ["-i"]), "-F", "-e", query];
+  if (!pcre) {
+    return [...(matchCase ? [] : ["-i"]), ...(wholeWord ? ["-w"] : []), regex ? "-E" : "-F", "-e", query];
+  }
   const expression = regex ? query : literalPattern(query);
   const pattern = wholeWord ? "(?<!\\w)(?:" + expression + ")(?!\\w)" : expression;
   return ["-P", "-e", "(*UTF)(*UCP)(*ANYCRLF)" + (matchCase ? "" : "(?i)") + pattern];
@@ -109,26 +113,37 @@ function lineMatches(decorated, byteColumn, remaining) {
 }
 
 export async function searchProject(context, options, file = null) {
+  if (!options.query || /[\r\n]/.test(options.query)) return { groups: [], count: 0, limited: false };
   const paths = file === null
     ? [...pathspecs(options.include), ...pathspecs(options.exclude, true), ":(exclude,glob)**/.git/**", ":(exclude,glob)**/node_modules/**"]
     : [":(literal)" + file];
-  const args = [
+  const baseArgs = [
     "--no-optional-locks", "-c", "core.fsmonitor=false",
     "-c", "alias.herdr-search=" + searchAlias,
     "-c", "color.grep.matchSelected=#123456", "-c", "color.grep.selected=",
     "-c", "color.grep.filename=", "-c", "color.grep.lineNumber=", "-c", "color.grep.column=", "-c", "color.grep.separator=",
     "herdr-search", "--no-index", ...(file === null ? ["--exclude-standard"] : []), "--no-full-name", "--no-heading", "--no-break",
-    "--no-textconv", "--color=always", "-I", "-H", "-n", "--column", "-z", ...grepPattern(options),
-    "--", ...paths,
+    "--no-textconv", "--color=always", "-I", "-H", "-n", "--column", "-z",
   ];
-  let result;
-  try { result = await projectExec("git", args, { cwd: context.cwd, on: context.on, timeout: 30000 }); }
-  catch (error) {
-    if (/ENOENT|cannot start git: program not found/i.test(String(error))) throw new Error("Install Git on the project machine to search files.");
-    throw error;
+  const execSearch = async pcre => {
+    const args = [...baseArgs, ...grepPattern(options, pcre), "--", ...paths];
+    let result;
+    try { result = await projectExec("git", args, { cwd: context.cwd, on: context.on, timeout: 30000 }); }
+    catch (error) {
+      if (/ENOENT|cannot start git: program not found/i.test(String(error))) throw new Error("Install Git on the project machine to search files.");
+      throw error;
+    }
+    if (result.code === 127) throw new Error("Install Git on the project machine to search files.");
+    return result;
+  };
+  let result = await execSearch(true);
+  let output = result.stdout, trailer = /\0exit=(\d+)\0$/.exec(output);
+  if ((options.regex || options.wholeWord) && result.code === 0 && trailer && Number(trailer[1]) > 1 &&
+      /USE_LIBPCRE|Perl-compatible/i.test(result.stderr)) {
+    result = await execSearch(false);
+    output = result.stdout;
+    trailer = /\0exit=(\d+)\0$/.exec(output);
   }
-  if (result.code === 127) throw new Error("Install Git on the project machine to search files.");
-  const output = result.stdout, trailer = /\0exit=(\d+)\0$/.exec(output);
   if (result.code !== 0 || (trailer && Number(trailer[1]) > 1)) {
     throw new Error(result.stderr.trim() || "File search failed");
   }
@@ -159,14 +174,19 @@ export async function searchProject(context, options, file = null) {
 
 // Herdr's full-file reader stops at 1 MiB. For larger files read a bounded
 // excerpt from the selected line, on the same machine that produced the hit.
+// Pass the line numbers first so paths like "--help" are not intercepted by Git.
 const excerptAlias = `!f() {
-  cd "./$GIT_PREFIX" && test -f "./$1" && test -r "./$1" || exit 1
-  sed -n "$2,$3p;$3q" "./$1" | head -c ${outputLimit}
+  cd "./$GIT_PREFIX" && test -f "./$3" && test -r "./$3" || exit 1
+  sed -n "$1,$2p;$2q" "./$3" | head -c ${outputLimit}
 }; f`;
 
 export async function readSearchExcerpt(context, path, line) {
-  const result = await projectExec("git", ["-c", "alias.herdr-excerpt=" + excerptAlias, "herdr-excerpt",
-    path, String(line), String(line + 16)], { cwd: context.cwd, on: context.on });
+  if (!Number.isInteger(line) || line < 1) return null;
+  const result = await projectExec("git", [
+    "--no-optional-locks", "-c", "core.fsmonitor=false",
+    "-c", "alias.herdr-excerpt=" + excerptAlias, "herdr-excerpt",
+    String(line), String(line + 16), path,
+  ], { cwd: context.cwd, on: context.on, timeout: 30000 });
   return result.code === 0 ? result.stdout : null;
 }
 
@@ -181,7 +201,7 @@ export function locateHit(value, hit, firstLine) {
   const newline = value.indexOf("\n", start);
   const lineEnd = newline < 0 ? value.length : newline;
   const column = start + hit.column;
-  if (line === hit.line && column + hit.length <= lineEnd && value.startsWith(hit.matched, column)) {
+  if (line === hit.line && start < value.length && column + hit.length <= lineEnd && value.startsWith(hit.matched, column)) {
     return { start: column, end: column + hit.length };
   }
   return null;

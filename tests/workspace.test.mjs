@@ -7,7 +7,7 @@ import { Button, div, exec, host, renderButtons, renderHandlers, taskContext, v_
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
-const { MATCH_LIMIT, searchProject } = await import("../mods/herdr-ru-en/project-search.js");
+const { MATCH_LIMIT, locateHit, readSearchExcerpt, searchProject } = await import("../mods/herdr-ru-en/project-search.js");
 const { openFileSearch } = await import("../mods/herdr-ru-en/file-search.js");
 const { selectLanguage } = await import("../mods/herdr-ru-en/language.js");
 const { default: Tabs } = await import("../mods/herdr-ru-en/tabs.js");
@@ -329,6 +329,39 @@ test("file search works outside Git, treats shell punctuation literally and boun
   assert.equal(result.count, MATCH_LIMIT);
   assert.equal(result.limited, true);
   assert.equal(result.groups[0].hits.at(-1).line, MATCH_LIMIT + 1);
+  // Newlines in queries must not split -e patterns into an empty catch-all or broken PCRE.
+  assert.equal((await searchProject({ cwd: root, on: null }, { query: "find me\n" })).count, 0);
+  assert.equal((await searchProject({ cwd: root, on: null }, { query: "find me\r\n", wholeWord: true })).count, 0);
+  // Excerpts must read files named --help or -h instead of triggering Git alias help output.
+  writeFileSync(join(root, "--help"), "line1\nneedle here\nline3\n");
+  writeFileSync(join(root, "-h"), "alpha\nbeta\n");
+  assert.equal(await readSearchExcerpt({ cwd: root, on: null }, "--help", 2), "needle here\nline3\n");
+  assert.equal(await readSearchExcerpt({ cwd: root, on: null }, "-h", 2), "beta\n");
+  assert.equal(await readSearchExcerpt({ cwd: root, on: null }, "--help", 0), null);
+  assert.equal(locateHit("only line\n", { line: 2, column: 0, length: 0, matched: "" }, 1), null);
+  assert.deepEqual(locateHit("only line\n", { line: 1, column: 9, length: 0, matched: "" }, 1), { start: 9, end: 9 });
+});
+
+test("file search falls back to -F -w and -E when Git lacks PCRE2 support", async t => {
+  const root = project(t);
+  writeFileSync(join(root, "app.js"), "const foo = 1;\nconst foobar = 2;\nconst BAR = 3;\n");
+  const previous = host.execOnMachine;
+  let pcreAttempts = 0;
+  host.execOnMachine = async (on, program, args) => {
+    assert.equal(on, "mac-box");
+    if (args.includes("-P")) {
+      pcreAttempts++;
+      return { code: 0, stdout: "\0exit=128\0", stderr: "fatal: cannot use Perl-compatible regexes when not compiled with USE_LIBPCRE\n" };
+    }
+    return exec(program, args, { cwd: root });
+  };
+  t.after(() => { host.execOnMachine = previous; });
+  const whole = await searchProject({ cwd: root, on: "mac-box" }, { query: "foo", wholeWord: true });
+  assert.equal(whole.count, 1);
+  assert.equal(whole.groups[0].hits[0].line, 1);
+  const regex = await searchProject({ cwd: root, on: "mac-box" }, { query: "foo|bar", regex: true, wholeWord: true });
+  assert.deepEqual(regex.groups[0].hits.map(hit => hit.line), [1, 3]);
+  assert.equal(pcreAttempts, 2);
 });
 
 test("the preview button and Ctrl+F find literal text throughout the open file and wrap in both directions", async t => {
@@ -390,6 +423,20 @@ test("the preview button and Ctrl+F find literal text throughout the open file a
   buttons().get("file-другой.txt")({}, cx); await cx.drain();
   assert.equal(panel.find, null);
   assert.equal(panel.code.value(), last);
+});
+
+test("openFind clamps truncated preview selections and skips huge single-line prefills", async t => {
+  const root = project(t), cx = taskContext(), panel = new Files();
+  writeFileSync(join(root, "edge.txt"), "a".repeat(400001));
+  panel.init({}, cx); await cx.drain();
+  t.after(() => panel.close());
+  renderButtons(panel, cx).get("file-edge.txt")({}, cx); await cx.drain();
+  assert.equal(panel.code.value().length, 400002);
+  panel.code.set_selected_range({ start: 0, end: 400002 });
+  panel.openFind(cx);
+  assert.equal(panel.code.value().length, 400001);
+  assert.equal(panel.find.query.value(), "");
+  assert.ok(panel.code.selected_range().end <= 400001);
 });
 
 test("the Files controls search, collapse results, select a match in the preview and return to the same query", async t => {

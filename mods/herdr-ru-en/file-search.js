@@ -39,14 +39,16 @@ export class FindInFile {
   constructor(files) {
     this.files = files;
     this.context = files.context;
-    const text = files.code.value(), range = files.code.selected_range();
+    const text = files.code.value(), range = files.code.selected_range() ?? { start: 0, end: 0 };
     this.start = Math.min(range.start, range.end);
     const selection = text.slice(this.start, Math.max(range.start, range.end));
-    this.query = InputState.new({ value: /[\r\n]/.test(selection) ? "" : selection });
+    this.query = InputState.new({ value: /[\r\n]/.test(selection) || selection.length > 200 ? "" : selection });
     this.text = files.excerptLine ? null : text;
     this.originHit = files.hit;
     this.matches = [];
     this.index = 0;
+    this.task = null;
+    this.excerptTask = null;
     this.query.on("change", (_e, cx) => this.search(cx));
   }
 
@@ -59,11 +61,19 @@ export class FindInFile {
 
   close() {
     this.request = null;
+    this.task?.cancel();
+    this.task = null;
+    this.excerptTask?.cancel();
+    this.excerptTask = null;
     this.query.release();
   }
 
   search(cx) {
     if (this.files.find !== this) return;
+    this.task?.cancel();
+    this.task = null;
+    this.excerptTask?.cancel();
+    this.excerptTask = null;
     const request = this.request = {}, query = this.query.value();
     this.matches = [];
     this.index = 0;
@@ -83,10 +93,10 @@ export class FindInFile {
     const path = this.files.file;
     const current = () => this.request === request && this.files.current(this.context);
     this.pending = true;
-    cx.spawn(async task => {
-      await task.sleep(200);
-      if (!current()) return;
+    this.task = cx.spawn(async task => {
       try {
+        await task.sleep(200);
+        if (!current()) return;
         const result = await searchProject(this.context, { query }, path);
         if (!current()) return;
         this.matches = result.groups[0]?.hits ?? [];
@@ -97,9 +107,13 @@ export class FindInFile {
       } catch (error) {
         if (!current()) return;
         this.error = error.message || String(error);
+      } finally {
+        if (current()) {
+          this.task = null;
+          this.pending = false;
+          this.select(task);
+        }
       }
-      this.pending = false;
-      this.select(task);
     });
     cx.notify();
   }
@@ -114,9 +128,11 @@ export class FindInFile {
   }
 
   select(cx) {
+    this.excerptTask?.cancel();
+    this.excerptTask = null;
     const code = this.files.code, match = this.matches[this.index];
     if (match === undefined) {
-      const start = this.text === null ? code.selected_range().start : this.start;
+      const start = this.text === null ? (code.selected_range()?.start ?? 0) : this.start;
       code.set_selected_range({ start, end: start });
     } else if (this.text !== null) {
       const end = match + this.query.value().length;
@@ -128,7 +144,7 @@ export class FindInFile {
     } else if (!this.files.selectHit(match)) {
       const request = this.request, path = this.files.file;
       const current = () => this.request === request && this.matches[this.index] === match && this.files.current(this.context);
-      cx.spawn(async task => {
+      this.excerptTask = cx.spawn(async task => {
         try {
           const text = await readSearchExcerpt(this.context, path, match.line);
           if (!current()) return;
@@ -137,8 +153,12 @@ export class FindInFile {
           if (!this.files.selectHit(match, text)) throw new Error("The file has changed. Run the search again.");
         } catch (error) {
           if (current()) this.error = error.message || String(error);
+        } finally {
+          if (current()) {
+            this.excerptTask = null;
+            task.notify();
+          }
         }
-        if (current()) task.notify();
       });
     }
     cx.notify();
