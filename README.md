@@ -29,6 +29,14 @@
 
 На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. В пространстве из раздела **Машины Herdr** кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
 
+## Контекст агента
+
+Откройте **Контекст** рядом с кнопками **Файлы** и **Изменения**, выберите агента и отметьте нужные `AGENTS.md` и `SKILL.md`. Панель ищет их в папке проекта, личных каталогах инструкций и среди навыков Herdr. Введите часть пути для поиска или нажмите значок файла справа, чтобы прочитать его. Кнопка **Добавить файл…** позволяет выбрать инструкцию из другой папки на компьютере. Для файла на сервере введите его абсолютный путь и нажмите **Добавить файл с сервера**.
+
+Выбор сохраняется отдельно для каждого проекта и агента. При запуске Herdr передаёт выбранные файлы в первое сообщение. Для объёмного файла агент получает путь и указание прочитать его целиком. В оркестрации каждая роль получает инструкции своего агента вместе с навыком роли. Из настроек роли выбор открывается кнопкой **Контекст агента**.
+
+Выберите вкладку агента и нажмите **В этой вкладке**, чтобы увидеть файлы, которые передал Herdr при запуске или позже через **Добавить в открытый чат**. Эта кнопка доступна, когда агент ожидает задачу. Изменение галочек задаёт контекст для следующих запусков. CLI также может самостоятельно загружать инструкции и навыки. В SSH-проекте файлы проекта берутся с сервера, а личные файлы — с компьютера, на котором запущен агент.
+
 ## Поиск в файлах
 
 В открытом текстовом файле нажмите лупу **Найти в файле** или `Ctrl+F` и введите текст. Текущее совпадение выделяется. `Enter` переходит к следующему совпадению, `Shift+Enter` — к предыдущему, `Esc` закрывает строку поиска.
@@ -81,6 +89,8 @@ Herdr автоматически подбирает навык по роли. М
 Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Add agent** row. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
 
 Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
+
+Open **Context** beside **Files** and **Changes**, choose an agent and check the `AGENTS.md` and `SKILL.md` files to include. Search by path or use the file icon to preview an instruction. Choices are saved for that project and client, including its orchestration roles. On an agent tab, **In this tab** shows the files Herdr handed to that session. **Add to open chat** sends the current selection to an idle agent. Clients can also load instructions independently.
 
 In an open text file, click the **Find in file** magnifying glass or press `Ctrl+F` and type your query. Press `Enter` for the next match, `Shift+Enter` for the previous match, or `Esc` to close the find bar.
 

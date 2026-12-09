@@ -11,6 +11,8 @@ The implementer is the lead in the current terminal. Start a separate interactiv
 
 Use the form's project folder, task, mode, language and role assignments. Round 1 uses `reviewer`. Subsequent rounds use `additionalReviewers` in array order. Each entry supplies its `round`, client `id` and `argv`. All reviewers use the `skill` path or inline `skillText` from `reviewer`. The optional `tester` supplies its own arguments and skill.
 
+When the form supplies `context`, look up the implementer's client ID in `context.byAgent`. Its numbers are zero-based indexes into `context.files`, in the user's selected order. Apply those files alongside the developer skill. For each reviewer or tester, include the entries for that helper's own client ID in its startup message, with their original paths and locations. A missing client entry means the user selected no extra files for it. Apply each entry's supplied `text`, or read the complete file at its literal `path` on the indicated machine. Use the source directory to resolve relative references.
+
 When the plan includes `deepSeekArgvPrefix`, prepend that array to each DeepSeek helper's `argv` to obtain its complete command, including for the tester. Preserve each element as a literal argument. All other `argv` arrays are complete.
 
 `reviewRounds` counts the configured stages, including any later skipped. Keep their original numbers in progress reports. For older plans, infer missing round numbers from their position starting at 1. Without the form, use the roles and round count in the user's request, defaulting to one round. If the user wants a different implementer from the active client, start the run from the form with that client selected.
@@ -39,12 +41,15 @@ For each helper, use `hc run --bg --json --name <unique-name> --cwd <folder> -- 
 | --- | --- |
 | AGY | `--prompt-interactive`, prompt |
 | Codex or Claude | `--`, prompt |
-| DeepSeek on Windows | `-InitialPrompt`, prompt |
-| DeepSeek on macOS or Linux | prompt as the sixth script argument |
+| Herdr DeepSeek PowerShell script | `-InitialPrompt`, prompt |
+| Herdr DeepSeek Bash script | prompt as the sixth script argument |
+| Native DeepSeek launcher | `--`, prompt |
 
 When there is no form configuration, use `agy --mode plan`, `codex --no-daemon -s read-only`, or `claude --permission-mode plan` for a reviewer. Start the tester with normal interactive project permissions. For DeepSeek, use the installed Herdr launcher and its existing key setup. Keep authentication, trust and approval prompts available to the user.
 
 Include the precise role, task and scope in the startup prompt. Ask the helper to print its completed report and, if its permissions allow, send it to the lead with `hc send <lead-address> <report>`. Give the helper the actual lead terminal address. Start and collect each stage before changing its inputs.
+
+When the form supplies `contextRun`, start each helper prompt with its Herdr receipt. Use the literal value followed by `.review-<round>` for a reviewer or `.test` for the tester. Herdr uses this marker to show the files assigned to that terminal.
 
 Capture the helper address from `hc run`. Use `hc wait <address>` for progress, `hc get <address>` for status and `hc read <address> --lines 100` to recover a finished report. Confirm the report itself before moving on. If the lead's sandbox blocks the Herdr Core socket or named pipe, use the normal approval flow for the specific `hc` call. When a helper is blocked, inspect its terminal and surface the exact login or permission prompt to the user. Continue when a report is available. Use `hc send --wait` on the same helper for a focused follow-up.
 

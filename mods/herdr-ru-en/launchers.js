@@ -1,12 +1,13 @@
 import { Button, Checkbox, h_flex } from "gpui-base";
 import { div } from "gpui-kit";
-import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay, readTextFile, settings, spaces, theme, window } from "herdr";
+import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay, readTextFile, settings, theme, window } from "herdr";
+import { checkLaunchProject, contextProject, contextPrompt, contextSelection, newContextRun, recordContext, resolveContext } from "./context-files.js";
 import { openFileSearch } from "./file-search.js";
 import { language, tr } from "./language.js";
 import { chooseServer } from "./servers.js";
 import {
-  activeSpace, agentPresets, chooseProject, inProject, isHomeSession, openProjectTab,
-  prepareAgentLaunchArgs, rememberSshSpaces, requireSshAgentAccess, setSshAgentAccess,
+  activeSpace, agentPresets, chooseProject, inProject, isHomeSession, openAgentTab,
+  rememberSshSpaces, requireSshAgentAccess, setSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { openOrchestration } from "./orchestration.js";
@@ -103,6 +104,8 @@ export function startAgent(agentOrId, replaceKey, cx, dismiss) {
     const ssh = sshProject(project.space);
     if (!requireSshAgentAccess(ssh, agent.name)) return;
     try {
+      const location = contextProject(project.space ?? null, project.folder);
+      const selection = location && CONFIGURABLE_AGENTS.has(id) ? contextSelection(location, [id]) : {};
       let argv = agent.run ?? agent.argv;
       if (id === "deepseek") {
         const opts = getAgentOptions(id);
@@ -112,21 +115,19 @@ export function startAgent(agentOrId, replaceKey, cx, dismiss) {
         argv = buildAgentArgs(id, getAgentOptions(id), { ssh: Boolean(ssh), run: agent.run });
       }
       if (!argv) return;
-      if (!ssh) {
-        openProjectTab(project, { name: agent.name, argv });
-        return;
-      }
-
-      const folder = await sshAgentWorkspace(project.space.id);
-      const space = spaces().find(space => space.id === project.space.id);
-      const current = sshProject(space);
-      if (!current || current.target !== ssh.target || current.folder !== ssh.folder) {
-        notify({ title: agent.name, body: tr("The project is no longer open.") });
-        return;
-      }
-      if (!requireSshAgentAccess(current, agent.name)) return;
-      const prompt = sshProjectInstructions(current) + " Wait for the user's task before running project commands.";
-      openProjectTab({ space, folder }, { name: agent.name, argv: await prepareAgentLaunchArgs(id, argv, prompt) });
+      const folder = ssh ? await sshAgentWorkspace(project.space.id) : project.folder;
+      if (location) checkLaunchProject(location, project.space?.id);
+      const context = await resolveContext(location, selection);
+      const runId = context ? newContextRun() : null;
+      const receipt = runId && runId + ".agent";
+      const prompt = (ssh || context) && [receipt && "Herdr: " + receipt, ssh && sshProjectInstructions(ssh),
+        context && contextPrompt(context.files), "Wait for the user's task before running project commands."]
+        .filter(Boolean).join("\n\n");
+      await openAgentTab({ ...project, folder }, { id, name: agent.name, argv, prompt, local: !project.space?.machine, receipt }, () => {
+        if (location) checkLaunchProject(location, project.space?.id);
+        return true;
+      });
+      if (selection[id]) recordContext(location, id, [{ role: "Agent launch", stage: "agent", files: selection[id] }], runId);
     } catch (error) {
       notify({ title: agent.name, body: String(error) });
     }

@@ -59,5 +59,21 @@ if ($command -match '\.(exe|com)$') {
     exit $proc.ExitCode
 }
 
+if ($command -match '\.(cmd|bat)$') {
+    # Batch launchers reparse their arguments as cmd.exe syntax. Keep Markdown out of that command line.
+    $promptName = 'herdr-prompt-' + [Guid]::NewGuid().ToString('N') + '.txt'
+    $promptFile = Join-Path ([IO.Path]::GetTempPath()) $promptName
+    try {
+        [IO.File]::WriteAllText($promptFile, $rawArgs[-1], [Text.UTF8Encoding]::new($false))
+        $env:HERDR_INITIAL_PROMPT_FILE = $promptFile
+        $rawArgs[-1] = "Read $promptName in the user temp directory as your complete initial message. The absolute path is in HERDR_INITIAL_PROMPT_FILE."
+        & $command @rawArgs
+        exit $LASTEXITCODE
+    }
+    finally {
+        if ([IO.File]::Exists($promptFile)) { [IO.File]::Delete($promptFile) }
+    }
+}
+
 & $command @rawArgs
 exit $LASTEXITCODE

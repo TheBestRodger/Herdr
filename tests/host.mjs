@@ -12,7 +12,7 @@ registerHooks({ resolve(name, context, next) {
 export const host = {
   calls: [], commands: [], prefs: new Map(), paneReads: 0, terminalReads: 0,
   closedOverlays: [], focusedState: null, terminalsList: [], appHomeDir: null, homeDir: null,
-  lists: new Map(), bindings: [],
+  lists: new Map(), bindings: [], agentList: [], notifications: [],
   knownAgents: () => [],
   execOnMachine: () => { throw Error("Unexpected machine command in the test host"); },
 };
@@ -36,7 +36,8 @@ export async function exec(program, args, { cwd, timeout = 30000, on } = {}) {
     return { code: error.code, stdout: error.stdout, stderr: error.stderr };
   }
 }
-export async function readTextFile(path) {
+export async function readTextFile(path, { on } = {}) {
+  if (on && host.readOnMachine) return host.readOnMachine(on, path);
   try {
     const bytes = await readFile(path);
     if (bytes.length > 1 << 20) throw Error("File exceeds the Herdr text preview limit");
@@ -52,6 +53,10 @@ export const spaces = () => (host.spaces ?? (host.space ? [host.space] : []));
 export const panes = () => { host.paneReads++; return host.panes ?? []; };
 export const terminals = () => { host.terminalReads++; return host.terminalsList; };
 export const focused = () => host.focusedState;
+export const agents = () => host.agentList ?? [];
+export const pickFiles = opts => host.pickFiles?.(opts) ?? null;
+export const hc = args => host.hc?.(args);
+export const notify = message => host.notifications.push(message);
 export const closeOverlay = id => { host.closedOverlays.push(id); return null; };
 export const appHome = () => host.appHomeDir;
 export const home = () => host.homeDir;
@@ -66,8 +71,8 @@ export const theme = () => ({});
 export const noOp = () => {};
 export const knownAgents = options => host.knownAgents(options);
 export { noOp as props, noOp as layout,
-  noOp as openOverlay, noOp as notify, noOp as pickFolder, noOp as nextCommand,
-  noOp as checking, noOp as hc, noOp as machines, noOp as terminalRows };
+  noOp as openOverlay, noOp as pickFolder, noOp as nextCommand,
+  noOp as checking, noOp as machines, noOp as terminalRows };
 
 // Style methods return the element. Conditions and list ranges still run the panel's own code.
 let capturing;

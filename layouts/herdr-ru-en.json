@@ -198,6 +198,14 @@
                           "part": "changes"
                         }
                       }
+                    },
+                    {
+                      "id": "context",
+                      "type": "block",
+                      "content": {
+                        "mod": "herdr-ru-en",
+                        "props": { "part": "context" }
+                      }
                     }
                   ]
                 }

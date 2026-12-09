@@ -78,7 +78,10 @@ export async function sshAgentWorkspace(spaceId) {
 function launchPayload(id, argv, prompt) {
   let prefix = ["--"];
   if (id === "agy") prefix = ["--prompt-interactive"];
-  if (id === "deepseek") prefix = argv[0] === "bash" ? [] : ["-InitialPrompt"];
+  if (id === "deepseek") {
+    if (argv.some(arg => /(?:^|[/\\])deepseek\.ps1$/i.test(arg))) prefix = ["-InitialPrompt"];
+    else if (/(?:^|[/\\])bash(?:\.exe)?$/i.test(argv[0])) prefix = [];
+  }
   return { command: argv[0], args: [...argv.slice(1), ...prefix, prompt] };
 }
 
@@ -93,14 +96,14 @@ export function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
     appHome() + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchData", btoa(bytes)];
 }
 
-export async function prepareAgentLaunchArgs(id, argv, prompt, { local = true } = {}) {
+export async function prepareAgentLaunchArgs(id, argv, prompt, { local = true, receipt } = {}) {
   const payload = launchPayload(id, argv, prompt);
   if (!local || window()?.platform !== "windows") return [payload.command, ...payload.args];
 
   const homeDir = appHome();
   if (homeDir && typeof writeTextFile === "function") {
     try {
-      const token = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+      const token = receipt ?? (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10));
       const file = homeDir + "/.herdr-launch-" + token + ".json";
       await writeTextFile(file, JSON.stringify(payload), null);
       return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
@@ -108,6 +111,25 @@ export async function prepareAgentLaunchArgs(id, argv, prompt, { local = true } 
     } catch {}
   }
   return agentLaunchArgs(id, argv, prompt, { local });
+}
+
+export async function openAgentTab(project, { id, name, argv, prompt, local, receipt }, validate) {
+  const launch = prompt ? await prepareAgentLaunchArgs(id, argv, prompt, { local, receipt }) : argv;
+  let opened = false;
+  try {
+    if (!validate()) return false;
+    openProjectTab(project, { name, argv: launch });
+    opened = true;
+    return true;
+  } finally {
+    // The launcher normally consumes this file. A closed form, revoked SSH grant or
+    // failed tab creation can cancel dispatch after the file has already been written.
+    if (!opened && launch !== argv && local && launch[4] === appHome() + "/mods/herdr-ru-en/start-orchestration.ps1" &&
+        launch[5] === "-LaunchFile") {
+      const literal = launch[6].replace(/['‘’‚‛]/g, "$&$&");
+      await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[IO.File]::Delete('" + literal + "')"]);
+    }
+  }
 }
 
 export const agentPresets = [

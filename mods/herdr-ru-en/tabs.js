@@ -160,7 +160,7 @@ export default class Tabs {
     };
     return h_flex().id("bilingual-tab-bar").size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_size_change((size, cx) => {
-        const compact = size.width / settings().zoom < 530;
+        const compact = size.width / settings().zoom < 620;
         if (this.compact !== compact) { this.compact = compact; cx.notify(); }
       })
       .on_mouse_up("left", () => { this.pressed = null; })
@@ -171,6 +171,7 @@ export default class Tabs {
       .child(button("tab-new", "+", () => openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 288, height: 512, props: { part: "newMenu" } })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", tr("Files"), "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", tr("Changes"), "mods/changes/changes.svg")))
+      .when(enabled.includes("context"), el => el.child(panelButton("context", tr("Context"), "mods/workspace-chrome/layers.svg")))
       .child(languageSwitch(t))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))

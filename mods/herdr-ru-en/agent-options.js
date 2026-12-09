@@ -4,6 +4,8 @@ import { closeOverlay, props, shared, setShared, theme } from "herdr";
 import { tr } from "./language.js";
 import { activeSpace, sshProject } from "./projects.js";
 import { startAgent } from "./launchers.js";
+import { contextProject, selectedFiles } from "./context-files.js";
+import { openContextDialog } from "./context-panel.js";
 
 const OPTIONS_KEY = "herdr-customs.ru-en.agent-options";
 
@@ -293,6 +295,7 @@ export default class AgentOptionsPopup {
     const schema = AGENT_SCHEMAS[this.agentId];
     const opts = getAgentOptions(this.agentId);
     const custom = hasCustomOptions(this.agentId);
+    const project = contextProject();
     const ssh = Boolean(sshProject(activeSpace()));
     const rawArgs = buildAgentArgs(this.agentId, opts, { ssh }) ?? [];
     const preview = (this.agentId === "deepseek" ? ["deepseek", ...rawArgs] : rawArgs).join(" ");
@@ -364,7 +367,12 @@ export default class AgentOptionsPopup {
       .child(v_flex().id("agent-options-body").flex_1().min_h(0).overflow_y_scroll().p(12).gap(14)
         .child(section("Model", schema.models, "model"))
         .child(section("Reasoning effort", agentEffortsForModel(this.agentId, opts.model), "effort"))
-        .child(section("Permissions", schema.permissions, "permission")))
+        .child(section("Permissions", schema.permissions, "permission"))
+        .when(Boolean(project), el => el.child(
+          Button.new("opt-context").tab_index(0).h(27).px(8).flex_none().items_center().rounded(6).border_1()
+            .border_color(t.border).text_size(12).cursor_pointer().hover(s => s.bg(t.hover))
+            .on_click(() => { this.dismiss(); openContextDialog(project, this.agentId); })
+            .child(tr("Agent context") + " · " + selectedFiles(project, this.agentId).length))))
       // Footer: preview + launch
       .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border).bg(t.raised)
         .child(div().w_full().truncate().text_size(10.5).text_color(t.dim).tooltip(preview).child(preview))

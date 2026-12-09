@@ -1,24 +1,22 @@
 import { div } from "gpui-kit";
 import { Button, h_flex, Textarea, TextareaState, v_flex } from "gpui-base";
-import { appHome, closeOverlay, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
+import { closeOverlay, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
+import {
+  bundledFile, bundledPath, checkLaunchProject, contextSelection, newContextRun, recordContext, resolveContext, roleSkills, selectedFiles, uniqueFiles,
+} from "./context-files.js";
+import { openContextDialog } from "./context-panel.js";
 import {
   AGENT_SCHEMAS, agentEffortsForModel, agentOptionLabels, buildAgentArgs, defaultAgentOptions, getAgentOptions, normalizeAgentOptions,
 } from "./agent-options.js";
 import { language, tr } from "./language.js";
 import { localDeepSeekArgs, resolveMachineDeepSeekLauncher } from "./launchers.js";
 import {
-  agentPresets, inProject, openProjectTab, prepareAgentLaunchArgs, requireSshAgentAccess,
+  agentPresets, inProject, openAgentTab, requireSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { sshTarget } from "./ssh.js";
 
 const preferencesKey = "herdr-customs.ru-en.orchestration";
-const skillNames = {
-  orchestration: "herdr-orchestration",
-  implement: "herdr-developer",
-  review: "herdr-reviewer",
-  test: "herdr-tester",
-};
 const agents = Object.fromEntries(agentPresets.map(agent => [agent.id, agent]));
 const modes = [
   { id: "review-first", label: "Review → Fix → Test" },
@@ -245,6 +243,7 @@ export default class Orchestration {
     const leadOptions = selectedOptions("implement", this.implementer);
     const reviewChoices = this.reviewStages.map(slot => ({ id: slot.agent, options: selectedOptions("review", slot) }));
     const testOptions = selectedOptions("test", this.tester);
+    const selection = contextSelection(this.project, [implement, ...reviewChoices.map(choice => choice.id), test]);
     this.launching = true;
     this.error = "";
     cx.notify();
@@ -256,14 +255,13 @@ export default class Orchestration {
         const { folder, overlay, space: spaceId, machine = null, target = null } = this.project;
         const remote = Boolean(machine);
         const required = ["orchestration", "implement", "review", ...(test ? ["test"] : [])];
-        const skillsRoot = appHome() + "/mods/herdr-ru-en/skills/";
-        const skills = Object.fromEntries(required.map(role => [role, skillsRoot + skillNames[role] + "/SKILL.md"]));
+        const skills = Object.fromEntries(required.map(role => [role, bundledPath(bundledFile(roleSkills[role]).path)]));
         const content = Object.fromEntries(await Promise.all(required.map(async role =>
           [role, (await readTextFile(skills[role]))?.trim()])));
         if (this.closed) return;
         const missing = required.filter(role => !content[role]);
         if (missing.length) {
-          this.error = tr("Run the layout installer to restore these skills.") + " " + missing.map(role => skillNames[role]).join(", ");
+          this.error = tr("Run the layout installer to restore these skills.") + " " + missing.map(role => roleSkills[role]).join(", ");
           return;
         }
         const skillSource = role => remote ? { skillText: content[role] } : { skill: skills[role] };
@@ -281,22 +279,18 @@ export default class Orchestration {
         const cwd = target ? await sshAgentWorkspace(spaceId) : folder;
         if (this.closed) return;
         const space = spaces().find(space => space.id === spaceId);
+        checkLaunchProject(this.project, spaceId);
         const ssh = sshProject(space);
-        if (spaceId && (!space || (space.machine ?? null) !== machine ||
-            (ssh?.target ?? null) !== target || (ssh && ssh.folder !== folder))) {
-          this.error = tr("The project is no longer open.");
-          return;
-        }
-        if (ssh && ssh.allowAgentSsh !== true) {
-          this.error = tr("Allow agent SSH access in this project.");
-          return;
-        }
+        const context = await resolveContext(this.project, selection);
+        if (this.closed) return;
         const [firstReviewer, ...additionalReviewers] = reviewers;
+        const runId = newContextRun(), receipt = runId + ".lead";
         const plan = {
-          mode, task, folder: cwd, language: language(), implementer: implement,
+          mode, task, folder: cwd, language: language(), implementer: implement, contextRun: runId,
           reviewRounds: reviewers.length,
           reviewer: { ...firstReviewer, ...skillSource("review") }, additionalReviewers,
           tester: test ? { id: test, argv: argsFor(test, testOptions), ...skillSource("test") } : null,
+          ...(context ? { context } : {}),
           ...(hasDeepSeekHelper && machineDeepSeek?.prefix.length ? { deepSeekArgvPrefix: machineDeepSeek.prefix } : {}),
           ...(remote ? { server: machine, orchestrationSkill: content.orchestration, developerSkill: content.implement } : {}),
           ...(ssh ? { ssh: { target: sshTarget(target), directory: folder } } : {}),
@@ -308,13 +302,29 @@ export default class Orchestration {
           " and the developer skill at " + JSON.stringify(skills.implement) +
           " before acting as the implementer and coordinator. ";
         const sshContext = ssh ? sshProjectInstructions(ssh) + " " : "";
-        const prompt = instruction + sshContext + "Use the role assignments from this form. " +
+        const prompt = "Herdr: " + receipt + "\n" + instruction + sshContext + "Use the role assignments from this form. " +
+          (context ? "Apply the context files selected for the implementer's client. Pass each helper the files selected for its own client. " : "") +
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
         const name = tr("Orchestration") + " · " + agents[implement].name;
         const leadArgs = argsFor(implement, leadOptions);
         const lead = implement === "deepseek" && machineDeepSeek ? machineDeepSeek.prefix.concat(leadArgs) : leadArgs;
-        const launchArgv = await prepareAgentLaunchArgs(implement, lead, prompt, { local: !remote });
-        openProjectTab({ space, folder: cwd }, { name, argv: launchArgv });
+        const opened = await openAgentTab({ space, folder: cwd }, { id: implement, name, argv: lead, prompt, local: !remote, receipt }, () => {
+          if (this.closed) return false;
+          checkLaunchProject(this.project, spaceId);
+          return true;
+        });
+        if (!opened) return;
+        const roles = [
+          { id: implement, role: "Implementer", stage: "lead", defaults: [roleSkills.orchestration, roleSkills.implement] },
+          ...reviewers.map(({ id, round }) => ({ id, role: "Reviewer", stage: "review-" + round, round, defaults: [roleSkills.review] })),
+          ...(test ? [{ id: test, role: "Tester", stage: "test", defaults: [roleSkills.test] }] : []),
+        ];
+        for (const [agent, files] of Object.entries(selection)) {
+          recordContext(this.project, agent, roles.filter(row => row.id === agent).map(row => ({
+            role: row.role, stage: row.stage, ...(row.round ? { round: row.round } : {}),
+            files: uniqueFiles([...row.defaults.map(bundledFile), ...files]),
+          })), runId);
+        }
         this.savePreferences(snapshot);
         closeOverlay(overlay);
       } catch (error) {
@@ -376,7 +386,7 @@ export default class Orchestration {
       .border_color(expanded ? t.accent : t.border).bg(t.raised)
       .child(h_flex().flex_none().items_center().gap(6)
         .child(div().w(96).flex_none().text_size(12).font_medium().text_color(t.muted)
-          .tooltip(skillNames[role]).child(label))
+          .tooltip(roleSkills[role]).child(label))
         .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6)
           .children(choices.map(({ id, name }) => chip(sectionId + "-" + id, name, agentId === id,
             (_e, cx) => this.selectRoleAgent(slot, id, cx), label + " · " + name))))
@@ -406,6 +416,12 @@ export default class Orchestration {
           .child(options("Model", schema.models, "model"))
           .child(options("Reasoning effort", agentEffortsForModel(agentId, opts.model), "effort"))
           .child(options("Permissions", schema.permissions, "permission"))
+          .child(h_flex().flex_wrap().items_center().gap(6)
+            .child(chip("orch-context-" + sectionId, tr("Agent context"), false,
+              () => openContextDialog(this.project, agentId)))
+            .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted)
+              .child([...(role === "implement" ? [roleSkills.orchestration] : []), roleSkills[role],
+                ...selectedFiles(this.project, agentId).map(file => file.path)].join(" · "))))
           .child(h_flex().flex_none().items_center().gap(8).pt(2)
             .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim)
               .tooltip(preview).child(preview))

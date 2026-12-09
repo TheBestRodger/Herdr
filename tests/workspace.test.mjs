@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -14,6 +14,10 @@ const { default: Tabs } = await import("../mods/herdr-ru-en/tabs.js");
 const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
 const { default: Orchestration, MAX_REVIEW_ROUNDS } = await import("../mods/herdr-ru-en/orchestration.js");
 const { default: AgentOptionsPopup, agentEffortsForModel, buildAgentArgs } = await import("../mods/herdr-ru-en/agent-options.js");
+const { default: ContextPanel } = await import("../mods/herdr-ru-en/context-panel.js");
+const { bundledFile, contextHistory, contextProject, discoverFiles, fileKey, selectFile, selectedFiles, terminalReceipt } =
+  await import("../mods/herdr-ru-en/context-files.js");
+const { startAgent } = await import("../mods/herdr-ru-en/launchers.js");
 const { isDeepSeek, prepareAgentLaunchArgs, rememberSshSpaces, unreportedAgentTabs } = await import("../mods/herdr-ru-en/projects.js");
 const { terminalSelection } = await import("../mods/herdr-ru-en/terminal-copy.js");
 const { default: CopyView } = await import("../mods/herdr-ru-en/copy-view.js");
@@ -32,6 +36,8 @@ function project(t) {
   host.terminalReads = 0;
   host.focusedState = null;
   host.terminalsList = [];
+  host.agentList = [];
+  host.notifications.length = 0;
   host.appHomeDir = null;
   host.lists.clear();
   host.prefs.clear();
@@ -687,6 +693,196 @@ function latestOrchestrationLaunch() {
   return { argv, plan: JSON.parse(prompt.slice(start + marker.length)) };
 }
 
+function launchedAgent() {
+  const { argv } = host.commands.findLast(event => event.command === "tab.new").args;
+  const index = argv.indexOf("-LaunchFile");
+  const payload = index < 0 ? { command: argv[0], args: argv.slice(1) } : JSON.parse(readFileSync(argv[index + 1], "utf8"));
+  return { ...payload, receipt: terminalReceipt({ argv }) };
+}
+
+test("the context panel finds nested instruction files, previews them and remembers edits per project and agent", async t => {
+  const root = project(t), folder = join(root, "sub folder");
+  const relative = ".agents/skills/навык [1]/SKILL.md";
+  mkdirSync(dirname(join(folder, relative)), { recursive: true });
+  writeFileSync(join(folder, relative), "Первая строка\nSecond line");
+  writeFileSync(join(folder, "AGENTS.MD"), "Instructions");
+  writeFileSync(join(root, "AGENTS.md"), "Parent");
+  mkdirSync(join(folder, "node_modules"));
+  writeFileSync(join(folder, "node_modules", "SKILL.md"), "Dependency");
+  const location = { folder, machine: null, target: null };
+  const skill = { source: "project", path: relative };
+  const paths = async () => (await discoverFiles(location, "project")).map(file => file.path);
+  assert.deepEqual(await paths(), [relative, "AGENTS.MD"]);
+  await git(root, "init", "-q");
+  assert.deepEqual(await paths(), [relative, "AGENTS.MD"]);
+
+  host.space.folder = folder;
+  // Use a simulated Herdr machine for the panel's second (profile) scan.
+  host.space.machine = "builder";
+  t.mock.method(host, "execOnMachine", (on, program, args) => {
+    assert.equal(on, "builder");
+    return args[1].includes("CODEX_HOME") ? { code: 0, stdout: "", stderr: "" } : exec(program, args, { cwd: folder });
+  });
+  host.readOnMachine = async (on, path) => {
+    assert.equal(on, "builder");
+    return readFileSync(path, "utf8");
+  };
+  t.after(() => { delete host.readOnMachine; });
+  const cx = taskContext(), panel = new ContextPanel();
+  panel.init({}); panel.render(cx); await cx.drain();
+  assert.deepEqual(panel.errors, {});
+  const toggle = () => renderHandlers(panel, cx, "on_change").get("context-file-" + fileKey(skill));
+  toggle()(true, cx);
+  const remote = contextProject();
+  assert.deepEqual(selectedFiles(remote, "codex"), [skill]);
+  assert.deepEqual(selectedFiles(location, "codex"), []);
+  renderButtons(panel, cx).get("context-agent-claude")({}, cx);
+  toggle()(true, cx); toggle()(false, cx);
+  assert.deepEqual(selectedFiles(remote, "claude"), []);
+  assert.deepEqual(selectedFiles(remote, "codex"), [skill]);
+  renderButtons(panel, cx).get("context-preview-" + fileKey(skill))({}, cx); await cx.drain();
+  assert.equal(panel.editor.value(), "Первая строка\nSecond line");
+  renderButtons(panel, cx).get("context-back")({}, cx);
+  panel.filter.set_value("unmatched");
+  assert.equal(toggle(), undefined);
+  const outside = join(root, "AGENTS.md");
+  panel.filter.set_value(outside);
+  renderButtons(panel, cx).get("context-add-path")({}, cx); await cx.drain();
+  assert.deepEqual(selectedFiles(remote, "claude"), [{ source: "user", path: outside }]);
+  panel.close();
+});
+
+test("all four launchers hand off only their selected files and retain each tab's launch context", async t => {
+  const folder = project(t), cx = taskContext(), location = contextProject();
+  host.appHomeDir = folder;
+  const rules = { source: "project", path: "AGENTS.md" }, skill = { source: "project", path: "SKILL.md" };
+  writeFileSync(join(folder, rules.path), 'Следуй "правилам" & проверяй | пути');
+  writeFileSync(join(folder, skill.path), "use this skill");
+  for (const id of ["codex", "agy", "deepseek", "claude"]) {
+    selectFile(location, id, rules, true);
+    startAgent(id, false, cx); await cx.drain();
+    const first = launchedAgent();
+    assert.ok(first.receipt, id);
+    assert.ok(first.args.at(-1).includes(JSON.stringify(readFileSync(join(folder, rules.path), "utf8"))), id);
+    assert.ok(!first.args.at(-1).includes("use this skill"));
+    if (id !== "deepseek") assert.equal(first.args.at(-2), id === "agy" ? "--prompt-interactive" : "--");
+    else if (process.platform === "win32") assert.equal(first.args.at(-2), "-InitialPrompt");
+    selectFile(location, id, rules, false); selectFile(location, id, skill, true);
+    startAgent(id, false, cx); await cx.drain();
+    const second = launchedAgent();
+    assert.ok(second.args.at(-1).includes("use this skill"));
+    assert.notEqual(first.receipt.id, second.receipt.id);
+    assert.deepEqual(contextHistory(location, id, { receipt: first.receipt })[0].files, [rules]);
+    assert.deepEqual(contextHistory(location, id, { receipt: second.receipt })[0].files, [skill]);
+    assert.deepEqual(contextHistory(location, id, { key: "another terminal" }), []);
+  }
+  unlinkSync(join(folder, skill.path));
+  const before = host.commands.length;
+  startAgent("agy", false, cx); await cx.drain();
+  assert.equal(host.commands.length, before);
+  assert.match(host.notifications.at(-1).body, /SKILL\.md/);
+  writeFileSync(join(folder, skill.path), "x".repeat((1 << 20) + 1));
+  startAgent("agy", false, cx); await cx.drain();
+  assert.equal(host.commands.length, before + 1);
+  const large = launchedAgent().args.at(-1);
+  assert.ok(large.includes("SKILL.md") && !large.includes('"text":') && large.length < 2000);
+  selectFile(location, "agy", skill, false);
+  startAgent("agy", false, cx); await cx.drain();
+  assert.deepEqual(host.commands.at(-1).args.argv, ["agy"]);
+  assert.deepEqual(contextHistory(location, "agy")[0].files, []);
+});
+
+test("SSH context follows the project host and rechecks access after the read", async t => {
+  const root = project(t), cx = taskContext(), folder = "/srv/проект 'A'";
+  host.appHomeDir = root;
+  const key = "herdr-customs.ru-en.ssh-projects", ssh = { space: "s1", target: "test-host", folder, allowAgentSsh: true };
+  host.prefs.set(key, [ssh]);
+  const rules = { source: "project", path: "AGENTS.md" };
+  selectFile(contextProject(), "codex", rules, true);
+  let revoke = false;
+  host.execSsh = async args => {
+    assert.equal(args.at(-2), "test-host");
+    assert.ok(args.at(-1).includes("/AGENTS.md"));
+    if (revoke) host.prefs.set(key, [{ ...ssh, allowAgentSsh: false }]);
+    return { code: 0, stdout: "herdr-ssh-output\0от сервера", stderr: "" };
+  };
+  t.after(() => { delete host.execSsh; });
+  startAgent("codex", false, cx); await cx.drain();
+  const { args } = launchedAgent();
+  assert.ok(args.at(-1).includes("от сервера"));
+  assert.ok(args.at(-1).includes("test-host"));
+  assert.ok(args.includes("permissions.herdr-ssh.network.enabled=true"));
+  revoke = true;
+  const before = host.commands.length;
+  startAgent("codex", false, cx); await cx.drain();
+  assert.equal(host.commands.length, before);
+  assert.match(host.notifications.at(-1).body, /SSH/);
+  if (process.platform === "win32") assert.equal(readdirSync(root).filter(name => name.startsWith(".herdr-launch-")).length, 1);
+});
+
+test("team context resolves files once across roles and distinguishes sessions on the project machine", async t => {
+  project(t);
+  const cx = taskContext(), folder = "/work/context";
+  host.space.machine = "builder"; host.space.folder = folder;
+  host.appHomeDir = process.cwd();
+  const calls = [];
+  host.readOnMachine = async (on, path) => { calls.push([on, path]); return path.endsWith("SKILL.md") ? "x".repeat(9000) : "server rules"; };
+  t.after(() => { delete host.readOnMachine; });
+  const location = contextProject(), rules = { source: "project", path: "AGENTS.md" };
+  const skill = { source: "user", path: "/remote/skills/special/SKILL.md" };
+  for (const id of ["codex", "agy"]) selectFile(location, id, rules, true);
+  selectFile(location, "agy", skill, true);
+  const form = new Orchestration();
+  form.init({ ...location, space: "s1" });
+  form.task.set_value("run with role context");
+  clickOrchestration(form, cx, "review-rounds-2"); clickOrchestration(form, cx, "review-2-codex");
+  form.launch(cx); await cx.drain();
+  assert.equal(form.error, "");
+  const { plan, argv } = latestOrchestrationLaunch();
+  assert.deepEqual(calls, [["builder", folder + "/AGENTS.md"], ["builder", skill.path]]);
+  assert.deepEqual(plan.context.byAgent, { codex: [0], agy: [0, 1] });
+  assert.deepEqual(plan.context.files, [
+    { path: folder + "/AGENTS.md", location: "agent machine", text: "server rules" },
+    { path: skill.path, location: "agent machine" },
+  ]);
+  const lead = contextHistory(location, "codex", { receipt: terminalReceipt({ argv }) });
+  assert.deepEqual(lead[0].files, [bundledFile("herdr-orchestration"), bundledFile("herdr-developer"), rules]);
+  const review = contextHistory(location, "codex", { receipt: { id: plan.contextRun, role: "review-2" } });
+  assert.deepEqual(review[0].files, [bundledFile("herdr-reviewer"), rules]);
+  assert.equal(review.length, 1);
+});
+
+test("adding context to an open chat targets the reported idle agent and records successful sends", async t => {
+  const root = project(t), cx = taskContext(), panel = new ContextPanel();
+  host.space.tabs = [{ id: "tab1", name: "Claude", active: true }];
+  host.focusedState = { space: "s1", tab: "tab1", terminal: "t1" };
+  host.terminalsList = [{ address: "t1", created_ms: 123 }];
+  const report = { address: "t1", space: "s1", tab: "tab1", program: { key: "claude" }, status: "blocked" };
+  host.agentList = [report];
+  const rules = { source: "project", path: "AGENTS.md" };
+  writeFileSync(join(root, rules.path), "chat instructions");
+  selectFile(contextProject(), "claude", rules, true);
+  const sent = [];
+  host.hc = async args => { sent.push(args); return { code: 0 }; };
+  t.after(() => { delete host.hc; });
+  panel.init({});
+  const buttons = () => renderButtons(panel, cx);
+  assert.ok(!buttons().has("context-send"));
+  report.status = "idle";
+  const send = buttons().get("context-send");
+  send({}, cx);
+  host.focusedState.terminal = "some-other-terminal";
+  await cx.drain();
+  assert.equal(sent.length, 0);
+  host.focusedState.terminal = "t1";
+  buttons().get("context-send")({}, cx); await cx.drain();
+  assert.deepEqual(sent[0].slice(0, -1), ["send", "--if", "idle", "--", "t1"]);
+  assert.ok(sent[0].at(-1).includes("chat instructions"));
+  assert.deepEqual(contextHistory(contextProject(), "claude", { key: '["t1",123]' })[0].files, [rules]);
+  assert.deepEqual(contextHistory(contextProject(), "claude", { key: '["t2",123]' }), []);
+  panel.close();
+});
+
 test("duplicate button IDs fail within a render and can be reused on the next render", () => {
   const button = () => Button.new("round").on_click(() => {});
   assert.throws(() => renderButtons({ render() { button(); button(); } }), /Duplicate button ID.*round/);
@@ -776,6 +972,7 @@ for (const kind of ["local", "ssh", "machine"]) {
     const target = kind === "ssh" ? "dev@build" : null;
     host.appHomeDir = root;
     host.space.machine = machine;
+    if (machine) host.space.folder = folder;
     const skillsDir = join("mods", "herdr-ru-en", "skills");
     cpSync(join(process.cwd(), skillsDir), join(root, skillsDir), { recursive: true });
     if (target) host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target, folder, allowAgentSsh: true }]);
@@ -982,6 +1179,24 @@ test("Servers parses SSH hosts and releases inputs on close", t => {
 });
 
 if (process.platform === "win32") {
+  test("a Windows batch launcher receives the literal instruction text through a temporary file", async t => {
+    const root = project(t);
+    host.appHomeDir = root;
+    const script = join(process.cwd(), "mods", "herdr-ru-en", "start-orchestration.ps1");
+    const batch = join(root, "client.cmd"), capture = join(root, "read.cjs");
+    writeFileSync(batch, '@echo off\r\n"' + process.execPath + '" "%~dp0read.cjs" %*\r\n');
+    writeFileSync(capture, 'const path = process.env.HERDR_INITIAL_PROMPT_FILE; process.stdout.write(JSON.stringify({path, text:require("node:fs").readFileSync(path,"utf8"), args:process.argv.slice(2)}));');
+    const prompt = 'Правила\n\nUse "files & folders", %PATH% and |.';
+    const argv = await prepareAgentLaunchArgs("claude", [batch], prompt);
+    const res = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", script, "-LaunchFile", argv.at(-1)], { cwd: root });
+    assert.equal(res.code, 0, res.stderr);
+    const received = JSON.parse(res.stdout);
+    assert.equal(received.text, prompt);
+    assert.equal(received.args[0], "--");
+    assert.match(received.args[1], /HERDR_INITIAL_PROMPT_FILE/);
+    assert.equal(existsSync(received.path), false);
+  });
+
   test("prepareAgentLaunchArgs + start-orchestration.ps1 safely forwards JSON, quotes, backslashes and metacharacters and cleans up", async t => {
     const root = project(t);
     host.appHomeDir = root;

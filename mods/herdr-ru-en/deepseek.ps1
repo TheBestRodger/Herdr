@@ -76,6 +76,12 @@ try {
     elseif (-not [string]::IsNullOrWhiteSpace($PermissionMode)) { $cliArgs += @('--permission-mode', $PermissionMode) }
     if ($InitialPrompt) {
         $cliArgs += @('--', $InitialPrompt)
+        if ($client -match '\.(cmd|bat)$') {
+            $payload = ConvertTo-Json -Compress -InputObject @{ command = $client; args = $cliArgs }
+            $data = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
+            & (Join-Path $PSScriptRoot 'start-orchestration.ps1') -LaunchData $data
+            exit $LASTEXITCODE
+        }
     }
     Write-Host (Message "Открываю DeepSeek ($Model)…" "Opening DeepSeek ($Model)…")
     if ($client -match '\.(exe|com)$') {
