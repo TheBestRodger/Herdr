@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { host, renderButtons, taskContext } from "./host.mjs";
+import { host, renderButtons, renderHandlers, taskContext } from "./host.mjs";
 
-const { default: Orchestration } = await import("../mods/herdr-ru-en/orchestration.js");
+const { default: Orchestration, openOrchestration } = await import("../mods/herdr-ru-en/orchestration.js");
+const { PipelineWindow } = await import("../mods/herdr-ru-en/pipeline-window.js");
 const { default: PipelineRun } = await import("../mods/herdr-ru-en/pipeline-run.js");
 const { PipelineEngine } = await import("../mods/herdr-ru-en/pipeline-engine.js");
 const { loadPipeline, teamRoles, templates } = await import("../mods/herdr-ru-en/pipelines.js");
@@ -273,6 +274,76 @@ test("revoked project access stops handoffs and a batch vote never includes IDs 
   assert.equal(calls.length, 6);
 });
 
+test("the floating editor resizes in place, remembers dimensions and protects input and plan controls", t => {
+  const cx = taskContext(), previous = { ...host }, oldWindow = globalThis.window;
+  t.after(() => {
+    Object.assign(host, previous);
+    if (oldWindow === undefined) delete globalThis.window;
+    else globalThis.window = oldWindow;
+  });
+  let overlay, stopped = 0;
+  Object.assign(host, { zoom: 1.25, prefs: new Map(), closedOverlays: [],
+    spaces: [{ id: "p", active: true, named: true, folder: "/work/project" }],
+    openOverlay: spec => { overlay = spec; },
+  });
+  globalThis.window = { viewport_size: () => ({ width: 1200, height: 900 }) };
+  cx.stop_propagation = () => { stopped++; };
+  openOrchestration(cx);
+  assert.equal(overlay.kind, "window");
+  assert.ok(overlay.key);
+  assert.equal(overlay.width, undefined);
+  assert.equal(overlay.height, undefined);
+  const form = new Orchestration();
+  form.init({ ...overlay.props, overlay: "editor" }, cx);
+  form.task.set_value("Keep this draft");
+  form.prScope.set_value("Only pagination");
+  const task = form.task;
+  const event = (type, id, data = {}) => renderHandlers(form, cx, "on_" + type).get(id)(data, cx);
+  const grab = (axis, count = 1) => event("mouse_down", "editor-resize-" + axis,
+    { click_count: count, position: { x: 900, y: 830 } });
+  const move = (x, y, pressed_button = "left") => event("window_mouse_move", "editor-window",
+    { position: { x, y }, pressed_button });
+  const drop = () => event("window_mouse_up", "editor-window");
+  const size = () => [form.frame.bounds().width, form.frame.bounds().height];
+  assert.deepEqual(size(), [700, 650]);
+  for (const id of ["orch-workspace", "orch-inputs", "orch-footer", "orch-plan", "orch-pipelines"]) event("mouse_down", id);
+  assert.equal(stopped, 5);
+  grab("right");
+  move(650, 200);
+  assert.deepEqual(size(), [500, 650]);
+  assert.equal(host.prefs.has(form.frame.key), false);
+  drop();
+  assert.equal(new PipelineWindow("editor").width, 500);
+  assert.equal(new PipelineWindow("monitor").width, 650);
+  grab("bottom");
+  move(300, 705);
+  assert.deepEqual(size(), [500, 550]);
+  move(1100, 100, null);
+  move(1100, 950);
+  assert.deepEqual(size(), [500, 550]);
+  grab("corner");
+  move(0, 0);
+  assert.deepEqual(size(), [420, 400]);
+  move(2000, 3000);
+  assert.deepEqual(size(), [944, 704]);
+  drop();
+  assert.deepEqual(host.prefs.get(form.frame.key), { width: 944, height: 704 });
+  assert.equal(form.task, task);
+  assert.equal(form.task.value(), "Keep this draft");
+  assert.equal(form.prScope.value(), "Only pagination");
+  renderButtons(form, cx).get("orch-pipelines")({}, cx);
+  event("mouse_down", "pipeline-name-row");
+  event("mouse_down", "pipeline-list");
+  grab("corner", 2);
+  assert.deepEqual(size(), [700, 650]);
+  event("key_down", "editor-window", { key: "escape" });
+  assert.equal(form.library, null);
+  assert.deepEqual(host.closedOverlays, []);
+  event("key_down", "editor-window", { key: "escape" });
+  assert.deepEqual(host.closedOverlays, ["editor"]);
+  form.close();
+});
+
 test("the editor opens a transient live window and its buttons drive Core through the native panel", async t => {
   const cx = taskContext(), project = { space: "p", machine: "dev", folder: "/work/project" };
   const previous = { ...host };
@@ -302,6 +373,8 @@ test("the editor opens a transient live window and its buttons drive Core throug
   await cx.drain();
   assert.equal(form.error, "");
   assert.equal(overlay.kind, "window");
+  assert.equal(overlay.key, undefined);
+  assert.equal(overlay.width, undefined);
   assert.equal(overlay.keep, undefined);
   assert.equal(overlay.props.part, "pipelineRun");
   assert.equal(overlay.props.config.context, null);
@@ -316,6 +389,15 @@ test("the editor opens a transient live window and its buttons drive Core throug
   assert.match(requests[0].at(-1), /herdr-reviewer/);
   assert.doesNotMatch(requests[0].at(-1), /herdr-orchestration|herdr-developer/);
   assert.deepEqual(contextHistory(project, "codex").map(row => row.stage), ["review-1"]);
+  const engine = panel.engine;
+  cx.stop_propagation = () => {};
+  const handlers = event => renderHandlers(panel, cx, "on_" + event);
+  handlers("mouse_down").get("monitor-resize-corner")({ position: { x: 650, y: 500 } }, cx);
+  handlers("window_mouse_move").get("monitor-window")({ pressed_button: "left", position: { x: 510, y: 400 } }, cx);
+  handlers("window_mouse_up").get("monitor-window")({}, cx);
+  assert.deepEqual(host.prefs.get(panel.frame.key), { width: 510, height: 400 });
+  assert.equal(panel.engine, engine);
+  assert.equal(requests.length, 1);
   click(panel, "run-show-review-1");
   assert.deepEqual(host.commands.at(-1), { command: "terminal.peek", args: { terminal: "dev/t1" } });
   click(panel, "run-pause");
@@ -324,6 +406,8 @@ test("the editor opens a transient live window and its buttons drive Core throug
   assert.equal(panel.engine.phase, "review");
   click(panel, "run-toggle");
   assert.deepEqual([...renderButtons(panel).keys()], ["run-toggle"]);
+  assert.equal(handlers("mouse_down").has("monitor-resize-corner"), false);
+  assert.equal(handlers("mouse_down").has("monitor-resize-right"), true);
   click(panel, "run-toggle");
   click(panel, "run-resume");
   await cx.drain();

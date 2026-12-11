@@ -5,7 +5,7 @@ import { renderButtons, renderHandlers, renderText, taskContext } from "./host.m
 const { runView } = await import("../mods/herdr-ru-en/run-view.js");
 const { language, selectLanguage, tr } = await import("../mods/herdr-ru-en/language.js");
 
-function dashboard(overrides = {}) {
+function dashboard(overrides = {}, size) {
   const cx = taskContext(), eventCx = taskContext(), calls = [];
   const engine = {
     config: { project: { folder: "D:/проекты/Herdr" }, task: "One\nTwo", mode: "implement-first", reviewStrategy: "consensus" },
@@ -25,19 +25,19 @@ function dashboard(overrides = {}) {
     },
     ...overrides,
   };
-  const view = { render: context => runView(engine, context) };
+  const view = { render: context => runView(engine, context, size) };
   const buttons = () => renderButtons(view, cx);
   const click = id => buttons().get("run-" + id)({}, eventCx);
   return { engine, calls, view, cx, buttons, click };
 }
 
-test("run buttons stop window dragging and pass the live context and exact role to the controller", () => {
+test("the scroll area and run buttons stop window dragging without breaking button actions", () => {
   const { engine, view, cx, calls, buttons, click } = dashboard();
   const pressed = renderHandlers(view, cx, "on_mouse_down");
-  assert.deepEqual([...pressed.keys()], [...buttons().keys()]);
+  assert.deepEqual(new Set(pressed.keys()), new Set([...buttons().keys(), "run-content"]));
   let stopped = 0;
   for (const down of pressed.values()) down({}, { stop_propagation() { stopped++; } });
-  assert.equal(stopped, buttons().size);
+  assert.equal(stopped, buttons().size + 1);
   assert.ok(!buttons().has("run-show-review-2"));
   assert.ok(!buttons().has("run-retry-review-1"));
   click("show-review-1");
@@ -49,6 +49,25 @@ test("run buttons stop window dragging and pass the live context and exact role 
   click("cancel");
   assert.deepEqual(calls, [["show", "review-1"], ["retry", "review-2"], ["pause", undefined],
     ["resume", undefined], ["cancel", undefined]]);
+});
+
+test("resizing preserves controls, the current page and disputed choices across narrow and wide layouts", () => {
+  const decisions = Array.from({ length: 5 }, (_, i) => ({
+    id: "F" + (i + 1), title: "Issue " + (i + 1), reason: "Pager", choice: "skip",
+  }));
+  const size = { width: 850, height: 640 };
+  const { view, cx, click, buttons, calls } = dashboard({ phase: "decide", decisions }, size);
+  click("page-4");
+  const wide = [...buttons().keys()];
+  assert.ok(wide.includes("run-accept-F5") && wide.includes("run-continue"));
+  assert.ok(renderText(view, cx).includes(tr("Consensus")));
+  Object.assign(size, { width: 420, height: 350 });
+  assert.deepEqual([...buttons().keys()], wide);
+  const narrow = renderText(view, cx);
+  assert.ok(!narrow.includes(tr("Consensus")) && narrow.includes("5/5"));
+  assert.ok(narrow.includes("AGY · Gemini 4 Neon") && narrow.includes("✓ " + tr("Skip")));
+  click("accept-F5");
+  assert.deepEqual(calls, [["accept", "F5"]]);
 });
 
 test("compact mode leaves one expand button and finished runs keep terminal links and close", () => {

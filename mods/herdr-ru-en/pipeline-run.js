@@ -3,6 +3,7 @@ import { bundledFile, checkLaunchProject, recordContext, uniqueFiles } from "./c
 import { tr } from "./language.js";
 import { PipelineEngine } from "./pipeline-engine.js";
 import { createTransport } from "./pipeline-transport.js";
+import { PipelineWindow } from "./pipeline-window.js";
 import { runView } from "./run-view.js";
 
 // Keep the existing context picker in sync with actual terminal launches.
@@ -19,6 +20,7 @@ function markContext({ config, roles }, id) {
 export default class PipelineRun {
   init({ config, overlay }, cx) {
     this.overlay = overlay;
+    this.frame = new PipelineWindow("monitor");
     this.engine = new PipelineEngine(config, createTransport(config), {
       validate: () => checkLaunchProject(config.project, config.project.space),
       onLaunch: role => markContext(this.engine, role.id),
@@ -66,7 +68,9 @@ export default class PipelineRun {
     cx.notify();
   }
 
-  render(cx) { return runView(this.engine, cx); }
+  render(cx) {
+    return this.frame.render(size => runView(this.engine, cx, size), this.engine.compact);
+  }
 
   close() {
     this.closed = true;

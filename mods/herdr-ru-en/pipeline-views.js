@@ -4,6 +4,7 @@ import { theme } from "herdr";
 import { agentOptionLabels } from "./agent-options.js";
 import { selectedFiles } from "./context-files.js";
 import { tr } from "./language.js";
+import { dragMarker } from "./pipeline-window.js";
 import { agents, modes, reviewFocuses, savedPipelines, savePipeline, strategyFor, templates } from "./pipelines.js";
 
 export function chip(id, label, active, onClick, accessibleLabel = label) {
@@ -12,7 +13,8 @@ export function chip(id, label, active, onClick, accessibleLabel = label) {
     .items_center().justify_center().rounded(6).border_1()
     .border_color(active ? t.accent : t.border).bg(active ? t.selected : t.surface)
     .text_size(12).text_color(t.foreground).cursor_pointer().hover(style => style.bg(t.hover))
-    .accessibility_label(accessibleLabel).on_click(onClick).child(label);
+    .accessibility_label(accessibleLabel).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_click(onClick).child(label);
 }
 
 function description({ implement, reviewStages, test, reviewStrategy }) {
@@ -63,22 +65,22 @@ export class PipelineLibrary {
     const heading = label => div().flex_none().pt(5).text_size(12).font_medium().text_color(t.muted).child(tr(label));
     const replace = this.confirm?.replace === name;
     return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).p(16).gap(9)
-      .on_key_down((e, cx) => {
-        if (e.key === "escape") { cx.stop_propagation(); this.done(null, cx); }
-      })
-      .child(h_flex().flex_none().items_center().gap(8)
-        .child(div().flex_1().text_size(18).font_medium().child(tr("Pipelines")))
+      .child(h_flex().flex_none().items_center().gap(8).cursor_grab()
+        .child(dragMarker())
+        .child(div().flex_1().min_w(0).truncate().text_size(18).font_medium().child(tr("Pipelines")))
         .when(Boolean(this.team.previous), el => el.child(chip("pipeline-undo", tr("Undo selection"), false,
           (_e, cx) => this.done(this.team.previous, cx))))
         .child(chip("pipeline-back", tr("Back"), false, (_e, cx) => this.done(null, cx))))
       .child(div().text_size(12).text_color(t.muted).child(tr("Save the current team for any project. Tasks and context files stay in the project.")))
-      .child(h_flex().flex_none().items_center().gap(6)
+      .child(h_flex().id("pipeline-name-row").flex_none().items_center().gap(6)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(Input.new(this.name).flex_1().min_w(0).h(30).px(8).rounded(6).border_1().border_color(t.input)
           .bg(t.surface).text_size(13).accessibility_label(tr("Pipeline name")))
         .child(chip("pipeline-save", tr(replace ? "Confirm replacement" : "Save team"), Boolean(name && name.length <= 60),
           (_e, cx) => this.save(cx))))
       .when(name.length > 60, el => el.child(div().text_size(12).text_color(t.blocked).child(tr("Use up to 60 characters."))))
-      .child(v_flex().id("pipeline-list").flex_1().min_h(0).overflow_y_scrollbar().gap(6)
+      .child(v_flex().id("pipeline-list").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .overflow_y_scrollbar().gap(6)
         .when(entries.length > 0, el => el.child(heading("My pipelines")))
         .children(entries.map(({ name, settings }, index) => {
           const deleting = this.confirm?.remove === name;

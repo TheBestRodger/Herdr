@@ -57,6 +57,8 @@
 4. Оставьте **Herdr · монитор** для управления из окна запуска или выберите **Ведущий агент**. Откройте **План запуска**, чтобы сверить модели, права и файлы контекста. Herdr проверит наличие CLI на компьютере, где будут работать агенты. Войти в аккаунт можно при запуске клиента.
 5. Опишите задачу, файлы и критерии приёмки. Нажмите **Запустить команду** или **Ctrl+Enter**.
 
+Редактор оркестрации и монитор можно перемещать за заголовок. Потяните за правый край, чтобы изменить ширину, за нижний — высоту, за правый нижний угол — оба размера. Herdr запоминает размеры этих окон отдельно. Двойной щелчок по углу возвращает исходный размер.
+
 ### Готовые и свои пайплайны
 
 | Шаблон | Как работает команда |
@@ -158,6 +160,8 @@ Use the magnifying glass in the **Files** tree or press `Ctrl+Alt+F` to search p
 Use the arrow beside **Codex** to select GPT-6.3 Astra and its **Persistent** reasoning level. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
 
 ### Agent orchestration
+
+Drag the editor or live monitor by its title bar. Drag the right edge to change width, the bottom edge to change height, or the bottom-right corner to change both. Herdr remembers each window’s size separately. Double-click the corner to restore the default size.
 
 Press **Ctrl+Alt+O** or choose **+ → Orchestration**. In **Pipelines**, start from **Quick fix**, **New feature**, **PR consensus · Codex + Neon** or **Parallel review**. To reuse a custom team across projects, enter a name and choose **Save team**. This pins the selected roles, models, reasoning, permissions and review settings. Tasks and context files stay with their project. **Undo selection** restores the previous team while the form is open.
 

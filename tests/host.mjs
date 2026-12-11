@@ -10,6 +10,7 @@ registerHooks({ resolve(name, context, next) {
 } });
 
 export const host = {
+  zoom: 1, openOverlay: null, spaces: null,
   calls: [], commands: [], prefs: new Map(), paneReads: 0, terminalReads: 0,
   closedOverlays: [], focusedState: null, terminalsList: [], appHomeDir: null, homeDir: null,
   lists: new Map(), bindings: [], agentList: [], notifications: [],
@@ -66,7 +67,7 @@ export const shared = key => host.prefs.get(key);
 export const setShared = (key, value) => host.prefs.set(key, value);
 export const run = (command, args) => host.commands.push({ command, args });
 export const watchFolder = () => { throw Error("No native watcher in the test host"); };
-export const settings = () => ({ zoom: 1, font_size: 13 });
+export const settings = () => ({ zoom: host.zoom, font_size: 13 });
 export const keys = () => [];
 export const theme = () => ({});
 export const noOp = () => {};

@@ -21,6 +21,7 @@ import {
   preferencesKey, reviewFocuses, reviewStrategies, roleDefaults, selectedOptions, strategyFor, teamRoles,
 } from "./pipelines.js";
 import { PipelineLibrary, chip, planView } from "./pipeline-views.js";
+import { dragMarker, PipelineWindow } from "./pipeline-window.js";
 
 export { MAX_REVIEW_ROUNDS };
 
@@ -39,7 +40,7 @@ export function openOrchestration(cx) {
       return;
     }
     openOverlay({
-      mod: "herdr-ru-en", kind: "dialog", width: 700, height: 650,
+      mod: "herdr-ru-en", kind: "window", key: "herdr-ru-en.orchestration",
       props: { part: "orchestration", space: space?.id, folder: projectFolder,
         machine: space?.machine ?? null, target: ssh?.target ?? null },
     });
@@ -47,8 +48,10 @@ export function openOrchestration(cx) {
 }
 
 export default class Orchestration {
-  init(options) {
+  init(options, cx) {
     this.project = options;
+    this.frame = new PipelineWindow("editor");
+    this.handle = cx?.focus_handle();
     const { machine = null, target = null, folder } = options;
     this.draftKey = preferencesKey + ".draft." + JSON.stringify([machine, target, folder]);
     this.savedDraft = shared(this.draftKey) ?? "";
@@ -74,6 +77,7 @@ export default class Orchestration {
     this.savePreferences();
     this.prScope.release();
     this.task.release();
+    this.handle?.release();
   }
 
   saveDraft(task) {
@@ -253,7 +257,7 @@ export default class Orchestration {
               return { ...role, argv: machineDeepSeek.prefix.concat(argv), native: !machineDeepSeek.prefix.length };
             }),
           };
-          openOverlay({ mod: "herdr-ru-en", kind: "window", width: 650, props: { part: "pipelineRun", config } });
+          openOverlay({ mod: "herdr-ru-en", kind: "window", props: { part: "pipelineRun", config } });
           this.savePreferences(snapshot);
           closeOverlay(overlay);
           return;
@@ -436,17 +440,18 @@ export default class Orchestration {
       ));
   }
 
-  editor() {
+  editor(narrow) {
     const counts = Array.from({ length: MAX_REVIEW_ROUNDS }, (_, index) => index + 1);
     const strategy = strategyFor(this);
     const hint = this.managed && strategy.id === "sequential" ? "Each round checks the previous fixes."
       : this.managed && strategy.id === "parallel" ? "Wait for all reviews before applying fixes." : strategy.hint;
     return v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().mode("always").px(16).pb(10).gap(9)
-        .child(h_flex().flex_none().items_center().gap(6)
+        .child(h_flex().flex_none().items_center().gap(6).when(narrow, row => row.flex_col().items_start())
+          .child(h_flex().flex_none().gap(6).flex_wrap()
           .children([[true, "Herdr · live"], [false, "Lead agent"]].map(([managed, label]) =>
             chip(managed ? "orch-driver-herdr" : "orch-driver-agent", tr(label), this.managed === managed,
-              (_e, cx) => { this.managed = managed; this.preferencesDirty = true; cx.notify(); })))
-          .child(div().flex_1().min_w(0).text_size(11.5).text_color(theme().muted)
+              (_e, cx) => { this.managed = managed; this.preferencesDirty = true; cx.notify(); }))))
+          .child(div().when(!narrow, el => el.flex_1()).min_w(0).text_size(11.5).text_color(theme().muted)
             .child(tr(this.managed ? "Live stages, retries and decisions in Herdr." : "The implementer coordinates the team in its terminal."))))
         .child(h_flex().flex_none().flex_wrap().gap(6).children(modes.map(({ id, label, noTest }) => chip(id, tr(this.tester.agent ? label : noTest), this.mode === id,
           (_e, cx) => { if (this.mode === id) return; this.mode = id; this.preferencesDirty = true; cx.notify(); }))))
@@ -456,25 +461,38 @@ export default class Orchestration {
           .children(counts.map(count => chip("review-rounds-" + count, String(count),
             this.reviewStages.length === count, (_e, cx) => this.setReviewRounds(count, cx), tr("Review rounds") + " · " + count))))
         .when(this.reviewStages.length > 1, el => el.child(h_flex().flex_none().items_center().gap(6)
+          .when(narrow, row => row.flex_col().items_start())
+          .child(h_flex().flex_none().gap(6).flex_wrap()
           .children(reviewStrategies.map(({ id, label }) =>
             chip("orch-" + id, tr(label), strategy.id === id, (_e, cx) => {
               this.reviewStrategy = id;
               this.preferencesDirty = true;
               cx.notify();
-            })))
-          .child(div().flex_1().min_w(0).text_size(11).text_color(theme().muted).child(tr(hint)))))
+            }))))
+          .child(div().when(!narrow, el => el.flex_1()).min_w(0).text_size(11).text_color(theme().muted).child(tr(hint)))))
         .children(this.reviewStages.map((stage, index) => this.roleSection("review", stage,
           this.reviewStages.length === 1 ? tr("Reviewer") : tr("Reviewer") + " " + (index + 1), index + 1)))
         .child(this.roleSection("test", this.tester, tr("Tester")));
   }
 
   render() {
-    if (this.library) return this.library.render();
-    return withCodexModels(() => this.teamView());
+    return this.frame.render(size => this.library ? this.library.render() : withCodexModels(() => this.teamView(size)))
+      .when(Boolean(this.handle), el => el.track_focus(this.handle))
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") {
+          cx.stop_propagation();
+          if (this.library) this.library.done(null, cx);
+          else closeOverlay(this.project.overlay);
+        } else if (e.key === "enter" && (e.modifiers.control || e.modifiers.platform)) {
+          cx.stop_propagation();
+          this.launch(cx);
+        }
+      });
   }
 
-  teamView() {
+  teamView({ width, height }) {
     const t = theme(), roles = teamRoles(this);
+    const narrow = width < 550;
     const ready = Boolean(this.task.value().trim()) && !this.launching;
     const location = [this.project.machine ?? this.project.target, this.project.folder].filter(Boolean).join(" · ");
     const full = roles.filter(row => row.options.permission === "full");
@@ -483,36 +501,35 @@ export default class Orchestration {
       (strategy.id !== "sequential" ? " · " + tr(strategy.label) : "") +
       (full.length ? " · " + tr("Full access") + " × " + full.length : "");
     return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground)
-      .on_key_down((e, cx) => {
-        if (e.key === "enter" && (e.modifiers.control || e.modifiers.platform)) {
-          cx.stop_propagation();
-          this.launch(cx);
-        }
-      })
-      .child(h_flex().flex_none().px(16).py(12).items_center().gap(8)
+      .child(h_flex().flex_none().px(16).py(narrow ? 8 : 12).items_center().gap(8).cursor_grab()
+        .child(dragMarker())
         .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().text_size(18).font_medium().child(tr("Orchestration")))
+          .child(div().truncate().text_size(narrow ? 15 : 18).font_medium().child(tr("Orchestration")))
           .child(div().truncate().text_size(11).text_color(t.muted).tooltip(location).child(location)))
         .when(!this.launching, el => el
           .when(!this.showPlan, row => row.child(chip("orch-pipelines", tr("Pipelines"), false, (_e, cx) => this.openLibrary(cx))))
           .child(chip("orch-plan", tr(this.showPlan ? "Back" : "Launch plan"), this.showPlan, (_e, cx) => this.togglePlan(cx)))))
-      .child(this.launching ? div().flex_1().px(16).text_size(13).child(tr("Preparing launch…"))
-        : this.showPlan ? planView(this, roles) : this.editor())
+      .child(v_flex().id("orch-workspace").flex_1().min_h(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(this.launching ? div().flex_1().px(16).text_size(13).child(tr("Preparing launch…"))
+          : this.showPlan ? planView(this, roles) : this.editor(narrow)))
       .when(!this.launching, body => body.child(v_flex().flex_none().px(16).pt(10).gap(6).border_t(1).border_color(t.border)
+        .id("orch-inputs").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .when(strategy.id === "consensus", el => el.child(h_flex().flex_none().items_center().gap(8)
           .child(div().text_size(12).font_medium().child(tr("PR scope")))
           .child(Input.new(this.prScope).flex_1().min_w(0).h(28).px(8).text_size(12).cursor_text().rounded(6)
             .border_1().border_color(t.input).bg(t.surface).accessibility_label(tr("PR scope")))))
         .child(h_flex().items_center().justify_between().gap(8)
           .child(div().text_size(12).font_medium().child(tr("Task")))
-          .child(div().text_size(11).text_color(t.muted).child(tr("Enter for a new line") + " · Ctrl+Enter — " + tr("Launch"))))
+          .child(div().text_size(11).text_color(t.muted).child((narrow ? "" : tr("Enter for a new line") + " · ") + "Ctrl+Enter — " + tr("Launch"))))
         .child(Textarea.new(this.task).w_full().flex_none().px(10).py(8).text_size(14).cursor_text()
+          .when(height < 540, el => el.h(Math.max(48, Math.floor(height * 0.18))))
           .rounded(6).border_1().border_color(this.taskFocused ? t.accent : t.input).bg(t.surface)
           .accessibility_label(tr("Task")))
         .when(Boolean(this.error), el => el.child(div().id("orchestration-error").max_h(60).overflow_y_scrollbar()
           .text_size(12).text_color(t.blocked).child(this.error)))))
-      .child(h_flex().flex_none().items_center().justify_end().px(16).py(10).gap(8)
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(full.length ? t.ansi1 : t.muted).child(overview))
+      .child(h_flex().flex_none().items_center().justify_end().pl(16).pr(22).py(10).gap(8)
+        .id("orch-footer").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(full.length ? t.ansi1 : t.muted).tooltip(overview).child(overview))
         .child(chip("cancel-orchestration", tr("Cancel"), false, () => closeOverlay(this.project.overlay)))
         .child(Button.new("run-orchestration").tab_index(0).h(28).px(12).items_center().justify_center().rounded(6)
           .bg(ready ? t.solid : t.surface).text_color(ready ? t.solid_foreground : t.dim).text_size(12).font_medium()
