@@ -43,7 +43,7 @@ function Install-File([string]$Source, [string]$Target) {
 [IO.Directory]::CreateDirectory($modTarget) | Out-Null
 [IO.Directory]::CreateDirectory($layouts) | Out-Null
 Install-File (Join-Path $modSource 'mod.json') $manifest
-foreach ($file in @('deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg', 'copy.svg', 'paste.svg', 'select-all.svg', 'quota-reader.cjs', 'start-orchestration.ps1')) {
+foreach ($file in @('deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg', 'copy.svg', 'paste.svg', 'select-all.svg', 'quota-reader.cjs', 'review-consensus.cjs', 'start-orchestration.ps1')) {
     Install-File (Join-Path $modSource $file) (Join-Path $modTarget $file)
 }
 foreach ($name in @('herdr-orchestration', 'herdr-developer', 'herdr-reviewer', 'herdr-tester')) {

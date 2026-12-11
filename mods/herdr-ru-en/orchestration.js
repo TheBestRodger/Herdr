@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
-import { Button, h_flex, Textarea, TextareaState, v_flex } from "gpui-base";
-import { closeOverlay, knownAgents, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
+import { Button, h_flex, Input, InputState, Textarea, TextareaState, v_flex } from "gpui-base";
+import { appHome, closeOverlay, knownAgents, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
 import {
   bundledFile, bundledPath, checkLaunchProject, contextSelection, newContextRun, recordContext, resolveContext, roleSkills, selectedFiles, uniqueFiles,
 } from "./context-files.js";
@@ -18,7 +18,7 @@ import { sshTarget } from "./ssh.js";
 import { withCodexModels } from "./codex-models.js";
 import {
   MAX_REVIEW_ROUNDS, agents, cloneReviewStage, initialRoleOptions, loadPipeline, modes, pipelineSettings,
-  preferencesKey, reviewFocuses, roleDefaults, selectedOptions, teamRoles,
+  preferencesKey, reviewFocuses, reviewStrategies, roleDefaults, selectedOptions, strategyFor, teamRoles,
 } from "./pipelines.js";
 import { PipelineLibrary, chip, planView } from "./pipeline-views.js";
 
@@ -55,6 +55,9 @@ export default class Orchestration {
     Object.assign(this, loadPipeline(shared(preferencesKey)));
     this.expandedRole = null;
     this.preferencesDirty = false;
+    // PR boundaries can change within one project. Never put them into reusable settings or a restored draft.
+    this.prScope = InputState.new({ placeholder: tr("For this run only. E.g. compare with main, only fix pagination.") });
+    this.prScope.on("submit", () => this.task.focus());
     this.task = TextareaState.new({ placeholder: tr("Describe the task, files in scope, and how to verify the result."),
       value: this.savedDraft });
     this.task.set_auto_grow(4, 8);
@@ -69,6 +72,7 @@ export default class Orchestration {
     this.library?.close();
     this.saveDraft(this.task.value());
     this.savePreferences();
+    this.prScope.release();
     this.task.release();
   }
 
@@ -192,6 +196,7 @@ export default class Orchestration {
     if (this.closed || this.library || !task.trim() || this.launching) return;
     const snapshot = pipelineSettings(this);
     const { mode, reviewStrategy, implement, test } = snapshot;
+    const scope = this.prScope.value().trim();
     const roles = teamRoles(this);
     const selection = contextSelection(this.project, roles.map(row => row.id));
     this.launching = true;
@@ -238,6 +243,13 @@ export default class Orchestration {
         const plan = {
           mode, task, folder: cwd, language: language(), implementer: implement, contextRun: runId,
           reviewStrategy, reviewRounds: reviewers.length,
+          ...(reviewStrategy === "consensus" ? { consensus: {
+            ...(scope ? { scope } : {}),
+            participants: reviewers.map(({ round }) => "R" + round),
+            maxExchanges: 2,
+            // A Herdr machine cannot run a script from the workstation. The skill contains the same tally rules.
+            ...(!remote ? { tallyArgv: ["node", appHome() + "/mods/herdr-ru-en/review-consensus.cjs", String(reviewers.length)] } : {}),
+          } } : {}),
           reviewer: { ...firstReviewer, ...skillSource("review") }, additionalReviewers,
           tester: test ? { id: test, argv: argsFor(test, roles.at(-1).options), ...skillSource("test") } : null,
           ...(context ? { context } : {}),
@@ -253,6 +265,7 @@ export default class Orchestration {
           " before acting as the implementer and coordinator. ";
         const sshContext = ssh ? sshProjectInstructions(ssh) + " " : "";
         const prompt = "Herdr: " + receipt + "\n" + instruction + sshContext + "Use the role assignments from this form. " +
+          (plan.consensus ? "Follow the consensus protocol. Collect independent reports, then exchange findings with the same reviewers before applying any review fix. " : "") +
           (context ? "Apply the context files selected for the implementer's client. Pass each helper the files selected for its own client. " : "") +
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
         const name = tr("Orchestration") + " · " + agents[implement].name;
@@ -402,7 +415,7 @@ export default class Orchestration {
 
   editor() {
     const counts = Array.from({ length: MAX_REVIEW_ROUNDS }, (_, index) => index + 1);
-    const parallel = this.reviewStrategy === "parallel";
+    const strategy = strategyFor(this);
     return v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().mode("always").px(16).pb(10).gap(9)
         .child(h_flex().flex_none().flex_wrap().gap(6).children(modes.map(({ id, label, noTest }) => chip(id, tr(this.tester.agent ? label : noTest), this.mode === id,
           (_e, cx) => { if (this.mode === id) return; this.mode = id; this.preferencesDirty = true; cx.notify(); }))))
@@ -412,14 +425,13 @@ export default class Orchestration {
           .children(counts.map(count => chip("review-rounds-" + count, String(count),
             this.reviewStages.length === count, (_e, cx) => this.setReviewRounds(count, cx), tr("Review rounds") + " · " + count))))
         .when(this.reviewStages.length > 1, el => el.child(h_flex().flex_none().items_center().gap(6)
-          .children([["sequential", "Sequential"], ["parallel", "Parallel"]].map(([id, label]) =>
-            chip("orch-" + id, tr(label), this.reviewStrategy === id, (_e, cx) => {
+          .children(reviewStrategies.map(({ id, label }) =>
+            chip("orch-" + id, tr(label), strategy.id === id, (_e, cx) => {
               this.reviewStrategy = id;
               this.preferencesDirty = true;
               cx.notify();
             })))
-          .child(div().flex_1().min_w(0).text_size(11).text_color(theme().muted)
-            .child(tr(parallel ? "Up to 3 reviewers at once. Fixes after all reports." : "Fixes between rounds. Clean repeats may be skipped.")))))
+          .child(div().flex_1().min_w(0).text_size(11).text_color(theme().muted).child(tr(strategy.hint)))))
         .children(this.reviewStages.map((stage, index) => this.roleSection("review", stage,
           this.reviewStages.length === 1 ? tr("Reviewer") : tr("Reviewer") + " " + (index + 1), index + 1)))
         .child(this.roleSection("test", this.tester, tr("Tester")));
@@ -435,8 +447,9 @@ export default class Orchestration {
     const ready = Boolean(this.task.value().trim()) && !this.launching;
     const location = [this.project.machine ?? this.project.target, this.project.folder].filter(Boolean).join(" · ");
     const full = roles.filter(row => row.options.permission === "full");
+    const strategy = strategyFor(this);
     const overview = counted(roles.length, "role", "roles", "роль", "роли", "ролей") +
-      (this.reviewStrategy === "parallel" ? " · " + tr("Parallel") : "") +
+      (strategy.id !== "sequential" ? " · " + tr(strategy.label) : "") +
       (full.length ? " · " + tr("Full access") + " × " + full.length : "");
     return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => {
@@ -455,6 +468,10 @@ export default class Orchestration {
       .child(this.launching ? div().flex_1().px(16).text_size(13).child(tr("Preparing launch…"))
         : this.showPlan ? planView(this, roles) : this.editor())
       .when(!this.launching, body => body.child(v_flex().flex_none().px(16).pt(10).gap(6).border_t(1).border_color(t.border)
+        .when(strategy.id === "consensus", el => el.child(h_flex().flex_none().items_center().gap(8)
+          .child(div().text_size(12).font_medium().child(tr("PR scope")))
+          .child(Input.new(this.prScope).flex_1().min_w(0).h(28).px(8).text_size(12).cursor_text().rounded(6)
+            .border_1().border_color(t.input).bg(t.surface).accessibility_label(tr("PR scope")))))
         .child(h_flex().items_center().justify_between().gap(8)
           .child(div().text_size(12).font_medium().child(tr("Task")))
           .child(div().text_size(11).text_color(t.muted).child(tr("Enter for a new line") + " · Ctrl+Enter — " + tr("Launch"))))

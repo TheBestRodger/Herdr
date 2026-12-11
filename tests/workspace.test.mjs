@@ -6,6 +6,7 @@ import test from "node:test";
 import { Button, div, exec, host, renderButtons, renderHandlers, taskContext, v_virtual_list } from "./host.mjs";
 import "./models.test.mjs";
 import "./launcher.test.mjs";
+import "./consensus.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
@@ -893,6 +894,96 @@ test("duplicate button IDs fail within a render and can be reused on the next re
   assert.ok(renderButtons({ render: button }).has("round"));
 });
 
+test("consensus keeps a per-run PR boundary, supports saved teams and falls back to sequential with one reviewer", t => {
+  const folder = project(t), cx = taskContext(), form = new Orchestration();
+  form.init({ folder });
+  const click = id => clickOrchestration(form, cx, id);
+  assert.equal(renderButtons(form).has("orch-consensus"), false);
+  click("review-rounds-3");
+  click("orch-consensus");
+  form.prScope.set_value("PR-1742");
+  click("orch-pipelines");
+  form.library.name.set_value("Review");
+  click("pipeline-save");
+  assert.equal(savedPipelines()[0].settings.reviewStrategy, "consensus");
+  click("pipeline-quick");
+  click("orch-pipelines");
+  click("pipeline-saved-0");
+  assert.equal(form.reviewStrategy, "consensus");
+  assert.equal(form.prScope.value(), "PR-1742");
+  form.close();
+  assert.doesNotMatch(JSON.stringify([...host.prefs]), /PR-1742/);
+
+  const restored = new Orchestration();
+  restored.init({ folder });
+  assert.equal(restored.reviewStrategy, "consensus");
+  assert.equal(restored.prScope.value(), "");
+  clickOrchestration(restored, cx, "review-rounds-1");
+  assert.equal(restored.reviewStrategy, "sequential");
+  clickOrchestration(restored, cx, "review-rounds-2");
+  clickOrchestration(restored, cx, "orch-consensus");
+  clickOrchestration(restored, cx, "orch-remove-review-1");
+  assert.equal(restored.reviewStrategy, "sequential");
+  restored.close();
+});
+
+for (const kind of ["local", "ssh", "machine"]) {
+  test("Codex and Neon consensus sends the correct scope, review permissions and tally command (" + kind + ")", async t => {
+    const root = project(t), cx = taskContext(), form = new Orchestration();
+    const machine = kind === "machine" ? "build" : null, target = kind === "ssh" ? "dev@build" : null;
+    const folder = kind === "local" ? root : "/work/project";
+    host.appHomeDir = root;
+    host.space.machine = machine;
+    if (machine) host.space.folder = folder;
+    if (target) host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target, folder, allowAgentSsh: true }]);
+    const mod = join("mods", "herdr-ru-en");
+    for (const name of ["skills", "review-consensus.cjs"]) {
+      cpSync(join(process.cwd(), mod, name), join(root, mod, name), { recursive: true });
+    }
+    host.prefs.set("herdr-customs.ru-en.agent-options", {
+      codex: { permission: "full", model: "gpt-6-luna" }, agy: { permission: "full", model: "gemini-4-carbon" },
+    });
+    form.init({ folder, space: "s1", machine, target });
+    const click = id => clickOrchestration(form, cx, id);
+    click("orch-pipelines");
+    click("pipeline-consensus");
+    form.task.set_value("Проверить изменения и исправить дефекты");
+    const scope = 'main...HEAD, только "поиск" & пагинация';
+    form.prScope.set_value(scope);
+    click("orch-plan");
+    await cx.drain();
+    click("run-orchestration");
+    form.prScope.set_value("changed while launching");
+    await cx.drain();
+    assert.equal(form.error, "");
+    const { plan } = latestOrchestrationLaunch();
+    assert.equal(plan.mode, "review-first");
+    assert.equal(plan.reviewStrategy, "consensus");
+    assert.equal(plan.consensus.scope, scope);
+    assert.equal(plan.consensus.maxExchanges, 2);
+    assert.deepEqual(plan.consensus.participants, ["R1", "R2"]);
+    assert.equal(plan.reviewer.id, "codex");
+    assert.deepEqual(plan.reviewer.argv, buildAgentArgs("codex", {
+      model: "gpt-6.3-astra", effort: "high", permission: "read-only",
+    }, { ssh: Boolean(target) }));
+    assert.equal(plan.additionalReviewers[0].id, "agy");
+    assert.deepEqual(plan.additionalReviewers[0].argv,
+      ["agy", "--model", "gemini-4-neon-high", "--effort", "high", "--mode", "plan"]);
+    if (machine) {
+      assert.equal(plan.consensus.tallyArgv, undefined);
+      assert.ok(plan.orchestrationSkill.includes("consensus.participants"));
+      assert.ok(plan.reviewer.skillText.includes("reconsider"));
+    } else {
+      const [node, ...argv] = plan.consensus.tallyArgv;
+      assert.equal(node, "node");
+      const result = await exec(node, [...argv, "F1,F2,F3", "R1:F1=fix,F2=extra,F3=out", "R2:F1=fix,F2=fix,F3=out"]);
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), { F1: "fix", F2: "disputed", F3: "out" });
+    }
+    form.close();
+  });
+}
+
 test("parallel review template sends a frozen, reordered plan with per-round focus and matching history", async t => {
   const folder = project(t), cx = taskContext(), form = new Orchestration();
   host.appHomeDir = folder;
@@ -925,6 +1016,7 @@ test("parallel review template sends a frozen, reordered plan with per-round foc
   assert.equal(host.commands.filter(event => event.command === "tab.new").length, 1);
   const { plan } = latestOrchestrationLaunch();
   assert.equal(plan.reviewStrategy, "parallel");
+  assert.equal(plan.consensus, undefined);
   assert.equal(plan.task, "Проверить изменения");
   assert.ok(launchedAgent().args.includes("gpt-6.3-astra"));
   const reviewers = [plan.reviewer, ...plan.additionalReviewers];
@@ -1389,6 +1481,7 @@ if (process.platform === "win32") {
     const res = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", installer, "-AppHome", appHome], { cwd: process.cwd() });
     assert.equal(res.code, 0, res.stderr);
     const keysPath = join(appHome, "keys.json");
+    assert.equal(existsSync(join(appHome, "mods", "herdr-ru-en", "review-consensus.cjs")), true);
     assert.equal(existsSync(keysPath), true);
     const parsed = JSON.parse(readFileSync(keysPath, "utf8"));
     assert.equal(parsed.terminal["ctrl-shift-y"], "herdr-ru-en.copy-view");

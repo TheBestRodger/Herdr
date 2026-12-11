@@ -10,6 +10,16 @@ export const modes = [
   { id: "review-first", label: "Review → Fix → Test", noTest: "Review → Fix" },
   { id: "implement-first", label: "Implement → Review → Test", noTest: "Implement → Review" },
 ];
+export const reviewStrategies = [
+  { id: "sequential", label: "Sequential", hint: "Fixes between rounds. Clean repeats may be skipped." },
+  { id: "parallel", label: "Parallel", hint: "Up to 3 reviewers at once. Fixes after all reports." },
+  { id: "consensus", label: "Consensus", hint: "Independent reviews, then discussion. Only agreed fixes go into the PR." },
+];
+
+export function strategyFor({ reviewStrategy, reviewStages }) {
+  return (reviewStages?.length > 1 && reviewStrategies.find(item => item.id === reviewStrategy)) || reviewStrategies[0];
+}
+
 export const reviewFocuses = [
   { id: "general", label: "General" },
   { id: "correctness", label: "Correctness" },
@@ -66,7 +76,7 @@ export function loadPipeline(saved) {
   if (!reviewStages.length) reviewStages.push(slot("review", saved?.review, saved?.options?.review));
   return {
     mode: modes.some(mode => mode.id === saved?.mode) ? saved.mode : modes[0].id,
-    reviewStrategy: saved?.reviewStrategy === "parallel" && reviewStages.length > 1 ? "parallel" : "sequential",
+    reviewStrategy: strategyFor({ reviewStrategy: saved?.reviewStrategy, reviewStages }).id,
     implementer: slot("implement", saved?.implement, saved?.options?.implement),
     reviewStages,
     tester: slot("test", saved?.test, saved?.options?.test),
@@ -86,7 +96,7 @@ export function cloneReviewStage(stage, pin = false) {
 
 export function pipelineSettings(team, pin = false) {
   return {
-    mode: team.mode, reviewStrategy: team.reviewStrategy, implement: team.implementer.agent, test: team.tester.agent,
+    mode: team.mode, reviewStrategy: strategyFor(team).id, implement: team.implementer.agent, test: team.tester.agent,
     options: {
       implement: copyOptions("implement", team.implementer, pin),
       test: copyOptions("test", team.tester, pin),
@@ -109,6 +119,7 @@ export function teamRoles(team) {
 }
 
 const astra = { model: "gpt-6.3-astra", effort: "high" };
+const neon = { model: "gemini-4-neon", effort: "high" };
 export const templates = [
   {
     id: "quick", title: "Quick fix", description: "Codex reviews and fixes the code. No separate tester.",
@@ -119,6 +130,18 @@ export const templates = [
     settings: {
       mode: "implement-first", implement: "codex", test: "codex", options: { implement: { codex: astra } },
       reviewStages: [{ agent: "claude", focus: "correctness" }],
+    },
+  },
+  {
+    id: "consensus", title: "PR consensus · Codex + Neon",
+    description: "Codex and Gemini 4 Neon compare findings. Astra applies agreed fixes, Codex tests.",
+    settings: {
+      mode: "review-first", reviewStrategy: "consensus", implement: "codex", test: "codex",
+      options: { implement: { codex: astra } },
+      reviewStages: [
+        { agent: "codex", options: { codex: { ...astra, permission: "read-only" } } },
+        { agent: "agy", options: { agy: { ...neon, permission: "plan" } } },
+      ],
     },
   },
   {

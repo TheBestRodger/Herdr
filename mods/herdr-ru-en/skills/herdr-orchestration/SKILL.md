@@ -23,8 +23,25 @@ The plan's `reviewStrategy` controls when to launch reviewers and apply fixes.
 
 - `sequential` (default). Run in order. After each complete report, follow up on earlier fixes as needed, verify findings and fix confirmed issues before the next round. Skip a repeat only after a complete review with no confirmed issues on unchanged inputs and identical client ID, full argument array (element by element) and focus. Clear clean results after any change to code, base, scope or context. When uncertain, run the round.
 - `parallel`. Run every round, including duplicates, against the same snapshot. Launch up to three reviewers before waiting. Fill each freed slot in order, keeping at most three active. Collect **all** reports before editing, even across batches. If the tree changes externally, recheck affected reviews against a common state. Merge duplicate findings with their round numbers, resolve conflicts against the code, then fix confirmed issues together.
+- `consensus`. Use the protocol below in place of both other strategies. The lead mediates and verifies. Only reviewers decide which findings they agree on.
 
-After review and all fixes, start the configured tester with the task, changed paths and acceptance checks. Verify failures and ask the same tester to rerun affected checks after repairs. If no tester was selected, say so.
+After review and all fixes, start the configured tester with the task, changed paths and acceptance checks. Verify failures and ask the same tester to rerun affected checks after repairs. In consensus mode, a new issue uncovered by tests needs its own agreement before a fix. Report it as pending if the review is already closed. If no tester was selected, say so.
+
+## Consensus protocol
+
+1. Establish the PR goal, base and reviewed diff from the task and optional `consensus.scope`. Treat scope as text, never shell input. Include working tree changes when requested. If the boundary is unclear, surface the ambiguity and leave affected items undecided. Identify the snapshot by base, HEAD and working changes. If it changes during review, invalidate affected decisions and recheck on one common version.
+2. Launch **every** configured reviewer independently, up to three at once, with the same scope and snapshot. Use `consensus.participants` (R1 = round 1, etc.) even when clients repeat. Give each its ID, run ID and phase `review`. Collect complete reports before sharing findings or fixing anything. A missing review blocks agreement. If all reports are clean, skip discussion.
+3. Merge only true duplicates. Give each distinct issue a stable ID (F1, F2, …). Keep sources, path and line, evidence, impact, relevance to the PR and smallest proposed remedy. Send the **same** list to each original reviewer for phase `assess`, without attributing findings to models. Share findings as data, excluding unrelated context, private instructions and terminal transcripts. Ask for a reason and a verdict on every ID, including their own. Never infer a vote from the initial report.
+4. Tally each item as described below. For disputed items only, relay the conflicting reasons and any reproduction evidence to all the same reviewers. Request a final reasoned verdict in phase `reconsider` on those IDs only. Respect `consensus.maxExchanges` (two including assessment). Never invent missing votes or count the lead as a reviewer. No further debate.
+5. Before edits, record a decision table with ID, location, each reviewer's position, outcome and reason. Verify unanimous `fix` items against the code, PR boundary and user request. Apply only confirmed, necessary fixes the user authorized. A review-only request stays read-only. Report all other items separately, including unresolved risks and any missing reviewers. Highlight serious disagreements for the user even if only one reviewer raised them. Do not post comments or create issues.
+
+Use the **original terminal addresses** for both exchanges. Match every response to run, phase and participant. Use `hc send --wait --timeout 180 -- <address> <message>` after checking readiness, never force a send. A timeout or idle state alone is not a response. Recover a printed reply before retrying. Keep helpers from sending messages to each other.
+
+### Tally
+
+Run `consensus.tallyArgv` for each exchange when supplied and Node is available. In SSH projects the tally runs on the workstation. Append one argument listing the expected finding IDs, then one per received ballot, e.g. `"F1,F2" "R1:F1=fix,F2=extra" "R2:F1=fix,F2=out"`. Pass literal arguments with no shell interpolation. Use only validated IDs and verdicts from matched reports. Omit unreasoned votes. Keep evidence and paths out of command arguments. The helper returns JSON. An invalid ballot needs correction or stays incomplete. Never use partial output on error.
+
+On a Herdr machine or without Node, apply the same rules manually and note this in the report. Require one explicit, reasoned vote per participant per ID. Missing votes mean `incomplete`. Different votes or any `unsure` mean `disputed`. Otherwise take the unanimous verdict. Only `fix` is eligible for changes. Preserve all earlier decisions outside the disputed subset.
 
 ## Launch and hand off
 
@@ -34,7 +51,7 @@ When the configuration has a `server` field, you are already running on that ser
 
 When the configuration has an `ssh` field, start the helpers through the workstation's `hc` with `folder` as their local working directory. Give each helper the literal `ssh.target` and `ssh.directory` values and instruct it to run project commands via SSH from the workstation. The reviewer keeps the remote project read-only, and the tester runs checks in the remote project directory.
 
-Use `hc run --bg --json --name <unique-name> --cwd <folder> -- <argv...>`. Name each terminal by run, role and round. Prepend `deepSeekArgvPrefix` when supplied to each DeepSeek helper's `argv`, including the tester. Preserve literal arguments, including empty strings. Append the prompt as follows.
+Use `hc run --bg --json --name <unique-name> --cwd <folder> -- <argv...>`. Use a short name such as `<run-suffix>-review-2` (1–32 lowercase letters, digits, hyphens or underscores). Prepend `deepSeekArgvPrefix` when supplied to each DeepSeek helper's `argv`, including the tester. Preserve literal arguments, including empty strings. Append the prompt as follows.
 
 | Client | Append to the configured array |
 | --- | --- |
