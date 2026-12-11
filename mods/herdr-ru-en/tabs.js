@@ -1,6 +1,7 @@
 // Derived from Herdr App 0.1.18, defaults/mods/tabs/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr } from "./language.js";
+import { editorInfo, requestClose } from "./editor-tabs.js";
 import { deepSeekColor, deepSeekIconPath, isDeepSeek } from "./projects.js";
 import { languageSwitch } from "./switch.js";
 import { div, svg, image } from "gpui-kit";
@@ -30,6 +31,23 @@ function label(tab, lead) {
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
   return (tab.name === prog || !tab.named) && telling ? live : base;
+}
+
+// Show the filename alone unless two open files would have the same label.
+function fileLabels(tabs) {
+  const names = new Map(), counts = new Map();
+  for (const tab of tabs) {
+    const file = editorInfo(tab.id);
+    if (!file) continue;
+    const automatic = tab.name === file.path || !tab.name;
+    const name = automatic ? file.path.split(/[\\/]/).pop() : tab.name;
+    names.set(tab.id, { file, name, automatic });
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  for (const item of names.values()) {
+    if (item.automatic && counts.get(item.name) > 1) item.name = item.file.path;
+  }
+  return names;
 }
 
 export default class Tabs {
@@ -115,11 +133,12 @@ export default class Tabs {
       const first = leads.get(pane.tab);
       if (!first || (!first.program?.agent && pane.program?.agent)) leads.set(pane.tab, pane);
     }
+    const files = fileLabels(shown);
     const item = (c, i) => {
       const lead = leads.get(c.id);
       const program = lead?.program;
-      const deepseek = isDeepSeek({ tab: c, pane: lead });
-      const name = label(c, lead);
+      const { file, name } = files.get(c.id) ?? { name: label(c, lead) };
+      const deepseek = !file && isDeepSeek({ tab: c, pane: lead });
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
@@ -132,12 +151,15 @@ export default class Tabs {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 238, height: 116, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .when(Boolean(file), el => el.tooltip(file.path).accessibility_label(file.path)
+          .child(svg("mods/workspace-chrome/file-text.svg").size(14).flex_none().text_color(c.active ? t.accent : t.muted)))
         .when(deepseek, el => el.child(svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)))
-        .when(!deepseek && Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
+        .when(!file && !deepseek && Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
+        .when(Boolean(file?.dirty), el => el.child(div().size(6).flex_none().rounded(3).bg(t.blocked)))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
+        .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); requestClose("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
@@ -175,6 +197,6 @@ export default class Tabs {
       .child(languageSwitch(t))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
-        .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
+        .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => requestClose("window.close"))));
   }
 }

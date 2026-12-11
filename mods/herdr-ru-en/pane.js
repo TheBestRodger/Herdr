@@ -1,6 +1,7 @@
 // Derived from Herdr App 0.1.18, defaults/mods/pane/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr } from "./language.js";
+import { editorInfo, requestClose } from "./editor-tabs.js";
 import { deepSeekColor, deepSeekIconPath, isDeepSeek } from "./projects.js";
 import { copyTerminalSelection, focusAndPaste, openCopyView, terminalSelection } from "./terminal-copy.js";
 // A pane's header, for layouts that frame their panes:
@@ -72,7 +73,8 @@ export default class Pane {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
         cx.stop_propagation();
-        run(command, args);
+        if (command === "pane.close") requestClose(command, args);
+        else run(command, args);
       })
       .child(svg(`mods/pane/${iconName}.svg`).size(14));
   }
@@ -154,14 +156,15 @@ export default class Pane {
     const p = this.me();
     if (!p) return div();
     const tab = spaces().flatMap(s => s.tabs).find(t => t.id === p.tab);
-    const deepseek = isDeepSeek({ tab, pane: p });
-    const name = p.name || (deepseek ? "DeepSeek" : null) || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || tr("shell");
+    const file = editorInfo(p.tab)?.pane === p.pane;
+    const deepseek = !file && isDeepSeek({ tab, pane: p });
+    const name = p.name || (file ? tr("File editor") : null) || (deepseek ? "DeepSeek" : null) || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || tr("shell");
     const pic = deepseek
       ? svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)
       : icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
-    const hasTerminal = Boolean(p.terminal);
+    const hasTerminal = !file && Boolean(p.terminal);
     const hasSelection = hasTerminal && Boolean(terminalSelection(p.terminal));
     const bottom = paneFrame(layout())?.header?.position === "bottom";
     return h_flex()

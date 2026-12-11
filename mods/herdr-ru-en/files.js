@@ -10,6 +10,8 @@ import { pathBatches, projectExec as exec, projectRead as readTextFile, sshHost 
 import { listDirectories } from "./directory-list.js";
 import { FileSearch, FindInFile, searchRequestKey } from "./file-search.js";
 import { locateHit, readSearchExcerpt } from "./project-search.js";
+import { documentRevision, openEditor } from "./editor-tabs.js";
+import { sourceOptions } from "./source-view.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -57,7 +59,6 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
 }
 
 const key = () => JSON.stringify(location());
-const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000, PREVIEW_LIMIT = 400000;
 const findAction = "herdr_find_in_file";
 const nextMatch = "herdr_find_next", previousMatch = "herdr_find_previous";
@@ -65,6 +66,17 @@ let findKeysBound = false;
 
 // Local watches return absolute paths. Keep original spellings for display and exec.
 const pathKey = (path, windows) => windows ? path.replace(/\\/g, "/").toLowerCase() : path;
+
+function editorRange(code, truncated) {
+  const selection = code.selected_range();
+  if (!selection || (!selection.start && !selection.end)) return null;
+  // The editable buffer uses LF and no BOM. Do not count the preview's “\n…” suffix.
+  const text = code.value();
+  const offset = index => text.slice(0, truncated ? Math.min(PREVIEW_LIMIT, index) : index)
+    .replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").length;
+  const start = offset(selection.start), end = selection.end === selection.start ? start : offset(selection.end);
+  return start || end ? { start, end } : null;
+}
 
 export default class Files {
   init(_props, cx) {
@@ -353,7 +365,7 @@ export default class Files {
     return true;
   }
 
-  show(path, cx, hit = null) {
+  show(path, cx, hit = null, refreshing = false) {
     this.closeFind();
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
     this.hit = hit;
@@ -362,6 +374,7 @@ export default class Files {
     this.previewNote = null;
     const request = this.previewRequest = {};
     if (!path || !cx) return;
+    this.previewRevision = documentRevision(location(), path);
     const context = this.context, root = this.root, on = this.on;
     const current = () => this.previewRequest === request && this.current(context);
     cx.spawn(async cx => {
@@ -377,34 +390,53 @@ export default class Files {
         if (!current()) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
-        const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
         this.excerptLine = excerpt ? hit.line : null;
         this.fullText = !hit && text.length > PREVIEW_LIMIT ? text : null;
-        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true, line_numbers: !excerpt,
+        this.code = EditorState.new({ ...sourceOptions(path, theme()), readonly: true, line_numbers: !excerpt,
           value: this.fullText ? text.slice(0, PREVIEW_LIMIT) + "\n…" : text,
-          syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        });
         if (hit && !this.selectHit(hit)) this.previewNote = "The file has changed. Run the search again.";
-        if (hit || this.focus.is_focused()) this.code.focus();
+        if (!refreshing && (hit || this.focus.is_focused())) this.code.focus();
       } catch { if (current()) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { if (current()) cx.notify(); }
     });
   }
 
-  rows(prefix, depth, out, t) {
+  editorButton(path, t, label, preview = false) {
+    const context = this.context;
+    return h_flex().id(preview ? "files-edit" : "open-file-" + path)
+      .h(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+      .tooltip(label).accessibility_label(label)
+      .on_click((_e, cx) => {
+        if (!preview) cx.stop_propagation();
+        if (!this.current(context)) return;
+        if (preview && (this.file !== path || !this.code || this.excerptLine)) return;
+        openEditor(location(), path, preview ? editorRange(this.code, this.fullText !== null) : null);
+      })
+      .when(!preview, el => el.w(24).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.accent)))
+      .when(preview, el => el.px(7).gap(4).bg(t.hover).text_color(t.accent).hover(s => s.text_color(t.foreground))
+        .child(div().text_size(12).font_medium().child(tr(this.on ? "Open" : "Edit"))))
+      .child("↗");
+  }
+
+  rows(prefix, depth, out, t, openLabel) {
     if (out.length >= TOTAL || depth > 40) return out;
+    const context = this.context;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[pathKey(`${this.root}/${path}`, this.context.windows)];
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
+          if (!this.current(context)) return;
           if (entry.dir) this.toggle(path, cx);
           else { this.focus.focus(); this.show(path, cx); }
         })
         .child(entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t);
+        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)))
+        .when(!entry.dir, el => el.child(this.editorButton(path, t, openLabel))));
+      if (entry.dir && open) this.rows(path, depth + 1, out, t, openLabel);
     }
     return out;
   }
@@ -412,6 +444,9 @@ export default class Files {
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
+    if (this.file && this.previewRevision !== documentRevision(location(), this.file)) {
+      this.show(this.file, cx, this.hit, true);
+    }
     const context = this.context;
     if (!this.openingSearch && shared(searchRequestKey) === context.key) {
       this.openingSearch = true;
@@ -428,6 +463,7 @@ export default class Files {
     const bare = props()?.bare === true;
     const error = this.error || this.folderErrors.values().next().value;
     const searchLabel = this.file ? tr("Find in file") + " (Ctrl+F)" : tr("Search in files");
+    const openLabel = tr("Open in editor");
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .track_focus(this.focus)
       .when(Boolean(this.code), el => el.key_context(this.find ? "HerdrFilePreview HerdrFileFind" : "HerdrFilePreview").on_action(findAction, (_e, cx) => {
@@ -444,7 +480,7 @@ export default class Files {
         cx.stop_propagation();
       }))
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
-      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(this.file ? 6 : 8).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file) || this.search.active, el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted)
@@ -455,14 +491,18 @@ export default class Files {
             else if (this.file) { this.show(null); cx.notify(); }
             else this.search.leave(cx);
           }).child("←")))
-        .child((bare ? div().font_medium() : div().font_semibold()).child(tr(this.search.active ? "Search" : "Files")))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim)
-          .child(this.file ? this.file + (this.hit ? ":" + this.hit.line : "") : this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(!this.file, el => el
+          .child((bare ? div().font_medium() : div().font_semibold()).child(tr(this.search.active ? "Search" : "Files")))
+          .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim)
+            .child(this.root?.split(/[\\/]/).pop() ?? "")))
+        .when(Boolean(this.file), el => el.child(div().id("files-path").flex_1().min_w(0).truncate().font_medium()
+          .tooltip(this.file).child(this.file.split("/").pop() + (this.hit ? ":" + this.hit.line : ""))))
         .when(this.file ? Boolean(this.code) : this.root && !this.search.active, el => el.child(
           div().id(this.file ? "files-find" : "files-search").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
             .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
             .tooltip(searchLabel).accessibility_label(searchLabel)
             .on_click((_e, cx) => this.file ? this.openFind(cx) : this.search.open(cx)).child(svg("mods/workspace-chrome/search.svg").size(15))))
+        .when(Boolean(this.code) && !this.excerptLine, el => el.child(this.editorButton(this.file, t, openLabel, true)))
         .when(Boolean(this.root) && !this.file, el => el.child(
           div().id("files-refresh").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
             .text_size(13).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -476,7 +516,7 @@ export default class Files {
         )))
       .when(!this.file && this.search.active, el => el.child(this.search.render(t)))
       .when(Boolean(this.find), el => el.child(this.find.render(t)))
-      .when(!this.file && !this.search.active, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+      .when(!this.file && !this.search.active, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t, openLabel))
         .when(Boolean(error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(error || tr(this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limitedFolders.size > 0, el => el.child(div().p(8).text_size(11).text_color(t.dim).child(tr("File list limited to 500 entries per folder and 5,000 total"))))))
       .when(Boolean(this.previewNote), el => el.child(div().px(10).py(4).text_size(12).text_color(t.blocked).child(tr(this.previewNote))))

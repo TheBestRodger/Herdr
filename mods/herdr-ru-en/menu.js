@@ -1,6 +1,7 @@
 // Derived from Herdr App 0.1.18, defaults/mods/menu/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr, language } from "./language.js";
+import { requestClose } from "./editor-tabs.js";
 import { sshProject, terminalTabOptions } from "./projects.js";
 import {
   copyTerminalSelection,
@@ -270,6 +271,7 @@ export default class Menu {
     }
     closeOverlay(overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
+    else if (["tab.close", "pane.close", "space.close"].includes(it[1])) requestClose(it[1], it[2]);
     else run(it[1], it[2]);
   }
 

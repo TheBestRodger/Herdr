@@ -46,7 +46,8 @@ export async function readTextFile(path, { on } = {}) {
   }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
-export async function writeTextFile(path, text, _expected) {
+export async function writeTextFile(path, text, expected) {
+  if (await readTextFile(path) !== expected) throw Error("Stale file snapshot");
   await writeFile(path, text, "utf8");
   return null;
 }
@@ -142,7 +143,7 @@ export const InputState = { new({ value = "" } = {}) {
     value: () => value, set_value: next => { value = next; },
     selected_range: () => range, set_selected_range: next => { range = next; },
     on: (event, fn) => handlers.set(event, fn), emit: (event, cx) => handlers.get(event)?.({}, cx),
-    focus: noOp, release: noOp,
+    set_soft_wrap: noOp, focus: noOp, release: noOp,
   };
 } };
 export { InputState as EditorState };

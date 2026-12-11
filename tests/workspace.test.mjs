@@ -11,6 +11,10 @@ import "./transport.test.mjs";
 import "./protocol.test.mjs";
 import "./run-view.test.mjs";
 import "./pipeline.test.mjs";
+import "./files-layout.test.mjs";
+import "./file-document.test.mjs";
+import "./files-open.test.mjs";
+import "./file-editor.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
