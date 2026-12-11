@@ -24,7 +24,7 @@
     {
       "title": "Orchestration / Оркестрация",
       "command": "herdr-ru-en.orchestration",
-      "words": "agents team review test implement агенты команда ревью тесты"
+      "words": "agents team review test implement pipelines parallel models агенты команда ревью тесты пайплайны параллельно модели"
     },
     {
       "title": "Copy terminal text / Текст терминала для копирования",

@@ -11,6 +11,7 @@ import {
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { openOrchestration } from "./orchestration.js";
+import { withCodexModels } from "./codex-models.js";
 import { openCopyView } from "./terminal-copy.js";
 import {
   CONFIGURABLE_AGENTS,
@@ -24,8 +25,8 @@ function openOptions(agentId) {
   openOverlay({
     mod: "herdr-ru-en",
     kind: "popup",
-    width: 360,
-    height: 430,
+    width: 400,
+    height: 500,
     props: { part: "agentOptions", agent: agentId },
   });
 }
@@ -151,6 +152,10 @@ export default class Launchers {
   }
 
   render() {
+    return withCodexModels(() => this.toolbar());
+  }
+
+  toolbar() {
     rememberSshSpaces();
     const t = theme();
     const space = activeSpace();

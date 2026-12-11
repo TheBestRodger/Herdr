@@ -92,8 +92,14 @@ export function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
   // Carry the arguments through Herdr's interactive PowerShell as a single safe token.
   const bytes = encodeURIComponent(JSON.stringify({ command, args }))
     .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-  return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
+  const launch = ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
     appHome() + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchData", btoa(bytes)];
+  // If writing the launch file failed, do not open a tab with an unusable
+  // Base64 command. Reserve space for the resolved executable and quoting.
+  if (launch.join(" ").length > 32_000) {
+    throw new Error(tr("The initial message is too long to launch without a temporary file."));
+  }
+  return launch;
 }
 
 export async function prepareAgentLaunchArgs(id, argv, prompt, { local = true, receipt } = {}) {

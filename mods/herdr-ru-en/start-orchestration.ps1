@@ -48,32 +48,43 @@ function Quote-Win32Arg([string]$Value) {
 
 $command = Resolve-NativeCommand $launch.command
 $rawArgs = @($launch.args | ForEach-Object { [string]$_ })
-
-if ($command -match '\.(exe|com)$') {
-    $psi = [Diagnostics.ProcessStartInfo]::new($command)
-    $psi.UseShellExecute = $false
-    $psi.WorkingDirectory = (Get-Location).ProviderPath
-    $psi.Arguments = ($rawArgs | ForEach-Object { Quote-Win32Arg $_ }) -join ' '
-    $proc = [Diagnostics.Process]::Start($psi)
-    $proc.WaitForExit()
-    exit $proc.ExitCode
+$native = $command -match '\.(exe|com)$'
+# Batch clients reparse Markdown as shell syntax. Native clients also need a
+# file when the quoted command cannot fit in CreateProcess's UTF-16 buffer.
+$useFile = $command -match '\.(cmd|bat)$' -or $rawArgs[-1] -match '\x00' -or $rawArgs[-1].Length -ge 32767
+if ($native -and -not $useFile) {
+    $arguments = ($rawArgs | ForEach-Object { Quote-Win32Arg $_ }) -join ' '
+    # Include the quotes around the executable, separating space and final NUL.
+    $useFile = ($command.Length + $arguments.Length + 4) -gt 32767
 }
 
-if ($command -match '\.(cmd|bat)$') {
-    # Batch launchers reparse their arguments as cmd.exe syntax. Keep Markdown out of that command line.
-    $promptName = 'herdr-prompt-' + [Guid]::NewGuid().ToString('N') + '.txt'
-    $promptFile = Join-Path ([IO.Path]::GetTempPath()) $promptName
-    try {
+$promptFile = $null
+try {
+    if ($useFile) {
+        $promptName = 'herdr-prompt-' + [Guid]::NewGuid().ToString('N') + '.txt'
+        $promptFile = Join-Path ([IO.Path]::GetTempPath()) $promptName
         [IO.File]::WriteAllText($promptFile, $rawArgs[-1], [Text.UTF8Encoding]::new($false))
         $env:HERDR_INITIAL_PROMPT_FILE = $promptFile
-        $rawArgs[-1] = "Read $promptName in the user temp directory as your complete initial message. The absolute path is in HERDR_INITIAL_PROMPT_FILE."
-        & $command @rawArgs
-        exit $LASTEXITCODE
+        if ($native) {
+            $rawArgs[-1] = "Read this UTF-8 file as your complete initial message. Its literal path is $promptFile"
+            $arguments = ($rawArgs | ForEach-Object { Quote-Win32Arg $_ }) -join ' '
+        }
+        else {
+            $rawArgs[-1] = "Read $promptName in the user temp directory as your complete initial message. The absolute path is in HERDR_INITIAL_PROMPT_FILE."
+        }
     }
-    finally {
-        if ([IO.File]::Exists($promptFile)) { [IO.File]::Delete($promptFile) }
+    if ($native) {
+        $psi = [Diagnostics.ProcessStartInfo]::new($command)
+        $psi.UseShellExecute = $false
+        $psi.WorkingDirectory = (Get-Location).ProviderPath
+        $psi.Arguments = $arguments
+        $proc = [Diagnostics.Process]::Start($psi)
+        $proc.WaitForExit()
+        exit $proc.ExitCode
     }
+    & $command @rawArgs
+    exit $LASTEXITCODE
 }
-
-& $command @rawArgs
-exit $LASTEXITCODE
+finally {
+    if ($promptFile -and [IO.File]::Exists($promptFile)) { [IO.File]::Delete($promptFile) }
+}

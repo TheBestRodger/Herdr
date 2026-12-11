@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { Button, div, exec, host, renderButtons, renderHandlers, taskContext, v_virtual_list } from "./host.mjs";
+import "./models.test.mjs";
+import "./launcher.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
@@ -13,6 +15,7 @@ const { selectLanguage } = await import("../mods/herdr-ru-en/language.js");
 const { default: Tabs } = await import("../mods/herdr-ru-en/tabs.js");
 const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
 const { default: Orchestration, MAX_REVIEW_ROUNDS } = await import("../mods/herdr-ru-en/orchestration.js");
+const { savedPipelines, teamRoles, pipelineSettings } = await import("../mods/herdr-ru-en/pipelines.js");
 const { default: AgentOptionsPopup, agentEffortsForModel, buildAgentArgs } = await import("../mods/herdr-ru-en/agent-options.js");
 const { default: ContextPanel } = await import("../mods/herdr-ru-en/context-panel.js");
 const { bundledFile, contextHistory, contextProject, discoverFiles, fileKey, selectFile, selectedFiles, terminalReceipt } =
@@ -890,6 +893,169 @@ test("duplicate button IDs fail within a render and can be reused on the next re
   assert.ok(renderButtons({ render: button }).has("round"));
 });
 
+test("parallel review template sends a frozen, reordered plan with per-round focus and matching history", async t => {
+  const folder = project(t), cx = taskContext(), form = new Orchestration();
+  host.appHomeDir = folder;
+  const skills = join("mods", "herdr-ru-en", "skills");
+  cpSync(join(process.cwd(), skills), join(folder, skills), { recursive: true });
+  form.init({ folder, space: "s1" });
+  form.task.set_value("Проверить изменения");
+  const click = id => clickOrchestration(form, cx, id);
+  click("orch-pipelines");
+  assert.equal(renderButtons(form).has("run-orchestration"), false);
+  form.launch(cx);
+  assert.equal(form.launching, undefined);
+  click("pipeline-parallel");
+  assert.equal(form.reviewStrategy, "parallel");
+  assert.equal(form.task.value(), "Проверить изменения");
+  click("orch-toggle-review-2");
+  click("orch-review-2-claude-model-sonnet");
+  click("orch-up-review-2");
+  assert.equal(form.expandedRole, form.reviewStages[0]);
+  assert.equal(renderButtons(form).has("orch-up-review-1"), false);
+  click("orch-toggle-review-3");
+  click("orch-focus-review-3-tests");
+  click("orch-review-3-codex-model-gpt-6.3-astra");
+  click("orch-review-3-codex-effort-persistent");
+  click("run-orchestration");
+  assert.equal(renderButtons(form).has("orch-pipelines"), false);
+  form.launch(cx);
+  await cx.drain();
+  assert.equal(form.error, "");
+  assert.equal(host.commands.filter(event => event.command === "tab.new").length, 1);
+  const { plan } = latestOrchestrationLaunch();
+  assert.equal(plan.reviewStrategy, "parallel");
+  assert.equal(plan.task, "Проверить изменения");
+  assert.ok(launchedAgent().args.includes("gpt-6.3-astra"));
+  const reviewers = [plan.reviewer, ...plan.additionalReviewers];
+  assert.deepEqual(reviewers.map(row => [row.round, row.id, row.focus]),
+    [[1, "claude", "security"], [2, "agy", "correctness"], [3, "codex", "tests"]]);
+  assert.ok(reviewers[0].argv.includes("sonnet"));
+  assert.ok(reviewers[2].argv.includes('model_reasoning_effort="persistent"'));
+  assert.ok(reviewers[2].argv.includes("read-only"));
+  const [history] = contextHistory({ folder }, "codex", { receipt: { id: plan.contextRun, role: "review-3" } });
+  assert.deepEqual([history.round, history.focus, history.model, history.effort], [3, "tests", "gpt-6.3-astra", "persistent"]);
+});
+
+test("saved pipelines pin inherited models and exclude the task, context and inactive permissions", t => {
+  const folder = project(t), cx = taskContext(), form = new Orchestration();
+  const optionsKey = "herdr-customs.ru-en.agent-options";
+  host.prefs.set(optionsKey, { codex: { model: "gpt-6.2-sol", effort: "high", permission: "full" } });
+  form.init({ folder, space: "s1" });
+  const click = id => clickOrchestration(form, cx, id);
+  form.task.set_value("PRIVATE");
+  selectFile({ folder }, "codex", { source: "project", path: "PRIVATE/AGENTS.md" }, true);
+  click("review-1-codex");
+  click("orch-toggle-review-1");
+  click("orch-review-1-codex-permission-full");
+  click("review-1-claude");
+  click("orch-focus-review-1-performance");
+  click("test-");
+  click("orch-pipelines");
+  for (const invalid of ["  ", "x".repeat(61)]) {
+    form.library.name.set_value(invalid);
+    click("pipeline-save");
+    assert.deepEqual(savedPipelines(), []);
+  }
+  form.library.name.set_value("  Для UI  ");
+  form.library.name.emit("submit", cx);
+  const [entry] = savedPipelines();
+  assert.equal(entry.name, "Для UI");
+  assert.doesNotMatch(JSON.stringify(entry), /PRIVATE|full/);
+  assert.deepEqual(entry.settings.options.implement.codex, { model: "gpt-6.2-sol", effort: "high", permission: "workspace" });
+  assert.deepEqual(entry.settings.options.test, {});
+  click("pipeline-feature");
+  form.close();
+  host.prefs.set(optionsKey, { codex: { model: "gpt-6.3-astra" } });
+  const other = new Orchestration();
+  other.init({ folder: "/other", machine: "remote" });
+  clickOrchestration(other, cx, "orch-pipelines");
+  clickOrchestration(other, cx, "pipeline-saved-0");
+  assert.equal(other.task.value(), "");
+  assert.deepEqual(selectedFiles(other.project, "codex"), []);
+  assert.deepEqual(teamRoles(other).map(row => row.options.model), ["gpt-6.2-sol", "default"]);
+  assert.equal(other.reviewStages[0].focus, "performance");
+  assert.equal(other.tester.agent, "");
+  clickOrchestration(other, cx, "review-1-codex");
+  assert.equal(teamRoles(other)[1].options.permission, "read-only");
+  assert.equal(entry.settings.reviewStages[0].agent, "claude");
+  other.close();
+});
+
+test("pipeline selection can be undone and replacement and deletion each require confirmation", t => {
+  const folder = project(t), cx = taskContext(), form = new Orchestration();
+  form.init({ folder });
+  const click = id => clickOrchestration(form, cx, id);
+  click("review-rounds-2");
+  click("orch-parallel");
+  const original = pipelineSettings(form);
+  click("orch-pipelines");
+  form.library.name.set_value("CI");
+  click("pipeline-save");
+  click("pipeline-quick");
+  assert.equal(form.tester.agent, "");
+  click("orch-pipelines");
+  click("pipeline-undo");
+  assert.deepEqual(pipelineSettings(form), original);
+  click("orch-remove-review-1");
+  assert.equal(form.reviewStrategy, "sequential");
+  click("orch-pipelines");
+  form.library.name.set_value("CI");
+  click("pipeline-save");
+  assert.equal(savedPipelines()[0].settings.reviewStages.length, 2);
+  click("pipeline-save");
+  assert.equal(savedPipelines().length, 1);
+  assert.equal(savedPipelines()[0].settings.reviewStages.length, 1);
+  click("pipeline-remove-0");
+  assert.equal(savedPipelines().length, 1);
+  click("pipeline-remove-0");
+  assert.deepEqual(savedPipelines(), []);
+  click("pipeline-back");
+  assert.equal(host.commands.length, 0);
+  form.close();
+});
+
+test("the plan checks the CLI on the correct host without dispatching a task and recovers after lookup failure", async t => {
+  const folder = project(t), cx = taskContext(), calls = [];
+  t.mock.method(host, "knownAgents", async ({ on }) => {
+    calls.push(on);
+    if (calls.length === 1) throw Error("offline");
+    return [{ key: "antigravity", installed: true }, { key: "codex", installed: false }];
+  });
+  for (const location of [{ target: "dev@build" }, { machine: "build" }]) {
+    const form = new Orchestration();
+    form.init({ folder, ...location });
+    form.task.set_value("Private draft");
+    const click = id => clickOrchestration(form, cx, id);
+    click("orch-plan");
+    assert.equal(form.checkingAgents, true);
+    await cx.drain();
+    assert.equal(form.checkingAgents, false);
+    assert.equal(Boolean(form.programs), Boolean(location.machine));
+    assert.doesNotThrow(() => renderButtons(form));
+    click("orch-plan");
+    assert.ok(renderButtons(form).has("orch-pipelines"));
+    assert.equal(form.task.value(), "Private draft");
+    form.close();
+  }
+  assert.deepEqual(calls, [null, "build"]);
+  assert.equal(host.commands.length, 0);
+});
+
+test("a full team reads the model catalog once per render and drops unsupported focus and strategy", t => {
+  const folder = project(t), form = new Orchestration();
+  host.prefs.set("herdr-customs.ru-en.orchestration", {
+    reviewStrategy: "malformed", reviewStages: Array.from({ length: 10 }, () => ({ agent: "codex", focus: "constructor" })),
+  });
+  form.init({ folder });
+  assert.equal(form.reviewStrategy, "sequential");
+  assert.ok(teamRoles(form).filter(row => row.round).every(row => row.focus === "general"));
+  const get = t.mock.method(host.prefs, "get");
+  renderButtons(form);
+  assert.equal(get.mock.calls.filter(call => call.arguments[0] === "herdr-customs.ru-en.codex-models").length, 1);
+  form.close();
+});
+
 test("saved review stages recover from empty, malformed and oversized lists", t => {
   const folder = project(t);
   const agents = ["agy", "claude", "codex"];
@@ -1227,6 +1393,9 @@ if (process.platform === "win32") {
     const parsed = JSON.parse(readFileSync(keysPath, "utf8"));
     assert.equal(parsed.terminal["ctrl-shift-y"], "herdr-ru-en.copy-view");
     assert.equal(parsed["layout:herdr-ru-en"]["ctrl-alt-f"], "herdr-ru-en.search-files");
+    for (const key of ["ctrl-alt-o", "ctrl-alt-щ"]) {
+      assert.equal(parsed["layout:herdr-ru-en"][key], "herdr-ru-en.orchestration");
+    }
     assert.equal(parsed.terminal["ctrl-shift-f"], "terminal.search");
   });
 }

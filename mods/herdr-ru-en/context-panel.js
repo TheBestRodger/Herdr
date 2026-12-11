@@ -6,6 +6,7 @@ import {
   instructionFile, projectFileAtPath, projectKey, readContextFile, recordContext, resolveContext, selectFile, selectedFiles, terminalReceipt,
 } from "./context-files.js";
 import { tr } from "./language.js";
+import { reviewFocuses } from "./pipelines.js";
 import { activeSpace, agentPresets, isDeepSeek, sshProjectInstructions } from "./projects.js";
 
 const sources = { project: "Project files", herdr: "Herdr skills", user: "Personal files" };
@@ -238,6 +239,10 @@ export default class ContextPanel {
         const label = ["Implementer", "Reviewer", "Tester"].includes(row.role) ? tr("Team configuration") + " · " : "";
         body.child(div().pt(4).font_medium().child(label + tr(row.role) + (row.round ? " " + row.round : "") +
           (row.address ? " · " + row.address : "")));
+        const focus = reviewFocuses.find(item => item.id === row.focus);
+        const details = [row.model !== "default" && row.model, row.effort !== "default" && row.effort,
+          focus && tr(focus.label)].filter(Boolean);
+        if (details.length) body.child(hint(details.join(" · ")));
         for (const file of row.files) body.child(hint(file.path));
         if (!row.files.length) body.child(hint(tr("No extra files selected.")));
       }

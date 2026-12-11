@@ -1,5 +1,7 @@
 {
   "layout:herdr-ru-en": {
+    "ctrl-alt-o": "herdr-ru-en.orchestration",
+    "ctrl-alt-щ": "herdr-ru-en.orchestration",
     "ctrl-shift-f": "herdr-ru-en.search-files",
     "ctrl-shift-а": "herdr-ru-en.search-files",
     "ctrl-alt-f": "herdr-ru-en.search-files",

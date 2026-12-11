@@ -6,6 +6,9 @@ import { activeSpace, sshProject } from "./projects.js";
 import { startAgent } from "./launchers.js";
 import { contextProject, selectedFiles } from "./context-files.js";
 import { openContextDialog } from "./context-panel.js";
+import { codexModels, loadCodexModels, withCodexModels } from "./codex-models.js";
+
+export { loadCodexModels };
 
 const OPTIONS_KEY = "herdr-customs.ru-en.agent-options";
 
@@ -65,16 +68,7 @@ export const AGENT_SCHEMAS = {
   },
   codex: {
     name: "Codex",
-    models: [
-      { id: "default", label: "Default" },
-      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
-      { id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
-      { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
-      { id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
-      { id: "gpt-6-astra", label: "GPT-6 Astra" },
-      { id: "gpt-6-sol", label: "GPT-6 Sol" },
-      { id: "gpt-6-luna", label: "GPT-6 Luna", supportsUltra: false },
-    ],
+    get models() { return codexModels(); },
     efforts: [
       { id: "default", label: "Default" },
       { id: "low", label: "Low" },
@@ -83,6 +77,7 @@ export const AGENT_SCHEMAS = {
       { id: "xhigh", label: "XHigh" },
       { id: "max", label: "Max" },
       { id: "ultra", label: "Ultra" },
+      { id: "persistent", label: "Persistent" },
     ],
     permissions: [
       { id: "default", label: "Standard" },
@@ -123,11 +118,11 @@ export function agentEffortsForModel(agentId, modelId) {
   const schema = AGENT_SCHEMAS[agentId];
   if (!schema) return [];
   const { models, efforts } = schema;
-  const model = models.find(item => item.id === modelId);
+  const model = models.find(item => item.id === modelId) ?? models[0];
   if (Array.isArray(model?.efforts)) {
     return efforts.filter(item => item.id === "default" || model.efforts.includes(item.id));
   }
-  return model?.supportsUltra === false ? efforts.filter(item => item.id !== "ultra") : efforts;
+  return efforts;
 }
 
 export function defaultAgentOptions(agentId) {
@@ -291,6 +286,10 @@ export default class AgentOptionsPopup {
   }
 
   render() {
+    return withCodexModels(() => this.optionsView());
+  }
+
+  optionsView() {
     const t = theme();
     const schema = AGENT_SCHEMAS[this.agentId];
     const opts = getAgentOptions(this.agentId);
@@ -324,8 +323,11 @@ export default class AgentOptionsPopup {
         .child(tr(label));
     };
 
-    const section = (title, items, field) => v_flex().gap(6)
-      .child(div().text_size(11).font_medium().text_color(t.muted).child(tr(title)))
+    const section = (title, items, field) => v_flex().flex_none().gap(6)
+      .child(h_flex().items_center().justify_between()
+        .child(div().text_size(11).font_medium().text_color(t.muted).child(tr(title)))
+        .when(field === "model" && this.agentId === "codex" && !activeSpace()?.machine,
+          row => row.child(chip("opt-codex-load", "Load CLI models", false, false, (_e, cx) => loadCodexModels(cx)))))
       .child(h_flex().flex_wrap().gap(5)
         .children(items.map(item =>
           chip(
@@ -364,7 +366,7 @@ export default class AgentOptionsPopup {
           .text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => this.dismiss()).child("×")))
       // Body
-      .child(v_flex().id("agent-options-body").flex_1().min_h(0).overflow_y_scroll().p(12).gap(14)
+      .child(v_flex().id("agent-options-body").flex_1().min_h(0).overflow_y_scrollbar().mode("always").p(12).gap(14)
         .child(section("Model", schema.models, "model"))
         .child(section("Reasoning effort", agentEffortsForModel(this.agentId, opts.model), "effort"))
         .child(section("Permissions", schema.permissions, "permission"))

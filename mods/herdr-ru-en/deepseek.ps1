@@ -74,30 +74,14 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($Effort)) { $cliArgs += @('--effort', $Effort) }
     if ($SkipPermissions) { $cliArgs += '--dangerously-skip-permissions' }
     elseif (-not [string]::IsNullOrWhiteSpace($PermissionMode)) { $cliArgs += @('--permission-mode', $PermissionMode) }
-    if ($InitialPrompt) {
-        $cliArgs += @('--', $InitialPrompt)
-        if ($client -match '\.(cmd|bat)$') {
-            $payload = ConvertTo-Json -Compress -InputObject @{ command = $client; args = $cliArgs }
-            $data = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
-            & (Join-Path $PSScriptRoot 'start-orchestration.ps1') -LaunchData $data
-            exit $LASTEXITCODE
-        }
-    }
     Write-Host (Message "Открываю DeepSeek ($Model)…" "Opening DeepSeek ($Model)…")
-    if ($client -match '\.(exe|com)$') {
-        $quoted = @($cliArgs | ForEach-Object {
-            $s = [string]$_
-            if ($s.Length -eq 0) { '""' }
-            elseif ($s -notmatch '[\s"]') { $s }
-            else { '"' + (($s -replace '(\\*)"', '$1$1\"') -replace '(\\*)$', '$1$1') + '"' }
-        }) -join ' '
-        $psi = [Diagnostics.ProcessStartInfo]::new($client)
-        $psi.UseShellExecute = $false
-        $psi.WorkingDirectory = (Get-Location).ProviderPath
-        $psi.Arguments = $quoted
-        $proc = [Diagnostics.Process]::Start($psi)
-        $proc.WaitForExit()
-        exit $proc.ExitCode
+    if ($InitialPrompt) {
+        # Recheck the final client command after adding the settings path and flags.
+        $cliArgs += @('--', $InitialPrompt)
+        $payload = ConvertTo-Json -Compress -InputObject @{ command = $client; args = $cliArgs }
+        $data = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
+        & (Join-Path $PSScriptRoot 'start-orchestration.ps1') -LaunchData $data
+        exit $LASTEXITCODE
     }
     & $client @cliArgs
     exit $LASTEXITCODE

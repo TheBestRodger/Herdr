@@ -25,6 +25,8 @@
 
 Для Codex нужен Codex CLI, для AGY — Google Antigravity CLI. Кнопка **Claude** открывает установленный Claude Code с его обычным входом. Кнопка **DeepSeek** запускает тот же клиент через официальный API DeepSeek с моделью Flash. [Инструкция DeepSeek](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/)
 
+Стрелка рядом с кнопкой агента открывает выбор модели, глубины рассуждений и прав. В **Codex** доступна **GPT-6.3 Astra** с уровнем **Длительная** (`persistent`). Кнопка **Модели из CLI** читает локальный файл `~/.codex/models_cache.json` и добавляет видимые модели GPT с поддерживаемыми уровнями рассуждений. Выбор сохраняется и для ролей оркестрации. Загрузка доступна в локальных и SSH-проектах. Доступность модели на машине Herdr зависит от её клиента и учётной записи.
+
 При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. **Shift + щелчок по DeepSeek** позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
 На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. В пространстве из раздела **Машины Herdr** кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
@@ -49,14 +51,30 @@
 
 ## Оркестрация агентов
 
-1. Откройте локальную папку или папку через **Проекты → Сервер**. Выберите **+ → Оркестрация**. В широком окне эта кнопка также видна в строке **Добавить агента**.
-2. Для уже написанного кода выберите **Ревью → исправление → тесты**, для новой задачи — **Реализация → ревью → тесты**. Назначьте исполнителя и при необходимости тестировщика.
-3. В строке **Раунды ревью** выберите число от 1 до 10. По умолчанию раунд один. Каждый добавленный раунд получает настройки предыдущего. Для любого раунда можно отдельно выбрать ревьюера и модель. Кнопка **×** убирает выбранный раунд и сохраняет порядок остальных.
-4. Опишите, какие изменения проверить или сделать, какие файлы входят в задачу и как проверить результат. Нажмите **Запустить команду**.
+1. Откройте локальный или серверный проект и нажмите **Ctrl+Alt+O** (в русской раскладке **Ctrl+Alt+Щ**) или **+ → Оркестрация**.
+2. Откройте **Пайплайны** и выберите шаблон. Можно собрать команду вручную. Для готового кода начните с ревью, для новой задачи — с реализации.
+3. В строке **Раунды ревью** выберите от 1 до 10 проверок. Каждый новый раунд копирует предыдущий. Нажмите строку с моделью, чтобы настроить параметры и фокус ревью. Кнопки **↑** и **↓** меняют порядок, **×** удаляет раунд.
+4. Откройте **План запуска**, чтобы сверить модели, права и файлы контекста. Herdr проверит наличие CLI на компьютере, где будут работать агенты. Эта проверка не запускает команду и не проверяет вход в аккаунт.
+5. Опишите задачу, файлы и критерии приёмки. Нажмите **Запустить команду** или **Ctrl+Enter**.
 
-Исполнитель ведёт задачу в новой вкладке и запускает ревьюеров по очереди через `hc`. Каждый ревьюер самостоятельно проверяет весь заданный объём кода, затем сверяет прежние замечания. Исполнитель исправляет подтверждённые проблемы между раундами.
+### Готовые и свои пайплайны
 
-Если ревью завершилось без подтверждённых замечаний, повтор того же агента с теми же аргументами на неизменённом коде пропускается. Например, в цепочке **AGY → AGY → Claude → AGY** после чистого первого ревью второй AGY пропускается, а Claude проводит своё ревью. Если после Claude код изменился, последний AGY проверит его снова. В отчёте видны номера пропущенных раундов. Назначенный тестировщик запускается в конце.
+| Шаблон | Как работает команда |
+| --- | --- |
+| **Быстрая правка** | Две сессии Codex для ревью и исправлений, без отдельного тестировщика. |
+| **Новая функция** | GPT-6.3 Astra пишет код, Claude проверяет корректность, Codex тестирует. |
+| **Параллельное ревью** | AGY проверяет корректность, Claude — безопасность, Codex — производительность. GPT-6.3 Astra исправляет подтверждённые проблемы, Codex тестирует. |
+
+Чтобы повторно использовать свои настройки, откройте **Пайплайны**, введите название и нажмите **Сохранить команду**. Сохраняются режим, порядок, фокус ревью, выбранные клиенты, их модели, глубина рассуждений и права. Задача и контекст остаются в текущем проекте. Выбор шаблона применяет настройки без запуска. Вернуть предыдущую конфигурацию можно через **Пайплайны → Отменить выбор** до закрытия формы.
+
+### Порядок проверок
+
+Исполнитель ведёт задачу в новой вкладке и запускает помощников через `hc`. Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами.
+
+- **По очереди** — исполнитель исправляет подтверждённые проблемы после каждого отчёта. Если замечаний нет, повторное ревью с тем же клиентом, аргументами и фокусом можно пропустить до изменения кода или контекста.
+- **Параллельно** — ведущий получает инструкцию запустить до трёх ревьюеров одновременно на одной версии кода. Все назначенные раунды выполняются, включая повторы. Ведущий собирает отчёты, объединяет дубли и только затем вносит правки.
+
+Тестировщик, если он назначен, получает итоговую версию после исправлений. В панели **Контекст** можно посмотреть, какую модель и фокус указали при передаче задачи.
 
 Режим, число раундов и настройки ролей сохраняются для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
 
@@ -98,9 +116,13 @@ Use the magnifying glass in the **Files** tree or press `Ctrl+Alt+F` to search p
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 
-In a local or server project, choose **+ → Orchestration**. Pick a mode, an implementer and an optional tester. Under **Review rounds**, choose 1–10 rounds (default 1). Each new round copies the preceding reviewer's settings and can use a different agent or model. Use **×** to remove an individual round. Enter the task and choose **Run team**.
+Use the arrow beside **Codex** to select GPT-6.3 Astra and its **Persistent** reasoning level. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
 
-Each reviewer independently checks the full scope before verifying prior fixes. After a clean report, the lead skips repeat rounds with the same client and arguments on unchanged code. A different configuration gets its own review, and edits invalidate earlier clean reports. The lead reports skipped round numbers and starts the optional tester after review. All roles work from your computer via SSH in an SSH project. A space on a connected Herdr machine runs the roles through that machine's Herdr Core.
+Press **Ctrl+Alt+O** or choose **+ → Orchestration**. In **Pipelines**, start from **Quick fix**, **New feature** or **Parallel review**. To reuse a custom team across projects, enter a name and choose **Save team**. This pins the selected roles, models, reasoning, permissions and review settings. Tasks and context files stay with their project. **Undo selection** restores the previous team while the form is open.
+
+Choose 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between reviews and lets the lead skip clean repeats with identical client, arguments, focus and inputs. **Parallel** instructs the lead to run up to three reviewers at once on the same code, collect every report, then consolidate findings and fix issues. The optional tester runs last.
+
+**Launch plan** shows the team, context and installed CLI checks. Enter the task and choose **Run team** or press **Ctrl+Enter**. In SSH projects the clients run locally and work via SSH. Connected Herdr machines run all roles through their own Herdr Core.
 
 Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile. Terminal copy works via `Ctrl+C` (copies when text is selected, otherwise passes through to the program), `Ctrl+Shift+C`, `Ctrl+Shift+A` (select all), `Ctrl+Shift+Y` (read-only selectable text view for TUI chats), the right-click context menu, and the copy/paste/text-view toolbar buttons in each pane header.
 
