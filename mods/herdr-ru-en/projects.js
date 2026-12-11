@@ -119,6 +119,13 @@ export async function prepareAgentLaunchArgs(id, argv, prompt, { local = true, r
   return agentLaunchArgs(id, argv, prompt, { local });
 }
 
+// The launcher consumes its file unless dispatch was cancelled after preparation.
+export async function cleanupAgentLaunch(launch) {
+  if (launch[4] !== appHome() + "/mods/herdr-ru-en/start-orchestration.ps1" || launch[5] !== "-LaunchFile") return;
+  const literal = launch[6].replace(/['‘’‚‛]/g, "$&$&");
+  await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[IO.File]::Delete('" + literal + "')"]);
+}
+
 export async function openAgentTab(project, { id, name, argv, prompt, local, receipt }, validate) {
   const launch = prompt ? await prepareAgentLaunchArgs(id, argv, prompt, { local, receipt }) : argv;
   let opened = false;
@@ -128,13 +135,7 @@ export async function openAgentTab(project, { id, name, argv, prompt, local, rec
     opened = true;
     return true;
   } finally {
-    // The launcher normally consumes this file. A closed form, revoked SSH grant or
-    // failed tab creation can cancel dispatch after the file has already been written.
-    if (!opened && launch !== argv && local && launch[4] === appHome() + "/mods/herdr-ru-en/start-orchestration.ps1" &&
-        launch[5] === "-LaunchFile") {
-      const literal = launch[6].replace(/['‘’‚‛]/g, "$&$&");
-      await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[IO.File]::Delete('" + literal + "')"]);
-    }
+    if (!opened && launch !== argv && local) await cleanupAgentLaunch(launch);
   }
 }
 

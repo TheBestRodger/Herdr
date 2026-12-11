@@ -195,10 +195,14 @@ export default class Orchestration {
     const task = this.task.value();
     if (this.closed || this.library || !task.trim() || this.launching) return;
     const snapshot = pipelineSettings(this);
-    const { mode, reviewStrategy, implement, test } = snapshot;
+    const { mode, reviewStrategy, implement, test, managed } = snapshot;
     const scope = this.prScope.value().trim();
     const roles = teamRoles(this);
     const selection = contextSelection(this.project, roles.map(row => row.id));
+    // Managed roles receive their own skill directly, even when one client has several roles.
+    if (managed) for (const id of Object.keys(selection)) {
+      selection[id] = selection[id].filter(file => file.source !== "herdr");
+    }
     this.launching = true;
     this.error = "";
     cx.notify();
@@ -209,7 +213,7 @@ export default class Orchestration {
         this.saveDraft(task);
         const { folder, overlay, space: spaceId, machine = null, target = null } = this.project;
         const remote = Boolean(machine);
-        const required = ["orchestration", "implement", "review", ...(test ? ["test"] : [])];
+        const required = [...(managed ? [] : ["orchestration"]), "implement", "review", ...(test ? ["test"] : [])];
         const skills = Object.fromEntries(required.map(role => [role, bundledPath(bundledFile(roleSkills[role]).path)]));
         const content = Object.fromEntries(await Promise.all(required.map(async role =>
           [role, (await readTextFile(skills[role]))?.trim()])));
@@ -228,9 +232,6 @@ export default class Orchestration {
           if (id === "deepseek") return machineDeepSeek ? machineDeepSeek.argsFor(options) : localDeepSeekArgs(options);
           return buildAgentArgs(id, options, { ssh: Boolean(target) });
         };
-        const reviewers = roles.filter(role => role.round).map(({ id, options, round, focus }) => ({
-          round, id, focus, argv: argsFor(id, options),
-        }));
         const cwd = target ? await sshAgentWorkspace(spaceId) : folder;
         if (this.closed) return;
         const space = spaces().find(space => space.id === spaceId);
@@ -238,8 +239,29 @@ export default class Orchestration {
         const ssh = sshProject(space);
         const context = await resolveContext(this.project, selection);
         if (this.closed) return;
-        const [firstReviewer, ...additionalReviewers] = reviewers;
+        checkLaunchProject(this.project, spaceId);
         const runId = newContextRun(), receipt = runId + ".lead";
+        if (managed) {
+          const config = {
+            runId, task, mode, reviewStrategy, language: language(), cwd,
+            project: { folder, machine, target, space: spaceId },
+            scope: reviewStrategy === "consensus" ? scope : "",
+            context, selection, skills: content,
+            roles: roles.map(role => {
+              const argv = argsFor(role.id, role.options);
+              if (role.id !== "deepseek" || !machineDeepSeek) return { ...role, argv };
+              return { ...role, argv: machineDeepSeek.prefix.concat(argv), native: !machineDeepSeek.prefix.length };
+            }),
+          };
+          openOverlay({ mod: "herdr-ru-en", kind: "window", width: 650, props: { part: "pipelineRun", config } });
+          this.savePreferences(snapshot);
+          closeOverlay(overlay);
+          return;
+        }
+        const reviewers = roles.filter(role => role.round).map(({ id, options, round, focus }) => ({
+          round, id, focus, argv: argsFor(id, options),
+        }));
+        const [firstReviewer, ...additionalReviewers] = reviewers;
         const plan = {
           mode, task, folder: cwd, language: language(), implementer: implement, contextRun: runId,
           reviewStrategy, reviewRounds: reviewers.length,
@@ -397,8 +419,9 @@ export default class Orchestration {
             .child(chip("orch-context-" + sectionId, tr("Agent context"), false,
               () => openContextDialog(this.project, agentId)))
             .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted)
-              .child([...(role === "implement" ? [roleSkills.orchestration] : []), roleSkills[role],
-                ...selectedFiles(this.project, agentId).map(file => file.path)].join(" · "))))
+              .child([...(role === "implement" && !this.managed ? [roleSkills.orchestration] : []), roleSkills[role],
+                ...selectedFiles(this.project, agentId).filter(file => !this.managed || file.source !== "herdr")
+                  .map(file => file.path)].join(" · "))))
           .child(h_flex().flex_none().items_center().gap(8).pt(2)
             .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim)
               .tooltip(preview).child(preview))
@@ -416,7 +439,15 @@ export default class Orchestration {
   editor() {
     const counts = Array.from({ length: MAX_REVIEW_ROUNDS }, (_, index) => index + 1);
     const strategy = strategyFor(this);
+    const hint = this.managed && strategy.id === "sequential" ? "Each round checks the previous fixes."
+      : this.managed && strategy.id === "parallel" ? "Wait for all reviews before applying fixes." : strategy.hint;
     return v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().mode("always").px(16).pb(10).gap(9)
+        .child(h_flex().flex_none().items_center().gap(6)
+          .children([[true, "Herdr · live"], [false, "Lead agent"]].map(([managed, label]) =>
+            chip(managed ? "orch-driver-herdr" : "orch-driver-agent", tr(label), this.managed === managed,
+              (_e, cx) => { this.managed = managed; this.preferencesDirty = true; cx.notify(); })))
+          .child(div().flex_1().min_w(0).text_size(11.5).text_color(theme().muted)
+            .child(tr(this.managed ? "Live stages, retries and decisions in Herdr." : "The implementer coordinates the team in its terminal."))))
         .child(h_flex().flex_none().flex_wrap().gap(6).children(modes.map(({ id, label, noTest }) => chip(id, tr(this.tester.agent ? label : noTest), this.mode === id,
           (_e, cx) => { if (this.mode === id) return; this.mode = id; this.preferencesDirty = true; cx.notify(); }))))
         .child(this.roleSection("implement", this.implementer, tr("Implementer")))
@@ -431,7 +462,7 @@ export default class Orchestration {
               this.preferencesDirty = true;
               cx.notify();
             })))
-          .child(div().flex_1().min_w(0).text_size(11).text_color(theme().muted).child(tr(strategy.hint)))))
+          .child(div().flex_1().min_w(0).text_size(11).text_color(theme().muted).child(tr(hint)))))
         .children(this.reviewStages.map((stage, index) => this.roleSection("review", stage,
           this.reviewStages.length === 1 ? tr("Reviewer") : tr("Reviewer") + " " + (index + 1), index + 1)))
         .child(this.roleSection("test", this.tester, tr("Tester")));

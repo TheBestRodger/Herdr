@@ -7,6 +7,10 @@ import { Button, div, exec, host, renderButtons, renderHandlers, taskContext, v_
 import "./models.test.mjs";
 import "./launcher.test.mjs";
 import "./consensus.test.mjs";
+import "./transport.test.mjs";
+import "./protocol.test.mjs";
+import "./run-view.test.mjs";
+import "./pipeline.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
@@ -840,6 +844,7 @@ test("team context resolves files once across roles and distinguishes sessions o
   form.init({ ...location, space: "s1" });
   form.task.set_value("run with role context");
   clickOrchestration(form, cx, "review-rounds-2"); clickOrchestration(form, cx, "review-2-codex");
+  clickOrchestration(form, cx, "orch-driver-agent");
   form.launch(cx); await cx.drain();
   assert.equal(form.error, "");
   const { plan, argv } = latestOrchestrationLaunch();
@@ -937,7 +942,7 @@ for (const kind of ["local", "ssh", "machine"]) {
     if (machine) host.space.folder = folder;
     if (target) host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target, folder, allowAgentSsh: true }]);
     const mod = join("mods", "herdr-ru-en");
-    for (const name of ["skills", "review-consensus.cjs"]) {
+    for (const name of ["skills", "review-consensus.cjs", "consensus-rules.js"]) {
       cpSync(join(process.cwd(), mod, name), join(root, mod, name), { recursive: true });
     }
     host.prefs.set("herdr-customs.ru-en.agent-options", {
@@ -947,6 +952,7 @@ for (const kind of ["local", "ssh", "machine"]) {
     const click = id => clickOrchestration(form, cx, id);
     click("orch-pipelines");
     click("pipeline-consensus");
+    click("orch-driver-agent");
     form.task.set_value("Проверить изменения и исправить дефекты");
     const scope = 'main...HEAD, только "поиск" & пагинация';
     form.prScope.set_value(scope);
@@ -997,6 +1003,7 @@ test("parallel review template sends a frozen, reordered plan with per-round foc
   form.launch(cx);
   assert.equal(form.launching, undefined);
   click("pipeline-parallel");
+  click("orch-driver-agent");
   assert.equal(form.reviewStrategy, "parallel");
   assert.equal(form.task.value(), "Проверить изменения");
   click("orch-toggle-review-2");
@@ -1237,6 +1244,7 @@ for (const kind of ["local", "ssh", "machine"]) {
 
     const form = new Orchestration();
     form.init({ folder, space: "s1", machine, target, overlay: "orchestration-test" });
+    clickOrchestration(form, cx, "orch-driver-agent");
     const task = "Первая строка\n\n" + "ы".repeat(700) + "\nПоследняя строка.\n";
     form.task.set_value(task);
     if (kind !== "local") {
@@ -1296,6 +1304,7 @@ test("ten machine DeepSeek rounds resolve one launcher and carry its script once
     return form;
   };
   const form = open();
+  clickOrchestration(form, cx, "orch-driver-agent");
   clickOrchestration(form, cx, "review-rounds-10");
   clickOrchestration(form, cx, "orch-toggle-review-4");
   clickOrchestration(form, cx, "orch-review-4-deepseek-model-deepseek-chat");

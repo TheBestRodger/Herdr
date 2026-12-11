@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { host, renderButtons, taskContext } from "./host.mjs";
+
+const { default: Orchestration } = await import("../mods/herdr-ru-en/orchestration.js");
+const { default: PipelineRun } = await import("../mods/herdr-ru-en/pipeline-run.js");
+const { PipelineEngine } = await import("../mods/herdr-ru-en/pipeline-engine.js");
+const { loadPipeline, teamRoles, templates } = await import("../mods/herdr-ru-en/pipelines.js");
+const { bundledFile, selectFile, contextHistory } = await import("../mods/herdr-ru-en/context-files.js");
+
+const finding = title => ({ location: "src/paging.js:9", title, reason: "breaks search" });
+const votes = (...items) => ({ votes: items.map(([id, verdict]) => ({ id, verdict, reason: id + " " + verdict })) });
+const keyOf = prompt => prompt.split("Turn key: ").at(-1);
+const answer = (prompt, result) => "HERDRBEGIN-" + keyOf(prompt) + "\n" + JSON.stringify(result) + "\nHERDREND-" + keyOf(prompt);
+
+function session(settings = {}, extra = {}) {
+  const team = loadPipeline({ ...templates.find(row => row.id === "consensus").settings, ...settings });
+  const config = {
+    project: { folder: "/app" }, task: "Review change", mode: team.mode,
+    reviewStrategy: team.reviewStrategy, roles: teamRoles(team), runId: "test-run", language: "en",
+  };
+  const calls = [], terminals = {}, stopped = [];
+  let time = 10;
+  const turn = (address, prompt, initial, validate) => {
+    validate();
+    calls.push({ address, prompt, initial });
+    const previous = terminals[address];
+    const turn = (previous?.turn ?? 0) + 1;
+    terminals[address] = { turn, prompt, status: "working", text: previous?.text ?? "" };
+    return { address, turn };
+  };
+  const transport = {
+    launch: (role, prompt, validate) => turn(role.stage, prompt, true, validate),
+    send: (address, prompt, validate) => turn(address, prompt, false, validate),
+    inspect: address => terminals[address], read: address => terminals[address].text,
+    interrupt: address => stopped.push(address),
+  };
+  const engine = new PipelineEngine(config, transport, { now: () => time, ...extra });
+  const respond = (address, result) => {
+    const terminal = terminals[address];
+    terminal.text += "\n" + answer(terminal.prompt, result);
+    terminal.status = "idle";
+  };
+  return { engine, calls, transport, terminals, respond, stopped, wait(ms) { time += ms; } };
+}
+
+test("consensus only escalates unresolved items and sends the chosen subset to the implementer", async () => {
+  const { engine, calls, terminals, respond } = session();
+  await Promise.all([engine.tick(), engine.tick()]);
+  assert.deepEqual(calls.map(x => x.address), ["review-1", "review-2"]);
+  respond("review-1", { findings: [finding("confirmed"), finding("disputed"), finding("separate")] });
+  await engine.tick();
+  assert.equal(calls.length, 2);
+  respond("review-2", { findings: [finding("confirmed"), finding("optional"), finding("resolved later")] });
+  await engine.tick();
+  assert.equal(engine.phase, "assess");
+  assert.equal(engine.pending.length, 5);
+  assert.equal(calls.filter(row => row.initial).length, 2);
+  for (const stage of ["review-1", "review-2"]) {
+    for (const id of ["F1", "F2", "F3", "F4", "F5"]) assert.ok(terminals[stage].prompt.includes(id));
+  }
+  respond("review-1", votes(["F1", "fix"], ["F2", "fix"], ["F3", "out"], ["F4", "extra"], ["F5", "unsure"]));
+  respond("review-2", votes(["F1", "fix"], ["F2", "reject"], ["F3", "fix"], ["F4", "extra"], ["F5", "fix"]));
+  await engine.tick();
+  assert.equal(engine.phase, "reconsider");
+  assert.doesNotMatch(terminals["review-1"].prompt, /confirmed"|optional"/);
+  assert.match(terminals["review-1"].prompt, /F2 reject/);
+  respond("review-1", votes(["F2", "fix"], ["F3", "out"], ["F5", "fix"]));
+  respond("review-2", votes(["F2", "reject"], ["F3", "fix"], ["F5", "fix"]));
+  await engine.tick();
+  assert.equal(engine.phase, "decide");
+  assert.deepEqual(engine.decisions.map(row => row.id), ["F2", "F3"]);
+  assert.deepEqual(engine.decisions[0].votes.map(row => [row.round, row.verdict]), [[1, "fix"], [2, "reject"]]);
+  engine.decide("accept", "F2");
+  engine.decide("continue");
+  await engine.tick();
+  assert.equal(calls.length, 6);
+  engine.decide("skip", "F3");
+  engine.decide("continue");
+  await engine.tick();
+  assert.equal(calls.at(-1).address, "lead");
+  for (const title of ["confirmed", "disputed", "resolved later"]) assert.ok(terminals.lead.prompt.includes(title));
+  assert.doesNotMatch(terminals.lead.prompt, /separate"|optional"/);
+  respond("lead", { summary: "fixed paging" });
+  await engine.tick();
+  assert.match(terminals.test.prompt, /fixed paging/);
+  respond("test", { summary: "checks green", passed: true });
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+});
+
+test("parallel review admits three at a time, waits for all and does not launch a clean fix", async () => {
+  const { engine, calls, respond } = session({ reviewStrategy: "parallel", test: "",
+    reviewStages: Array.from({ length: 5 }, () => ({ agent: "codex" })) });
+  await engine.tick();
+  assert.equal(calls.length, 3);
+  engine.paused = true;
+  respond("review-1", { findings: [] });
+  respond("review-3", { findings: [] });
+  await engine.tick();
+  assert.equal(calls.length, 3);
+  engine.paused = false;
+  await engine.tick();
+  assert.equal(calls.length, 5);
+  for (const n of [2, 4, 5]) respond("review-" + n, { findings: [] });
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+  assert.equal(engine.lead.status, "skipped");
+  assert.equal(calls.length, 5);
+});
+
+test("implement-first reuses the lead between sequential reviews and requires approval to fix a failed test", async () => {
+  const { engine, calls, respond } = session({ reviewStrategy: "sequential", mode: "implement-first" });
+  await engine.tick();
+  for (const [address, result] of [
+    ["lead", { summary: "added" }], ["review-1", { findings: [finding("issue")] }],
+    ["lead", { summary: "fixed" }], ["review-2", { findings: [] }],
+    ["test", { passed: false, summary: "assertion failed" }],
+  ]) {
+    assert.equal(calls.at(-1).address, address);
+    respond(address, result);
+    await engine.tick();
+  }
+  assert.equal(engine.phase, "decide");
+  engine.decide("accept", "T1");
+  engine.decide("continue");
+  await engine.tick();
+  assert.match(calls.at(-1).prompt, /assertion failed/);
+  respond("lead", { summary: "attempted" });
+  await engine.tick();
+  respond("test", { passed: false, summary: "still failing" });
+  await engine.tick();
+  assert.equal(engine.tester.status, "error");
+  assert.equal(calls.filter(row => row.initial).length, 4);
+  assert.equal(calls.length, 7);
+  engine.retry("test");
+  await engine.tick();
+  assert.match(calls.at(-1).prompt, /Run the checks again/);
+  respond("test", { passed: true, summary: "passed" });
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+});
+
+test("incomplete ballots halt only the bad turn and a retry cannot reuse its stale result", async () => {
+  const { engine, respond, calls, terminals, wait } = session({ test: "" });
+  await engine.tick();
+  respond("review-1", { findings: [finding("one"), finding("two")] });
+  respond("review-2", { findings: [] });
+  await engine.tick();
+  respond("review-1", votes(["F1", "out"]));
+  respond("review-2", votes(["F1", "out"], ["F2", "reject"]));
+  await engine.tick();
+  assert.equal(engine.reviewers[0].status, "error");
+  engine.retry("review-1");
+  await engine.tick();
+  terminals["review-1"].status = "idle";
+  await engine.tick();
+  wait(46000);
+  await engine.tick();
+  assert.equal(engine.reviewers[0].status, "error");
+  engine.retry("review-1");
+  await engine.tick();
+  respond("review-1", votes(["F1", "out"], ["F2", "reject"]));
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+  assert.equal(calls.filter(row => row.address === "review-2").length, 2);
+});
+
+test("timeout and lost follow-up acknowledgement resume observation without repeating work", async () => {
+  const { engine, calls, respond, wait, terminals, transport } = session({ test: "" });
+  await engine.tick();
+  terminals["review-1"].status = "blocked";
+  wait(1800001);
+  await engine.tick();
+  assert.deepEqual(engine.reviewers.map(row => row.status), ["blocked", "error"]);
+  for (const role of engine.reviewers) terminals[role.stage].status = "working";
+  engine.retry("review-2");
+  await engine.tick();
+  engine.retry("review-1");
+  assert.equal(calls.length, 2);
+  respond("review-1", { findings: [finding("first")] });
+  respond("review-2", { findings: [] });
+  const send = transport.send;
+  transport.send = (...args) => {
+    const reply = send(...args);
+    if (args[0] === "review-1") throw Object.assign(Error("connection"), { uncertain: true, address: args[0] });
+    return reply;
+  };
+  await engine.tick();
+  assert.equal(engine.reviewers[0].status, "error");
+  engine.retry("review-1");
+  for (const role of engine.reviewers) respond(role.stage, votes(["F1", "out"]));
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+  assert.equal(calls.length, 4);
+});
+
+test("cancellation stops only active work and prevents all later dispatch", async () => {
+  const { engine, calls, stopped, terminals } = session();
+  await engine.tick();
+  terminals["review-2"].status = "blocked";
+  await engine.cancel();
+  await engine.tick();
+  assert.deepEqual(stopped, ["review-1"]);
+  assert.equal(engine.phase, "cancelled");
+  assert.equal(calls.length, 2);
+});
+
+test("cancellation also interrupts a timed out agent that is still working", async () => {
+  const { engine, stopped, wait } = session();
+  await engine.tick();
+  wait(1800001);
+  await engine.tick();
+  assert.ok(engine.reviewers.every(role => role.status === "error"));
+  await engine.cancel();
+  assert.deepEqual(stopped, ["review-1", "review-2"]);
+});
+
+test("an uncertain launch recovers by name and a confirmed closure needs an explicit new session", async () => {
+  const { engine, calls, transport, respond } = session({ test: "" });
+  const launch = transport.launch;
+  transport.launch = (...args) => {
+    const reply = launch(...args);
+    if (calls.length === 1) throw Object.assign(Error("connection"), { uncertain: true, address: reply.address });
+    return reply;
+  };
+  await engine.tick();
+  engine.retry("review-1");
+  await engine.tick();
+  assert.equal(calls.length, 2);
+  respond("review-1", { findings: [finding("issue")] });
+  respond("review-2", { findings: [] });
+  const send = transport.send;
+  transport.send = (...args) => {
+    if (args[0] === "review-1") throw Object.assign(Error("finished"), { closed: true });
+    return send(...args);
+  };
+  await engine.tick();
+  assert.equal(engine.reviewers[0].address, null);
+  await engine.tick();
+  assert.equal(calls.length, 3);
+  engine.retry("review-1");
+  await engine.tick();
+  assert.equal(calls.at(-1).initial, true);
+  assert.match(calls.at(-1).prompt, /Review change/);
+  for (const role of engine.reviewers) respond(role.stage, votes(["F1", "out"]));
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+});
+
+test("revoked project access stops handoffs and a batch vote never includes IDs from the next batch", async () => {
+  let allowed = true;
+  const { engine, calls, respond } = session({ test: "" }, {
+    validate: () => { if (!allowed) throw Error("SSH disabled"); },
+  });
+  await engine.tick();
+  respond("review-1", { findings: Array.from({ length: 9 }, (_, i) => finding("issue " + i)) });
+  respond("review-2", { findings: [] });
+  allowed = false;
+  await engine.tick();
+  assert.equal(calls.length, 2);
+  assert.ok(engine.reviewers.every(row => row.status === "error" && row.message === "SSH disabled"));
+  allowed = true;
+  for (const row of engine.reviewers) engine.retry(row.stage);
+  await engine.tick();
+  assert.doesNotMatch(calls.at(-1).prompt, /"F9"/);
+  for (const row of engine.reviewers) respond(row.stage, votes(...Array.from({ length: 8 }, (_, i) => ["F" + (i + 1), "out"])));
+  await engine.tick();
+  assert.match(calls.at(-1).prompt, /"F9"/);
+  for (const row of engine.reviewers) respond(row.stage, votes(["F9", "out"]));
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+  assert.equal(calls.length, 6);
+});
+
+test("the editor opens a transient live window and its buttons drive Core through the native panel", async t => {
+  const cx = taskContext(), project = { space: "p", machine: "dev", folder: "/work/project" };
+  const previous = { ...host };
+  t.after(() => Object.assign(host, previous));
+  const requests = [];
+  let overlay, tick;
+  Object.assign(host, {
+    prefs: new Map(), commands: [], closedOverlays: [], appHomeDir: process.cwd(),
+    spaces: [{ id: "p", machine: "dev", folder: project.folder, named: true, tabs: [] }],
+    openOverlay: spec => { overlay = JSON.parse(JSON.stringify(spec)); },
+    hc: async args => {
+      requests.push(args);
+      const state = args[0] === "run" ? { address: "dev/t1" }
+        : args[0] === "get" ? { status: { state: "idle" }, turn: 1 }
+        : { text: answer(requests[0].at(-1), { findings: [] }) };
+      return { code: 0, stdout: JSON.stringify(state) };
+    },
+  });
+  selectFile(project, "codex", bundledFile("herdr-orchestration"), true);
+  const form = new Orchestration();
+  form.init({ ...project, overlay: "editor" });
+  const click = (panel, id) => renderButtons(panel, cx).get(id)({}, cx);
+  click(form, "orch-pipelines");
+  click(form, "pipeline-quick");
+  form.task.set_value("Check paging");
+  click(form, "run-orchestration");
+  await cx.drain();
+  assert.equal(form.error, "");
+  assert.equal(overlay.kind, "window");
+  assert.equal(overlay.keep, undefined);
+  assert.equal(overlay.props.part, "pipelineRun");
+  assert.equal(overlay.props.config.context, null);
+  assert.deepEqual(host.closedOverlays, ["editor"]);
+  form.close();
+  const panel = new PipelineRun();
+  cx.timer.every = (_, cb) => { tick = () => cb(cx); };
+  panel.init({ ...overlay.props, overlay: "run" }, cx);
+  await cx.drain();
+  assert.equal(requests[0][0], "run");
+  assert.ok(requests[0].includes("dev") && requests[0].includes("read-only"));
+  assert.match(requests[0].at(-1), /herdr-reviewer/);
+  assert.doesNotMatch(requests[0].at(-1), /herdr-orchestration|herdr-developer/);
+  assert.deepEqual(contextHistory(project, "codex").map(row => row.stage), ["review-1"]);
+  click(panel, "run-show-review-1");
+  assert.deepEqual(host.commands.at(-1), { command: "terminal.peek", args: { terminal: "dev/t1" } });
+  click(panel, "run-pause");
+  tick();
+  await cx.drain();
+  assert.equal(panel.engine.phase, "review");
+  click(panel, "run-toggle");
+  assert.deepEqual([...renderButtons(panel).keys()], ["run-toggle"]);
+  click(panel, "run-toggle");
+  click(panel, "run-resume");
+  await cx.drain();
+  assert.equal(panel.engine.phase, "complete");
+  click(panel, "run-close");
+  panel.close();
+  tick();
+  await cx.drain();
+  assert.deepEqual(requests.map(args => args[0]), ["run", "get", "read"]);
+  assert.deepEqual(host.closedOverlays, ["editor", "run"]);
+  assert.doesNotMatch(JSON.stringify([...host.prefs]), /HERDRBEGIN|HERDREND/);
+});

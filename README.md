@@ -54,7 +54,7 @@
 1. Откройте локальный или серверный проект и нажмите **Ctrl+Alt+O** (в русской раскладке **Ctrl+Alt+Щ**) или **+ → Оркестрация**.
 2. Откройте **Пайплайны** и выберите шаблон. Можно собрать команду вручную. Для готового кода начните с ревью, для новой задачи — с реализации.
 3. В строке **Раунды ревью** выберите от 1 до 10 проверок. Каждый новый раунд копирует предыдущий. Нажмите строку с моделью, чтобы настроить параметры и фокус ревью. Кнопки **↑** и **↓** меняют порядок, **×** удаляет раунд.
-4. Откройте **План запуска**, чтобы сверить модели, права и файлы контекста. Herdr проверит наличие CLI на компьютере, где будут работать агенты. Эта проверка не запускает команду и не проверяет вход в аккаунт.
+4. Оставьте **Herdr · монитор** для управления из окна запуска или выберите **Ведущий агент**. Откройте **План запуска**, чтобы сверить модели, права и файлы контекста. Herdr проверит наличие CLI на компьютере, где будут работать агенты. Войти в аккаунт можно при запуске клиента.
 5. Опишите задачу, файлы и критерии приёмки. Нажмите **Запустить команду** или **Ctrl+Enter**.
 
 ### Готовые и свои пайплайны
@@ -68,30 +68,52 @@
 
 Чтобы повторно использовать свои настройки, откройте **Пайплайны**, введите название и нажмите **Сохранить команду**. Сохраняются режим, порядок, фокус ревью, выбранные клиенты, их модели, глубина рассуждений и права. Задача и контекст остаются в текущем проекте. Выбор шаблона применяет настройки без запуска. Вернуть предыдущую конфигурацию можно через **Пайплайны → Отменить выбор** до закрытия формы.
 
+### Кто управляет запуском
+
+По умолчанию выбран **Herdr · монитор**. Herdr через Core запускает каждую роль в отдельном терминале, проверяет ответы и переключает этапы. Одновременно работают до трёх агентов. В первом сообщении каждый получает задачу, выбранные личные и проектные инструкции и только свой встроенный навык. Для обсуждения и повторных проверок Herdr возвращается в те же терминалы. Ревьюеры получают указание работать только на чтение. Код меняет исполнитель.
+
+В режиме **Ведущий агент** исполнитель сам запускает помощников через `hc` и передаёт им контекст по [инструкции](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md). Следите за работой в его терминале. Для подсчёта голосов в локальных и SSH-проектах он может использовать [скрипт Node.js](mods/herdr-ru-en/review-consensus.cjs). На машине Herdr или без Node.js ведущий считает голоса сам.
+
+### Как пользоваться монитором
+
+| [Ход ревью](layouts/previews/pipeline.png) | [Выбор спорной правки](layouts/previews/consensus.png) |
+| --- | --- |
+| ![Ревьюеры работают в параллельных терминалах. Демонстрационные данные](layouts/previews/pipeline.png) | ![Аргументы Codex и Neon по одной правке. Демонстрационные данные](layouts/previews/consensus.png) |
+
+В окне видны текущий этап, модели, состояние и время работы каждой роли. Если Core передаёт расход токенов для всех запущенных ролей, внизу показана сумма. В остальных случаях **Оценка входных токенов** учитывает только длину сообщений, отправленных Herdr. По ней нельзя определить стоимость запуска.
+
+- **↗** открывает терминал роли. При статусе **Нужно внимание** проверьте запрос на вход или разрешение. При ошибке устраните причину и нажмите **Повторить** у нужной роли. Неполный ответ требует проверки, даже если агент уже ждёт новую задачу.
+- **Свернуть** оставляет компактную строку статуса. **Пауза** приостанавливает выдачу новых заданий. Уже запущенные агенты продолжают работу. **Возобновить** возвращает команду к плану.
+- **Отмена** прекращает выдачу заданий и отправляет работающим агентам запрос на прерывание. Внесённые изменения остаются в проекте.
+
+Для повторной отправки клиент должен сообщить Herdr Core, что готов принять запрос. Если клиент не передаёт статус, проверьте его терминал. Монитор хранит состояние в памяти до смены макета или закрытия Herdr. Он не создаёт журналы, отчёты или резервные копии. Обычная история терминалов и настройки проекта сохраняются по правилам Herdr.
+
 ### Порядок проверок
 
-Исполнитель ведёт задачу в новой вкладке и запускает помощников через `hc`. Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами.
+Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами.
 
-- **По очереди** — исполнитель исправляет подтверждённые проблемы после каждого отчёта. Если замечаний нет, повторное ревью с тем же клиентом, аргументами и фокусом можно пропустить до изменения кода или контекста.
-- **Параллельно** — ведущий получает инструкцию запустить до трёх ревьюеров одновременно на одной версии кода. Все назначенные раунды выполняются, включая повторы. Ведущий собирает отчёты, объединяет дубли и только затем вносит правки.
-- **Согласование** — два или больше ревьюеров дополнительно разбирают общий список замечаний. Ведущий получает инструкцию исправлять только те дефекты, которые все участники признали необходимыми для текущего PR и которые он подтвердил по коду.
+- **По очереди** — исполнитель проверяет и исправляет замечания между раундами. В режиме монитора выполняются все назначенные раунды.
+- **Параллельно** — одновременно работают до трёх ревьюеров. Исполнитель получает замечания после завершения всех раундов.
+- **Согласование** — два или больше ревьюеров независимо проверяют код, затем обсуждают общий список замечаний. До конца обсуждения оставьте проверяемую версию кода без изменений.
 
-Тестировщик, если он назначен, получает итоговую версию после исправлений. В панели **Контекст** можно посмотреть, какую модель и фокус указали при передаче задачи.
+Тестировщик, если назначен, проверяет итоговый код. Если тесты упали, в мониторе выберите **Исправить и проверить → Продолжить**, чтобы поручить исполнителю исправление и повторить проверку. **Остановить запуск → Продолжить** завершает запуск со статусом **Отменено**. Если повторная проверка не прошла, откройте терминал тестировщика, разберите причину и нажмите **Повторить**.
 
 ### Как согласовать замечания к PR
 
-Откройте **Пайплайны → Согласование PR · Codex + Neon** или выберите **Согласование** при двух и более раундах. В поле **Границы PR** можно указать базу и цель, например «Сравнить с main. В этом PR исправляем только пагинацию поиска». Поле действует на один запуск. Для проверки без изменений прямо укажите в задаче «Только отчёт, код не менять».
+Откройте **Пайплайны → Согласование PR · Codex + Neon** или выберите **Согласование** при двух и более раундах. В поле **Границы PR** можно указать базу и цель, например «Сравнить с main. В этом PR исправляем только пагинацию поиска». Поле действует на один запуск. Для проверки без изменений прямо укажите в задаче «Только ревью, код не менять».
 
-Ведущий собирает независимые отчёты по одной версии кода и объединяет дубли. Каждое замечание получает номер. В тех же терминалах ревьюеры получают общий список без имён авторов и обосновывают решение по каждому пункту. При разногласиях ведущий передаёт участникам контраргументы ещё один раз. В итоговой таблице видны позиции участников и причины решения.
+В режиме монитора Herdr объединяет совпадающие замечания, присваивает им номера и передаёт всем ревьюерам один список без имён авторов. На этапе **Сверка** каждый участник обосновывает свой голос по каждому пункту. На этапе **Обсуждение** ревьюеры один раз пересматривают спорные замечания с учётом аргументов коллег.
 
 | Решение | Что произойдёт |
 | --- | --- |
-| `fix` | Все подтвердили необходимость правки. Ведущий сверяет доказательства и рамки задачи перед изменениями. |
-| `extra` / `out` | Улучшение излишне или относится к другой задаче. Оно остаётся в отчёте. |
-| `reject` | Ревьюеры опровергли замечание. |
-| `disputed` / `incomplete` | Участники не договорились, не уверены или ответили не все. Ведущий оставляет вопрос открытым. |
+| Все выбрали `fix` | Исполнитель проверяет замечание по коду и исправляет подтверждённый дефект в границах задачи. |
+| Все выбрали `extra` | Улучшение необязательно для этого PR. |
+| Все выбрали `out` | Задача выходит за границы PR. |
+| Все выбрали `reject` | Ревьюеры опровергли замечание. |
+| Голоса различаются или есть `unsure` | После обсуждения решение остаётся за вами. |
+| Ответ отсутствует или неполон | Herdr ждёт полного ответа от каждого ревьюера. Проверьте терминал участника. |
 
-Запуском помощников и обменом через `hc` управляет ведущая модель по [инструкции](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md). Для локальных и SSH-проектов она получает команду [подсчёта решений](mods/herdr-ru-en/review-consensus.cjs) на Node.js. Скрипт принимает только номера и оценки. Он не меняет файлы и не блокирует действия агента на уровне ОС. На машине Herdr или без Node.js ведущий применяет те же правила самостоятельно и отмечает это в отчёте.
+На этапе **Решения** у каждого спорного замечания видны место в коде и аргументы участников. Выберите **Принять** или **Пропустить** для каждого пункта, затем нажмите **Продолжить**. Исполнитель получит согласованные и принятые вами замечания.
 
 Режим, число раундов и настройки ролей сохраняются для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
 
@@ -135,13 +157,35 @@ Use the magnifying glass in the **Files** tree or press `Ctrl+Alt+F` to search p
 
 Use the arrow beside **Codex** to select GPT-6.3 Astra and its **Persistent** reasoning level. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
 
+### Agent orchestration
+
 Press **Ctrl+Alt+O** or choose **+ → Orchestration**. In **Pipelines**, start from **Quick fix**, **New feature**, **PR consensus · Codex + Neon** or **Parallel review**. To reuse a custom team across projects, enter a name and choose **Save team**. This pins the selected roles, models, reasoning, permissions and review settings. Tasks and context files stay with their project. **Undo selection** restores the previous team while the form is open.
 
-Choose 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between reviews and lets the lead skip clean repeats with identical client, arguments, focus and inputs. **Parallel** instructs the lead to run up to three reviewers at once on the same code, collect every report, then consolidate findings and fix issues. The optional tester runs last.
+Choose 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between rounds. **Parallel** runs up to three reviewers at once and waits for all reviews before fixes. **Consensus** adds a vote and a discussion of disputed findings.
+
+The default **Herdr · live** mode runs up to three agents at once through Core. Herdr opens a terminal for each role, sends its selected user and project instructions along with its own built-in skill, and validates each reply. Reviewers are instructed to leave files untouched. The implementer makes the edits.
+
+Select **Lead agent** to let the implementer coordinate the team through `hc` and follow the run in its terminal. The lead can use the [Node.js helper](mods/herdr-ru-en/review-consensus.cjs) to tally votes in local and SSH projects. On a connected Herdr machine or without Node, the lead counts votes itself.
 
 **Launch plan** shows the team, context and installed CLI checks. Enter the task and choose **Run team** or press **Ctrl+Enter**. In SSH projects the clients run locally and work via SSH. Connected Herdr machines run all roles through their own Herdr Core.
 
-Select **Consensus** with at least two reviewers. Optionally enter the base and boundaries under **PR scope** for this run only. The lead collects independent reviews of the same snapshot, merges duplicates and sends the same anonymized findings back to the original reviewers via `hc`. Reviewers give a reasoned verdict on each finding and reconsider disagreements once. The lead should verify and fix only unanimous, in-scope defects. Optional, unrelated, rejected, disputed and incomplete items stay in the report. Ask for a read-only report in the task if you want no edits. A Node.js helper tallies votes for local and SSH projects. Without Node or on a connected Herdr machine the lead applies the same rules manually.
+### Following a live run
+
+See sample screens for [review progress](layouts/previews/pipeline.png) and [resolving a disagreement](layouts/previews/consensus.png). Follow-ups require a client that signals readiness to Herdr Core.
+
+The live window shows the phase, model, status and elapsed time for each role. When Core provides token usage for every active role, the footer shows the total. Otherwise **Estimated input tokens** approximates only the messages sent by Herdr. It cannot tell you the cost of the run.
+
+- Use **↗** to open a terminal for sign-in or approvals. If a reply is incomplete or a step fails, inspect the terminal and choose **Retry** on that role.
+- **Collapse** keeps a compact status bar. **Pause** holds new assignments while current work continues. **Resume** restarts scheduling. **Cancel** requests interruption of working agents and leaves existing edits in place.
+- The monitor keeps run state in memory. It cannot resume a run after Herdr restarts. It creates no logs, reports or backups.
+
+For **Consensus**, choose at least two reviewers and optionally enter the base and boundaries under **PR scope** for this run. Ask for a read-only review in the task if you want no edits. Keep the code unchanged during review. Herdr merges identical findings and sends the same anonymized list to the original reviewers. Each reviewer must explain every vote. They reconsider disagreements once.
+
+Unanimous `fix` items go to the implementer for verification. A unanimous `extra`, `out` or `reject` skips optional, unrelated or disproved findings respectively. For differing votes or any remaining `unsure`, read the reviewers' reasons in **Decisions**. Choose **Accept** or **Skip** for each item, then **Continue**.
+
+The optional tester runs last. On failure, choose **Fix and retest → Continue** to request a repair and another check, or **Stop run → Continue** to cancel the run. If the retest fails, inspect the tester's terminal and use **Retry**.
+
+### Installation and shortcuts
 
 Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile. Terminal copy works via `Ctrl+C` (copies when text is selected, otherwise passes through to the program), `Ctrl+Shift+C`, `Ctrl+Shift+A` (select all), `Ctrl+Shift+Y` (read-only selectable text view for TUI chats), the right-click context menu, and the copy/paste/text-view toolbar buttons in each pane header.
 

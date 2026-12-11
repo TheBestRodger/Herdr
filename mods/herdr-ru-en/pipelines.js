@@ -75,6 +75,7 @@ export function loadPipeline(saved) {
   }
   if (!reviewStages.length) reviewStages.push(slot("review", saved?.review, saved?.options?.review));
   return {
+    managed: saved?.managed !== false,
     mode: modes.some(mode => mode.id === saved?.mode) ? saved.mode : modes[0].id,
     reviewStrategy: strategyFor({ reviewStrategy: saved?.reviewStrategy, reviewStages }).id,
     implementer: slot("implement", saved?.implement, saved?.options?.implement),
@@ -96,6 +97,7 @@ export function cloneReviewStage(stage, pin = false) {
 
 export function pipelineSettings(team, pin = false) {
   return {
+    managed: team.managed !== false,
     mode: team.mode, reviewStrategy: strategyFor(team).id, implement: team.implementer.agent, test: team.tester.agent,
     options: {
       implement: copyOptions("implement", team.implementer, pin),
@@ -109,7 +111,8 @@ export function pipelineSettings(team, pin = false) {
 export function teamRoles(team) {
   const role = (slot, kind) => ({ id: slot.agent, options: selectedOptions(kind, slot) });
   return [
-    { ...role(team.implementer, "implement"), role: "Implementer", stage: "lead", skills: [roleSkills.orchestration, roleSkills.implement] },
+    { ...role(team.implementer, "implement"), role: "Implementer", stage: "lead",
+      skills: team.managed ? [roleSkills.implement] : [roleSkills.orchestration, roleSkills.implement] },
     ...team.reviewStages.map((slot, index) => ({
       ...role(slot, "review"), role: "Reviewer", stage: "review-" + (index + 1),
       round: index + 1, focus: slot.focus ?? "general", skills: [roleSkills.review],

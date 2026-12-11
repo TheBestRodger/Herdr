@@ -58,6 +58,7 @@ export const pickFiles = opts => host.pickFiles?.(opts) ?? null;
 export const hc = args => host.hc?.(args);
 export const notify = message => host.notifications.push(message);
 export const closeOverlay = id => { host.closedOverlays.push(id); return null; };
+export const openOverlay = spec => host.openOverlay?.(spec);
 export const appHome = () => host.appHomeDir;
 export const home = () => host.homeDir;
 export const window = () => ({ active: true, visible: true, platform: process.platform === "win32" ? "windows" : "linux" });
@@ -71,7 +72,7 @@ export const theme = () => ({});
 export const noOp = () => {};
 export const knownAgents = options => host.knownAgents(options);
 export { noOp as props, noOp as layout,
-  noOp as openOverlay, noOp as pickFolder, noOp as nextCommand,
+  noOp as pickFolder, noOp as nextCommand,
   noOp as checking, noOp as machines, noOp as terminalRows };
 
 // Style methods return the element. Conditions and list ranges still run the panel's own code.
@@ -93,6 +94,14 @@ export function renderHandlers(view, cx, event) {
 
 export const renderButtons = (view, cx) => renderHandlers(view, cx, "on_click");
 
+// Capture text children as the panel builds them. No GPUI layout runs in this host.
+export function renderText(view, cx) {
+  const text = [], previous = capturing;
+  capturing = { text };
+  try { view.render(cx); } finally { capturing = previous; }
+  return text;
+}
+
 export function div(id, listInfo) {
   let elementId = typeof id === "string" ? id : null;
   const el = new Proxy({}, { get: (_, method) => {
@@ -103,6 +112,9 @@ export function div(id, listInfo) {
     }
     if (method === "on_item_click" && listInfo) {
       return handler => { listInfo.onItemClick = handler; return el; };
+    }
+    if (method === "child" && capturing?.text) {
+      return child => { if (typeof child === "string") capturing.text.push(child); return el; };
     }
     if (capturing?.event === method && elementId) {
       return (...args) => {

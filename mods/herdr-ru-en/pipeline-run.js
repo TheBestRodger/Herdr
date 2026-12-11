@@ -1,0 +1,75 @@
+import { checking, closeOverlay, notify } from "herdr";
+import { bundledFile, checkLaunchProject, recordContext, uniqueFiles } from "./context-files.js";
+import { tr } from "./language.js";
+import { PipelineEngine } from "./pipeline-engine.js";
+import { createTransport } from "./pipeline-transport.js";
+import { runView } from "./run-view.js";
+
+// Keep the existing context picker in sync with actual terminal launches.
+// Only file references and role settings belong there, never messages or votes.
+function markContext({ config, roles }, id) {
+  const rows = roles.filter(role => role.id === id && role.address).map(row => ({
+    role: row.role, stage: row.stage, ...(row.round ? { round: row.round, focus: row.focus } : {}),
+    ...(!row.native ? { model: row.options.model, effort: row.options.effort } : {}),
+    files: uniqueFiles([...row.skills.map(bundledFile), ...(config.selection[id] ?? [])]),
+  }));
+  recordContext(config.project, id, rows, config.runId);
+}
+
+export default class PipelineRun {
+  init({ config, overlay }, cx) {
+    this.overlay = overlay;
+    this.engine = new PipelineEngine(config, createTransport(config), {
+      validate: () => checkLaunchProject(config.project, config.project.space),
+      onLaunch: role => markContext(this.engine, role.id),
+    });
+    this.engine.action = (name, key, cx) => this.action(name, key, cx);
+    if (checking()) return;
+    cx.timer.every(2000, tick => this.pump(tick));
+    this.pump(cx);
+  }
+
+  pump(cx) {
+    const engine = this.engine;
+    if (this.closed || engine.busy || engine.endedAt != null || engine.phase === "decide") return;
+    cx.spawn(async task => {
+      if (this.closed) return;
+      try {
+        await engine.tick();
+      } catch (error) {
+        engine.paused = true;
+        notify({ title: tr("Orchestration"), body: String(error), level: "error" });
+      }
+      if (!this.closed) task.notify();
+    });
+  }
+
+  action(name, key, cx) {
+    const engine = this.engine;
+    if (this.closed) return;
+    if (name === "close" && engine.endedAt != null) return closeOverlay(this.overlay);
+    if (name === "toggle") engine.compact = !engine.compact;
+    if (name === "show") {
+      const address = engine.roles.find(role => role.stage === key)?.address;
+      if (address) engine.transport.show(address);
+    }
+    if (engine.endedAt == null) {
+      if (name === "cancel") {
+        const stopped = engine.cancel();
+        cx.spawn(async task => { await stopped; if (!this.closed) task.notify(); });
+      }
+      if (name === "pause" || name === "resume") engine.paused = name === "pause";
+      if (name === "retry") engine.retry(key);
+      if (["accept", "skip", "continue"].includes(name)) engine.decide(name, key);
+      if (["retry", "resume", "continue"].includes(name)) this.pump(cx);
+    }
+    cx.notify();
+  }
+
+  render(cx) { return runView(this.engine, cx); }
+
+  close() {
+    this.closed = true;
+    if (this.engine.endedAt == null) this.engine.finish("cancelled");
+  }
+}

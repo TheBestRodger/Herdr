@@ -112,9 +112,11 @@ export function planView(team, roles) {
   const strategy = strategyFor(team);
   const mode = modes.find(item => item.id === team.mode);
   return v_flex().id("pipeline-plan").flex_1().min_h(0).overflow_y_scrollbar().mode("always").px(16).pb(8).gap(6)
-    .child(div().flex_none().text_size(13).font_medium().child(tr(team.tester.agent ? mode.label : mode.noTest) + " · " + tr(strategy.label)))
+    .child(div().flex_none().text_size(13).font_medium().child([tr(team.managed ? "Herdr · live" : "Lead agent"),
+      tr(team.tester.agent ? mode.label : mode.noTest), tr(strategy.label)].join(" · ")))
     .when(strategy.id === "consensus", el => el.child(div().flex_none().text_size(12).text_color(t.foreground)
-      .child(tr("Reviewers compare findings and revisit disputes once. Unresolved items stay in the report."))))
+      .child(tr(team.managed ? "Reviewers revisit disputes once. You decide which remaining changes to accept."
+        : "Reviewers compare findings and revisit disputes once. Unresolved items stay in the report."))))
     .child(div().flex_none().text_size(11.5).text_color(t.muted)
       .child(tr(checkingAgents ? "Checking installed agents…" : !programs ? "Could not check installed agents"
         : "Herdr checks CLI installation only. Account and model access may vary.")))
@@ -122,7 +124,8 @@ export function planView(team, roles) {
       const labels = agentOptionLabels(id, options);
       const label = [tr(role) + (round ? " " + round : ""), agents[id].name,
         round && tr(reviewFocuses.find(item => item.id === focus).label)].filter(Boolean).join(" · ");
-      const files = [...skills, ...selectedFiles(project, id).map(file => file.path)].join(" · ");
+      const files = [...skills, ...selectedFiles(project, id).filter(file => !team.managed || file.source !== "herdr")
+        .map(file => file.path)].join(" · ");
       const status = !checkingAgents && programs && cliStatus(id, programs, project.machine);
       const native = status === "Server launcher controls model and permissions";
       return v_flex().flex_none().gap(3).px(9).py(7).rounded(7).border_1().border_color(t.border).bg(t.raised)

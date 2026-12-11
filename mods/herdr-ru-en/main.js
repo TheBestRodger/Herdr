@@ -4,6 +4,7 @@ import Tabs from "./tabs.js";
 import Launchers from "./launchers.js";
 import AgentOptionsPopup from "./agent-options.js";
 import Orchestration from "./orchestration.js";
+import PipelineRun from "./pipeline-run.js";
 import Servers from "./servers.js";
 import Spaces from "./spaces.js";
 import Agents from "./agents.js";
@@ -18,7 +19,8 @@ import CopyView from "./copy-view.js";
 import ContextPanel from "./context-panel.js";
 
 const panels = { tabs: Tabs, launchers: Launchers, agentOptions: AgentOptionsPopup, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
-  pane: Pane, files: Files, changes: Changes, context: ContextPanel, newMenu: NewMenu, menu: Menu, orchestration: Orchestration, copyView: CopyView };
+  pane: Pane, files: Files, changes: Changes, context: ContextPanel, newMenu: NewMenu, menu: Menu,
+  orchestration: Orchestration, pipelineRun: PipelineRun, copyView: CopyView };
 
 export default class BilingualWorkspace extends View {
   init(initialProps, cx) {
