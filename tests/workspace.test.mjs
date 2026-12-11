@@ -838,7 +838,10 @@ test("team context resolves files once across roles and distinguishes sessions o
   host.space.machine = "builder"; host.space.folder = folder;
   host.appHomeDir = process.cwd();
   const calls = [];
-  host.readOnMachine = async (on, path) => { calls.push([on, path]); return path.endsWith("SKILL.md") ? "x".repeat(9000) : "server rules"; };
+  host.readOnMachine = async (on, path) => {
+    calls.push([on, path]);
+    return path.endsWith("SKILL.md") ? "PRIVATE REVIEWER TEXT" : "server rules";
+  };
   t.after(() => { delete host.readOnMachine; });
   const location = contextProject(), rules = { source: "project", path: "AGENTS.md" };
   const skill = { source: "user", path: "/remote/skills/special/SKILL.md" };
@@ -852,6 +855,7 @@ test("team context resolves files once across roles and distinguishes sessions o
   form.launch(cx); await cx.drain();
   assert.equal(form.error, "");
   const { plan, argv } = latestOrchestrationLaunch();
+  assert.doesNotMatch(argv.at(-1), /PRIVATE REVIEWER TEXT/);
   assert.deepEqual(calls, [["builder", folder + "/AGENTS.md"], ["builder", skill.path]]);
   assert.deepEqual(plan.context.byAgent, { codex: [0], agy: [0, 1] });
   assert.deepEqual(plan.context.files, [
@@ -863,6 +867,89 @@ test("team context resolves files once across roles and distinguishes sessions o
   const review = contextHistory(location, "codex", { receipt: { id: plan.contextRun, role: "review-2" } });
   assert.deepEqual(review[0].files, [bundledFile("herdr-reviewer"), rules]);
   assert.equal(review.length, 1);
+});
+
+test("the lead can route helper paths without receiving private reviewer or tester text over SSH", async t => {
+  const root = project(t), cx = taskContext(), folder = "/work/project";
+  host.appHomeDir = root;
+  const skills = join("mods", "herdr-ru-en", "skills");
+  cpSync(join(process.cwd(), skills), join(root, skills), { recursive: true });
+  host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target: "test-host", folder, allowAgentSsh: true }]);
+  const location = contextProject();
+  const review = { source: "project", path: "review/AGENTS.md" };
+  const testRules = { source: "user", path: join(root, "SKILL.md") };
+  writeFileSync(testRules.path, "PRIVATE TESTER TEXT");
+  host.execSsh = async () => ({ code: 0, stdout: "herdr-ssh-output\0PRIVATE REVIEWER TEXT" });
+  t.after(() => { delete host.execSsh; });
+  selectFile(location, "agy", review, true);
+  selectFile(location, "claude", testRules, true);
+  const form = new Orchestration();
+  form.init({ ...location, space: "s1" });
+  form.managed = false;
+  form.tester.agent = "claude";
+  form.task.set_value("Review and test");
+  form.launch(cx); await cx.drain();
+  assert.equal(form.error, "");
+  const { plan } = latestOrchestrationLaunch();
+  assert.doesNotMatch(launchedAgent().args.at(-1), /PRIVATE (REVIEWER|TESTER) TEXT/);
+  assert.deepEqual(plan.context.byAgent, { agy: [0], claude: [1] });
+  assert.deepEqual(plan.context.files, [
+    { path: folder + "/" + review.path, location: "SSH project" },
+    { path: testRules.path, location: "agent machine" },
+  ]);
+  assert.deepEqual(contextHistory(location, "agy")[0].files, [bundledFile("herdr-reviewer"), review]);
+  assert.deepEqual(contextHistory(location, "claude")[0].files, [bundledFile("herdr-tester"), testRules]);
+});
+
+test("both drivers assign role skills once even with project, personal and renamed copies", async t => {
+  const folder = project(t), cx = taskContext(), projectInfo = contextProject();
+  const skills = "mods/herdr-ru-en/skills";
+  host.appHomeDir = folder;
+  cpSync(join(process.cwd(), skills), join(folder, skills), { recursive: true });
+  const files = [
+    bundledFile("herdr-orchestration"),
+    { source: "project", path: skills + "/herdr-developer/SKILL.md" },
+    { source: "user", path: join(folder, skills, "herdr-tester", "SKILL.md") },
+    { source: "project", path: "copy/SKILL.md" },
+    { source: "project", path: "AGENTS.md" },
+    { source: "project", path: "custom/SKILL.md" },
+  ];
+  for (const dir of ["copy", "custom"]) mkdirSync(join(folder, dir));
+  writeFileSync(join(folder, "copy/SKILL.md"), "\uFEFF---\r\nname: 'herdr-developer'\r\ndescription: developer\r\n---\r\nWRONG ROLE");
+  writeFileSync(join(folder, "AGENTS.md"), "Shared project rules");
+  writeFileSync(join(folder, "custom/SKILL.md"), "---\nname: custom\n---\nCustom guidance mentions herdr-developer");
+  for (const file of files) selectFile(projectInfo, "codex", file, true);
+  let config;
+  const previous = host.openOverlay;
+  host.openOverlay = spec => { config = spec.props.config; };
+  t.after(() => { host.openOverlay = previous; });
+  const form = new Orchestration();
+  form.init({ ...projectInfo, space: "s1" });
+  form.reviewStages[0].agent = "codex";
+  form.task.set_value("Review only");
+  for (const managed of [true, false]) {
+    form.managed = managed;
+    form.launch(cx); await cx.drain();
+    assert.equal(form.error, "");
+    const run = managed ? config : latestOrchestrationLaunch().plan;
+    assert.deepEqual(run.context.byAgent, { codex: [0, 1] });
+    assert.deepEqual(run.context.files.map(row => row.text), [
+      "Shared project rules", "---\nname: custom\n---\nCustom guidance mentions herdr-developer",
+    ]);
+    if (managed) {
+      assert.deepEqual(run.selection.codex, files.slice(-2));
+      const { managedPrompt } = await import("../mods/herdr-ru-en/pipeline-protocol.js");
+      const prompt = managedPrompt(run, run.roles[1], "review", { initial: true }, "review1");
+      assert.match(prompt, /name: herdr-reviewer/);
+      assert.doesNotMatch(prompt, /WRONG ROLE|name: herdr-(developer|tester|orchestration)/);
+    } else {
+      const rows = contextHistory(projectInfo, "codex");
+      assert.deepEqual(rows[1].files, [bundledFile("herdr-reviewer"), ...files.slice(-2)]);
+    }
+  }
+  assert.deepEqual(selectedFiles(projectInfo, "codex"), files);
+  startAgent("codex", false, cx); await cx.drain();
+  assert.deepEqual(contextHistory(projectInfo, "codex")[0].files, files);
 });
 
 test("adding context to an open chat targets the reported idle agent and records successful sends", async t => {
@@ -893,6 +980,32 @@ test("adding context to an open chat targets the reported idle agent and records
   assert.ok(sent[0].at(-1).includes("chat instructions"));
   assert.deepEqual(contextHistory(contextProject(), "claude", { key: '["t1",123]' })[0].files, [rules]);
   assert.deepEqual(contextHistory(contextProject(), "claude", { key: '["t2",123]' }), []);
+  panel.close();
+});
+
+test("adding context to a live reviewer keeps the assigned role and the ordinary launch selection", async t => {
+  const root = project(t), cx = taskContext(), panel = new ContextPanel();
+  host.space.tabs = [{ id: "tab1", name: "Codex", active: true }];
+  host.focusedState = { space: "s1", tab: "tab1", terminal: "t1" };
+  host.terminalsList = [{ address: "t1", created_ms: 123, argv: ["codex", "--", "Herdr: herdr-ctx-abc-def.review-1"] }];
+  host.agentList = [{ address: "t1", space: "s1", tab: "tab1", program: { key: "codex" }, status: "idle" }];
+  const rules = { source: "project", path: "AGENTS.md" };
+  const skill = { source: "project", path: "mods\\herdr-ru-en\\skills\\HERDR-DEVELOPER\\SKILL.md" };
+  writeFileSync(join(root, rules.path), "Team instructions");
+  const location = contextProject();
+  selectFile(location, "codex", skill, true);
+  const sent = [];
+  host.hc = async args => { sent.push(args.at(-1)); return { code: 0 }; };
+  t.after(() => { delete host.hc; });
+  panel.init({});
+  assert.equal(renderButtons(panel, cx).has("context-send"), false);
+  selectFile(location, "codex", rules, true);
+  renderButtons(panel, cx).get("context-send")({}, cx); await cx.drain();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /Team instructions[\s\S]*Keep your assigned role/);
+  assert.doesNotMatch(sent[0], /HERDR-DEVELOPER/);
+  assert.deepEqual(contextHistory(location, "codex", { key: '["t1",123]' })[0].files, [rules]);
+  assert.deepEqual(selectedFiles(location, "codex"), [skill, rules]);
   panel.close();
 });
 

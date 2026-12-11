@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { Button, h_flex, Input, InputState, v_flex } from "gpui-base";
 import { theme } from "herdr";
 import { agentOptionLabels } from "./agent-options.js";
-import { selectedFiles } from "./context-files.js";
+import { isRoleSkill, selectedFiles } from "./context-files.js";
 import { tr } from "./language.js";
 import { dragMarker } from "./pipeline-window.js";
 import { agents, modes, reviewFocuses, savedPipelines, savePipeline, strategyFor, templates } from "./pipelines.js";
@@ -126,7 +126,7 @@ export function planView(team, roles) {
       const labels = agentOptionLabels(id, options);
       const label = [tr(role) + (round ? " " + round : ""), agents[id].name,
         round && tr(reviewFocuses.find(item => item.id === focus).label)].filter(Boolean).join(" · ");
-      const files = [...skills, ...selectedFiles(project, id).filter(file => !team.managed || file.source !== "herdr")
+      const files = [...skills, ...selectedFiles(project, id).filter(file => !isRoleSkill(file))
         .map(file => file.path)].join(" · ");
       const status = !checkingAgents && programs && cliStatus(id, programs, project.machine);
       const native = status === "Server launcher controls model and permissions";

@@ -3,7 +3,8 @@ import { Button, Checkbox, Editor, EditorState, h_flex, Input, InputState, v_fle
 import { agents, checking, closeOverlay, focused, hc, openOverlay, pickFiles, terminals, theme, window } from "herdr";
 import {
   absolutePath, attachmentText, chatKey, checkLaunchProject, contextHistory, contextProject, contextPrompt, contextSelection, discoverFiles, fileKey,
-  instructionFile, projectFileAtPath, projectKey, readContextFile, recordContext, resolveContext, selectFile, selectedFiles, terminalReceipt,
+  instructionFile, isRoleSkill, projectFileAtPath, projectKey, readContextFile, recordContext, resolveSelection,
+  selectFile, selectedFiles, terminalReceipt,
 } from "./context-files.js";
 import { tr } from "./language.js";
 import { reviewFocuses } from "./pipelines.js";
@@ -11,11 +12,13 @@ import { activeSpace, agentPresets, isDeepSeek, sshProjectInstructions } from ".
 
 const sources = { project: "Project files", herdr: "Herdr skills", user: "Personal files" };
 
-export function openContextDialog(project, agent) {
+export function openContextDialog(project, agent, { team = false } = {}) {
   const { folder, target, machine } = project;
   openOverlay({ mod: "herdr-ru-en", kind: "dialog", width: 510, height: 550,
-    props: { part: "context", project: { folder, target, machine }, agent } });
+    props: { part: "context", project: { folder, target, machine }, agent, team } });
 }
+
+const teamChat = chat => chat?.receipt && chat.receipt.role !== "agent";
 
 function activeChat() {
   const space = activeSpace(), focus = focused(), address = focus?.shown || focus?.terminal;
@@ -47,6 +50,7 @@ function button(id, label, action, selected = false) {
 export default class ContextPanel {
   init(options) {
     this.fixed = options.project;
+    this.team = options.team;
     this.overlay = options.overlay;
     this.agent = options.agent ?? "codex";
     this.catalog = {};
@@ -111,19 +115,22 @@ export default class ContextPanel {
     cx.notify();
   }
 
-  pick(project, agent, cx) {
+  pick(project, agent, cx, team) {
     const key = projectKey(project);
     cx.spawn(async task => {
       try {
         const paths = await pickFiles({ prompt: tr("Add instruction files"), multiple: true });
         if (!this.current(key) || !paths) return;
         const normalize = path => window()?.platform === "windows" ? path.replaceAll("\\", "/").toLowerCase() : path;
+        let skipped = false;
         for (const path of paths.filter(instructionFile)) {
+          if (team && isRoleSkill({ path })) { skipped = true; continue; }
           const file = project.target ? null : projectFileAtPath(project, path);
           const personal = this.catalog.user?.find(candidate => normalize(candidate.path) === normalize(path));
           selectFile(project, agent, file?.source === "project" ? file : personal ?? { source: "user", path }, true);
         }
-        this.note = paths.every(instructionFile) ? "" : tr("Choose an AGENTS.md, AGENTS.override.md or SKILL.md file.");
+        this.note = skipped ? tr("Herdr assigns team skills automatically.") :
+          paths.every(instructionFile) ? "" : tr("Choose an AGENTS.md, AGENTS.override.md or SKILL.md file.");
       } catch (error) {
         if (this.current(key)) this.note = error.message || String(error);
       }
@@ -149,7 +156,7 @@ export default class ContextPanel {
 
   send(project, chat, cx) {
     if (this.sending || !chat?.ready || this.agent !== chat.id) return;
-    const key = projectKey(project), selection = contextSelection(project, [chat.id]);
+    const key = projectKey(project), chosen = contextSelection(project, [chat.id]);
     const ensureChat = () => {
       checkLaunchProject(project, chat.space);
       const current = activeChat();
@@ -162,11 +169,16 @@ export default class ContextPanel {
     cx.spawn(async task => {
       try {
         ensureChat();
-        const context = await resolveContext(project, selection);
-        if (!context) return;
+        const { selection, context } = await resolveSelection(project, chosen, { team: teamChat(chat) });
         ensureChat();
+        if (!context) {
+          this.note = tr("No extra files selected.");
+          return;
+        }
         const message = (project.target ? sshProjectInstructions(project) + "\n\n" : "") +
-          contextPrompt(context.files) + "\nUse this context for the user's requests.";
+          contextPrompt(context.files) + (teamChat(chat)
+            ? "\nKeep your assigned role, permissions, task scope and response format."
+            : "\nUse this context for the user's requests.");
         const result = await hc(["send", "--if", "idle", "--", chat.address, message]);
         if (result.code !== 0) throw new Error(result.stderr.trim() || tr("Could not add context to the chat."));
         recordContext(project, chat.id, [{ role: "Added to chat", address: chat.address, files: selection[chat.id] }], chat.key);
@@ -226,11 +238,13 @@ export default class ContextPanel {
         .child(div().flex_1().min_w(0).truncate().tooltip(this.preview.file.path).child(this.preview.file.path)))
         .child(this.editor ? Editor.new(this.editor).flex_1().min_h(0).w_full() : hint(this.preview.error || tr("Loading…")));
     }
-    const agent = this.agent, selected = selectedFiles(project, agent), selectedKeys = new Set(selected.map(fileKey));
+    const agent = this.agent, inspected = chat?.id === agent ? chat : null;
+    const team = this.team || teamChat(inspected);
+    const selectable = file => !team || !isRoleSkill(file);
+    const selected = selectedFiles(project, agent).filter(selectable), selectedKeys = new Set(selected.map(fileKey));
     const remote = project.target || project.machine, path = this.filter.value();
     const findLabel = tr(remote ? "Find a file or enter a server path…" : "Find instruction file…");
     const location = [project.machine || project.target, project.folder].filter(Boolean).join(" · ");
-    const inspected = chat?.id === agent ? chat : null;
     const body = v_flex().id("context-files").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(5);
     if (this.showLast) {
       const last = contextHistory(project, agent, inspected);
@@ -249,9 +263,10 @@ export default class ContextPanel {
     } else {
       const filter = this.filter.value().trim().toLowerCase();
       for (const [source, label] of Object.entries(sources)) {
+        if (team && source === "herdr") continue;
         const found = this.catalog[source] ?? [];
         const files = new Map([...selected.filter(file => file.source === source), ...found].map(file => [fileKey(file), file]));
-        const visible = [...files.values()].filter(file => file.path.toLowerCase().includes(filter));
+        const visible = [...files.values()].filter(file => selectable(file) && file.path.toLowerCase().includes(filter));
         body.child(div().pt(5).font_medium().child(tr(label)));
         if (this.errors[source]) body.child(hint(this.errors[source]));
         else if (!visible.length) body.child(hint(tr(this.catalog[source] ? "No matching instruction files." : "Loading…")));
@@ -270,11 +285,12 @@ export default class ContextPanel {
         .child(Input.new(this.filter).h_full().w_full().px(6).text_size(12).accessibility_label(findLabel)))))
       .child(body)
       .child(v_flex().flex_none().p(8).gap(6).border_t(1).border_color(t.border)
-        .child(hint(tr(this.showLast ? "The CLI may also load instructions on its own." : "Selected files apply to new launches of this agent.")))
+        .child(hint(tr(this.showLast ? "The CLI may also load instructions on its own." :
+          team ? "Herdr assigns team skills automatically." : "Selected files apply to new launches of this agent.")))
         .when(Boolean(this.note), el => el.child(hint(this.note)))
         .child(h_flex().flex_wrap().gap(5)
-          .when(!project.machine && !this.showLast, el => el.child(button("context-add", tr("Add file…"), cx => this.pick(project, agent, cx))))
-          .when(Boolean(remote && !this.showLast && absolutePath(path) && instructionFile(path)), el =>
+          .when(!project.machine && !this.showLast, el => el.child(button("context-add", tr("Add file…"), cx => this.pick(project, agent, cx, team))))
+          .when(Boolean(remote && !this.showLast && absolutePath(path) && instructionFile(path) && selectable({ path })), el =>
             el.child(button("context-add-path", tr("Add server file"), cx => this.addPath(project, agent, path, cx))))
           .when(Boolean(!this.showLast && selected.length && chat?.ready && chat.id === agent && !this.sending), el =>
             el.child(button("context-send", tr("Add to open chat"), cx => this.send(project, chat, cx))))));

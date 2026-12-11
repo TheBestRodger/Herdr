@@ -35,7 +35,7 @@
 
 Откройте **Контекст** рядом с кнопками **Файлы** и **Изменения**, выберите агента и отметьте нужные `AGENTS.md` и `SKILL.md`. Панель ищет их в папке проекта, личных каталогах инструкций и среди навыков Herdr. Введите часть пути для поиска или нажмите значок файла справа, чтобы прочитать его. Кнопка **Добавить файл…** позволяет выбрать инструкцию из другой папки на компьютере. Для файла на сервере введите его абсолютный путь и нажмите **Добавить файл с сервера**.
 
-Выбор сохраняется отдельно для каждого проекта и агента. При запуске Herdr передаёт выбранные файлы в первое сообщение. Для объёмного файла агент получает путь и указание прочитать его целиком. В оркестрации каждая роль получает инструкции своего агента вместе с навыком роли. Из настроек роли выбор открывается кнопкой **Контекст агента**.
+Выбор сохраняется отдельно для каждого проекта и агента. При запуске Herdr передаёт выбранные файлы в первое сообщение. Для объёмного файла агент получает путь и указание прочитать его целиком. В оркестрации роли одного клиента используют общие личные и проектные инструкции. Herdr назначает встроенные навыки по ролям и пропускает их копии в дополнительных файлах. Выбор для обычного запуска сохраняется. Из настроек роли выбор открывается кнопкой **Контекст агента**.
 
 Выберите вкладку агента и нажмите **В этой вкладке**, чтобы увидеть файлы, которые передал Herdr при запуске или позже через **Добавить в открытый чат**. Эта кнопка доступна, когда агент ожидает задачу. Изменение галочек задаёт контекст для следующих запусков. CLI также может самостоятельно загружать инструкции и навыки. В SSH-проекте файлы проекта берутся с сервера, а личные файлы — с компьютера, на котором запущен агент.
 
@@ -84,7 +84,7 @@
 
 По умолчанию выбран **Herdr · монитор**. Herdr через Core запускает каждую роль в отдельном терминале, проверяет ответы и переключает этапы. Одновременно работают до трёх агентов. В первом сообщении каждый получает задачу, выбранные личные и проектные инструкции и только свой встроенный навык. Для обсуждения и повторных проверок Herdr возвращается в те же терминалы. Ревьюеры получают указание работать только на чтение. Код меняет исполнитель.
 
-В режиме **Ведущий агент** исполнитель сам запускает помощников через `hc` и передаёт им контекст по [инструкции](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md). Следите за работой в его терминале. Для подсчёта голосов в локальных и SSH-проектах он может использовать [скрипт Node.js](mods/herdr-ru-en/review-consensus.cjs). На машине Herdr или без Node.js ведущий считает голоса сам.
+В режиме **Ведущий агент** исполнитель сам запускает помощников через `hc` по [инструкции](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md). Для файлов, выбранных только для помощников, Herdr передаёт ведущему лишь пути и расположение. Каждый помощник читает назначенные ему файлы сам. Права доступа к файловой системе задаёт среда запуска. Для подсчёта голосов в локальных и SSH-проектах ведущий может использовать [скрипт Node.js](mods/herdr-ru-en/review-consensus.cjs). На машине Herdr или без Node.js ведущий считает голоса сам.
 
 ### Как пользоваться монитором
 
@@ -95,6 +95,7 @@
 В окне видны текущий этап, модели, состояние и время работы каждой роли. Если Core передаёт расход токенов для всех запущенных ролей, внизу показана сумма. В остальных случаях **Оценка входных токенов** учитывает только длину сообщений, отправленных Herdr. По ней нельзя определить стоимость запуска.
 
 - **↗** открывает терминал роли. При статусе **Нужно внимание** проверьте запрос на вход или разрешение. При ошибке устраните причину и нажмите **Повторить** у нужной роли. Неполный ответ требует проверки, даже если агент уже ждёт новую задачу.
+- Монитор ждёт ответ на каждом шаге до 30 минут. Для роли Codex с явно выбранным уровнем **Длительная** (`persistent`) этот срок составляет 24 часа. После тайм-аута **Повторить** возобновляет наблюдение за тем же терминалом.
 - **Свернуть** оставляет компактную строку статуса. **Пауза** приостанавливает выдачу новых заданий. Уже запущенные агенты продолжают работу. **Возобновить** возвращает команду к плану.
 - **Отмена** прекращает выдачу заданий и отправляет работающим агентам запрос на прерывание. Внесённые изменения остаются в проекте.
 
@@ -102,17 +103,19 @@
 
 ### Порядок проверок
 
-Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами.
+Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами. Для проверки без изменений укажите в задаче «Только ревью, код не менять». Это указание действует при любой стратегии, в том числе после согласования и при повторной проверке.
 
 - **По очереди** — исполнитель проверяет и исправляет замечания между раундами. В режиме монитора выполняются все назначенные раунды.
 - **Параллельно** — одновременно работают до трёх ревьюеров. Исполнитель получает замечания после завершения всех раундов.
 - **Согласование** — два или больше ревьюеров независимо проверяют код, затем обсуждают общий список замечаний. До конца обсуждения оставьте проверяемую версию кода без изменений.
 
-Тестировщик, если назначен, проверяет итоговый код. Если тесты упали, в мониторе выберите **Исправить и проверить → Продолжить**, чтобы поручить исполнителю исправление и повторить проверку. **Остановить запуск → Продолжить** завершает запуск со статусом **Отменено**. Если повторная проверка не прошла, откройте терминал тестировщика, разберите причину и нажмите **Повторить**.
+Тестировщик, если назначен, сообщает результат каждой обязательной проверки. Для успеха нужны все результаты со статусом `passed`. Если проверка заблокирована, устраните указанную причину и нажмите **Повторить**. Монитор сверит новый отчёт со списком уже заявленных обязательных проверок.
+
+Если тесты упали и задача разрешает правки, выберите **Исправить и проверить → Продолжить**, чтобы поручить исполнителю исправление и повторить проверку. **Остановить запуск → Продолжить** завершает запуск со статусом **Отменено**. Если повторная проверка не прошла, откройте терминал тестировщика, разберите причину и нажмите **Повторить**.
 
 ### Как согласовать замечания к PR
 
-Откройте **Пайплайны → Согласование PR · Codex + Neon** или выберите **Согласование** при двух и более раундах. В поле **Границы PR** можно указать базу и цель, например «Сравнить с main. В этом PR исправляем только пагинацию поиска». Поле действует на один запуск. Для проверки без изменений прямо укажите в задаче «Только ревью, код не менять».
+Откройте **Пайплайны → Согласование PR · Codex + Neon** или выберите **Согласование** при двух и более раундах. В поле **Границы PR** можно указать базу и цель, например «Сравнить с main. В этом PR исправляем только пагинацию поиска». Поле действует на один запуск.
 
 В режиме монитора Herdr объединяет совпадающие замечания, присваивает им номера и передаёт всем ревьюерам один список без имён авторов. На этапе **Сверка** каждый участник обосновывает свой голос по каждому пункту. На этапе **Обсуждение** ревьюеры один раз пересматривают спорные замечания с учётом аргументов коллег.
 
@@ -177,9 +180,9 @@ Press **Ctrl+Alt+O** or choose **+ → Orchestration**. In **Pipelines**, start 
 
 Choose 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between rounds. **Parallel** runs up to three reviewers at once and waits for all reviews before fixes. **Consensus** adds a vote and a discussion of disputed findings.
 
-The default **Herdr · live** mode runs up to three agents at once through Core. Herdr opens a terminal for each role, sends its selected user and project instructions along with its own built-in skill, and validates each reply. Reviewers are instructed to leave files untouched. The implementer makes the edits.
+The default **Herdr · live** mode runs up to three agents at once through Core. Herdr opens a terminal for each role and validates each reply. Roles using the same client share its selected user and project instructions. In both modes Herdr assigns built-in skills by role and skips copies in the extra files. Ask for a read-only review in the task to keep every strategy read-only through testing and follow-ups.
 
-Select **Lead agent** to let the implementer coordinate the team through `hc` and follow the run in its terminal. The lead can use the [Node.js helper](mods/herdr-ru-en/review-consensus.cjs) to tally votes in local and SSH projects. On a connected Herdr machine or without Node, the lead counts votes itself.
+Select **Lead agent** to let the implementer coordinate the team through `hc` and follow the run in its terminal. For files assigned only to helpers, the lead receives just the paths and locations. Each helper reads its own files. Filesystem access still depends on the environment. The lead can use the [Node.js helper](mods/herdr-ru-en/review-consensus.cjs) to tally votes in local and SSH projects. On a connected Herdr machine or without Node, the lead counts votes itself.
 
 **Launch plan** shows the team, context and installed CLI checks. Enter the task and choose **Run team** or press **Ctrl+Enter**. In SSH projects the clients run locally and work via SSH. Connected Herdr machines run all roles through their own Herdr Core.
 
@@ -190,10 +193,12 @@ See sample screens for [review progress](layouts/previews/pipeline.png) and [res
 The live window shows the phase, model, status and elapsed time for each role. When Core provides token usage for every active role, the footer shows the total. Otherwise **Estimated input tokens** approximates only the messages sent by Herdr. It cannot tell you the cost of the run.
 
 - Use **↗** to open a terminal for sign-in or approvals. If a reply is incomplete or a step fails, inspect the terminal and choose **Retry** on that role.
+- The monitor waits up to 30 minutes per turn, or 24 hours for a Codex role explicitly set to **Persistent**. After a timeout, **Retry** resumes watching the same terminal.
+- A tester must report a pass for every required check. If a check is blocked, resolve the reported cause and choose **Retry**. Herdr checks that the new report includes all previously listed required checks.
 - **Collapse** keeps a compact status bar. **Pause** holds new assignments while current work continues. **Resume** restarts scheduling. **Cancel** requests interruption of working agents and leaves existing edits in place.
 - The monitor keeps run state in memory. It cannot resume a run after Herdr restarts. It creates no logs, reports or backups.
 
-For **Consensus**, choose at least two reviewers and optionally enter the base and boundaries under **PR scope** for this run. Ask for a read-only review in the task if you want no edits. Keep the code unchanged during review. Herdr merges identical findings and sends the same anonymized list to the original reviewers. Each reviewer must explain every vote. They reconsider disagreements once.
+For **Consensus**, choose at least two reviewers and optionally enter the base and boundaries under **PR scope** for this run. Keep the code unchanged during review. Herdr merges identical findings and sends the same anonymized list to the original reviewers. Each reviewer must explain every vote. They reconsider disagreements once.
 
 Unanimous `fix` items go to the implementer for verification. A unanimous `extra`, `out` or `reject` skips optional, unrelated or disproved findings respectively. For differing votes or any remaining `unsure`, read the reviewers' reasons in **Decisions**. Choose **Accept** or **Skip** for each item, then **Continue**.
 

@@ -2,7 +2,8 @@ import { div } from "gpui-kit";
 import { Button, h_flex, Input, InputState, Textarea, TextareaState, v_flex } from "gpui-base";
 import { appHome, closeOverlay, knownAgents, notify, openOverlay, readTextFile, shared, setShared, spaces, theme } from "herdr";
 import {
-  bundledFile, bundledPath, checkLaunchProject, contextSelection, newContextRun, recordContext, resolveContext, roleSkills, selectedFiles, uniqueFiles,
+  bundledFile, bundledPath, checkLaunchProject, contextSelection, isRoleSkill, newContextRun, recordContext,
+  resolveSelection, roleSkills, selectedFiles, uniqueFiles,
 } from "./context-files.js";
 import { openContextDialog } from "./context-panel.js";
 import {
@@ -202,11 +203,7 @@ export default class Orchestration {
     const { mode, reviewStrategy, implement, test, managed } = snapshot;
     const scope = this.prScope.value().trim();
     const roles = teamRoles(this);
-    const selection = contextSelection(this.project, roles.map(row => row.id));
-    // Managed roles receive their own skill directly, even when one client has several roles.
-    if (managed) for (const id of Object.keys(selection)) {
-      selection[id] = selection[id].filter(file => file.source !== "herdr");
-    }
+    const chosen = contextSelection(this.project, roles.map(row => row.id));
     this.launching = true;
     this.error = "";
     cx.notify();
@@ -241,7 +238,7 @@ export default class Orchestration {
         const space = spaces().find(space => space.id === spaceId);
         checkLaunchProject(this.project, spaceId);
         const ssh = sshProject(space);
-        const context = await resolveContext(this.project, selection);
+        const { selection, context } = await resolveSelection(this.project, chosen, { team: true, lead: managed ? null : implement });
         if (this.closed) return;
         checkLaunchProject(this.project, spaceId);
         const runId = newContextRun(), receipt = runId + ".lead";
@@ -292,7 +289,7 @@ export default class Orchestration {
         const sshContext = ssh ? sshProjectInstructions(ssh) + " " : "";
         const prompt = "Herdr: " + receipt + "\n" + instruction + sshContext + "Use the role assignments from this form. " +
           (plan.consensus ? "Follow the consensus protocol. Collect independent reports, then exchange findings with the same reviewers before applying any review fix. " : "") +
-          (context ? "Apply the context files selected for the implementer's client. Pass each helper the files selected for its own client. " : "") +
+          (context ? "Read only the context assigned to the implementer. Forward each helper's own paths and locations for it to read. Never open helper-only files. " : "") +
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
         const name = tr("Orchestration") + " · " + agents[implement].name;
         const leadArgs = argsFor(implement, roles[0].options);
@@ -421,10 +418,10 @@ export default class Orchestration {
             .when(agentId === "codex" && !this.project.machine, el => el.child(chip("orch-models-" + sectionId,
               tr("Load CLI models"), false, (_e, cx) => loadCodexModels(cx))))
             .child(chip("orch-context-" + sectionId, tr("Agent context"), false,
-              () => openContextDialog(this.project, agentId)))
+              () => openContextDialog(this.project, agentId, { team: true })))
             .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted)
               .child([...(role === "implement" && !this.managed ? [roleSkills.orchestration] : []), roleSkills[role],
-                ...selectedFiles(this.project, agentId).filter(file => !this.managed || file.source !== "herdr")
+                ...selectedFiles(this.project, agentId).filter(file => !isRoleSkill(file))
                   .map(file => file.path)].join(" · "))))
           .child(h_flex().flex_none().items_center().gap(8).pt(2)
             .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim)

@@ -5,6 +5,7 @@ import { tr } from "./language.js";
 const active = role => ["starting", "working", "blocked"].includes(role.status);
 const MAX_ACTIVE = 3;
 const RESPONSE_TIMEOUT = 30 * 60 * 1000;
+const PERSISTENT_TIMEOUT = 24 * 60 * 60 * 1000;
 
 // Bound each follow-up independently of the size of the full review.
 function batches(findings, votes = []) {
@@ -233,6 +234,7 @@ export class PipelineEngine {
       validate();
       const initial = !role.address;
       const payload = { ...payloads[results.length], initial, retry: Boolean(job.retry) };
+      if (this.phase === "test" && this.requiredChecks) payload.requiredChecks = this.requiredChecks;
       const prompt = managedPrompt(this.config, role, this.phase, payload, job.nonce);
       const reply = initial ? await this.transport.launch(role, prompt, validate)
         : await this.transport.send(role.address, prompt, validate);
@@ -278,7 +280,8 @@ export class PipelineEngine {
       }
       role.status = "working";
       const elapsed = this.now() - job.sentAt;
-      if (elapsed > RESPONSE_TIMEOUT) throw Error(tr("Timed out. Retry to check the same terminal."));
+      const timeout = role.id === "codex" && role.options?.effort === "persistent" ? PERSISTENT_TIMEOUT : RESPONSE_TIMEOUT;
+      if (elapsed > timeout) throw Error(tr("Timed out. Retry to check the same terminal."));
       if (state.status === "working") { job.settledAt = null; return; }
       // Some CLIs do not report status. A complete matching frame is still required.
       if (state.status === "unknown" && elapsed < 5000) return;
@@ -292,6 +295,14 @@ export class PipelineEngine {
         const grace = state.turn > job.turn ? 5000 : 45000;
         if (this.now() - job.settledAt < grace) return;
         throw Error(tr("No matching response. Inspect the terminal before retrying."));
+      }
+      // Remember the required set even when a check is blocked. A retry or a
+      // new tester terminal must account for it before the run can go green.
+      if (result.checkNames) {
+        const reported = new Set(result.checkNames);
+        const missing = this.requiredChecks?.find(name => !reported.has(name));
+        if (missing) throw Error(tr("Missing required check") + " · " + missing);
+        this.requiredChecks = result.checkNames;
       }
       if (result.blocked) throw Error(result.blocked);
       if (result.votes) {

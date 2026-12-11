@@ -12,6 +12,22 @@ export const bundledPath = path => appHome() + "/mods/herdr-ru-en/skills/" + pat
 export const fileKey = file => JSON.stringify([file.source, file.path]);
 export const uniqueFiles = files => [...new Map(files.map(file => [fileKey(file), file])).values()];
 
+// The same built-in skill can also be selected from a checkout or a personal directory.
+const roleNames = new Set(Object.values(roleSkills));
+export function isRoleSkill(file) {
+  if (file.source === "herdr") return true;
+  const parts = file.path.toLowerCase().split(/[/\\]+/).filter(part => part && part !== ".");
+  return parts.at(-1) === "skill.md" && roleNames.has(parts.at(-2));
+}
+
+function declaresRoleSkill(file, text) {
+  if (!text || !/(?:^|[/\\])SKILL\.md$/i.test(file.path)) return false;
+  // A copy in a renamed directory can still declare a Herdr role in its front matter.
+  const header = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const name = header && /^name:[ \t]*["']?([\w-]+)["']?[ \t]*(?:#.*)?$/mi.exec(header[1]);
+  return Boolean(name && roleNames.has(name[1].toLowerCase()));
+}
+
 export function contextProject(space = activeSpace(), folder = space?.folder) {
   const ssh = sshProject(space);
   folder = ssh?.folder ?? folder;
@@ -151,30 +167,45 @@ export async function attachmentText(project, file) {
 }
 
 export async function resolveContext(project, selection) {
-  const files = [], indexes = new Map(), byAgent = {};
-  for (const [agent, selected] of Object.entries(selection)) {
-    if (!selected.length) continue;
-    byAgent[agent] = selected.map(file => {
-      const key = fileKey(file);
-      if (!indexes.has(key)) { indexes.set(key, files.length); files.push(file); }
-      return indexes.get(key);
-    });
-  }
-  if (!files.length) return null;
+  return (await resolveSelection(project, selection)).context;
+}
+
+export async function resolveSelection(project, chosen, { team = false, lead } = {}) {
+  // Take one read per file, including shared files. Keep the saved selection intact
+  // for ordinary launches and record only the files actually assigned to the team.
+  const files = uniqueFiles(Object.values(chosen).flat()).filter(file => !team || !isRoleSkill(file));
   const texts = await Promise.all(files.map(file => attachmentText(project, file)));
+  // In lead mode the coordinator can forward literal paths to the helpers.
+  // Only its own documents may be serialized into the coordinator's prompt.
+  const inline = lead ? new Set((chosen[lead] ?? []).map(fileKey)) : null;
+  const documents = [], indexes = new Map();
   // Keep the initial CLI argument small enough for Windows. Larger files stay accessible
   // by their original paths. A Herdr machine cannot open this workstation's bundled skills.
   let remaining = 8000;
-  const documents = files.map((file, index) => {
+  for (const [index, file] of files.entries()) {
+    const text = texts[index], key = fileKey(file);
+    if (team && declaresRoleSkill(file, text)) continue;
     const { path } = location(project, file);
     const where = file.source === "herdr" && project.machine ? "Herdr workstation"
       : file.source === "project" && project.target ? "SSH project" : "agent machine";
-    const text = texts[index], cost = JSON.stringify(text).length;
-    if (text === null || (cost > remaining && where !== "Herdr workstation")) return { path, location: where };
-    remaining -= cost;
-    return { path, location: where, text };
-  });
-  return { files: documents, byAgent };
+    const entry = { path, location: where };
+    if (text !== null && (!inline || inline.has(key))) {
+      const cost = JSON.stringify(text).length;
+      if (cost <= remaining || where === "Herdr workstation") {
+        entry.text = text;
+        remaining -= cost;
+      }
+    }
+    indexes.set(key, documents.length);
+    documents.push(entry);
+  }
+  const selection = {}, byAgent = {};
+  for (const [id, entries] of Object.entries(chosen)) {
+    const selected = entries.filter(file => indexes.has(fileKey(file)));
+    selection[id] = selected;
+    if (selected.length) byAgent[id] = selected.map(file => indexes.get(fileKey(file)));
+  }
+  return { selection, context: documents.length ? { files: documents, byAgent } : null };
 }
 
 export function contextPrompt(files) {

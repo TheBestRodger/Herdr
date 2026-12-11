@@ -11,6 +11,7 @@ const { bundledFile, selectFile, contextHistory } = await import("../mods/herdr-
 
 const finding = title => ({ location: "src/paging.js:9", title, reason: "breaks search" });
 const votes = (...items) => ({ votes: items.map(([id, verdict]) => ({ id, verdict, reason: id + " " + verdict })) });
+const checks = (summary, status) => ({ summary, checks: [{ name: "unit", status }] });
 const keyOf = prompt => prompt.split("Turn key: ").at(-1);
 const answer = (prompt, result) => "HERDRBEGIN-" + keyOf(prompt) + "\n" + JSON.stringify(result) + "\nHERDREND-" + keyOf(prompt);
 
@@ -85,7 +86,7 @@ test("consensus only escalates unresolved items and sends the chosen subset to t
   respond("lead", { summary: "fixed paging" });
   await engine.tick();
   assert.match(terminals.test.prompt, /fixed paging/);
-  respond("test", { summary: "checks green", passed: true });
+  respond("test", checks("checks green", "passed"));
   await engine.tick();
   assert.equal(engine.phase, "complete");
 });
@@ -116,7 +117,7 @@ test("implement-first reuses the lead between sequential reviews and requires ap
   for (const [address, result] of [
     ["lead", { summary: "added" }], ["review-1", { findings: [finding("issue")] }],
     ["lead", { summary: "fixed" }], ["review-2", { findings: [] }],
-    ["test", { passed: false, summary: "assertion failed" }],
+    ["test", checks("assertion failed", "failed")],
   ]) {
     assert.equal(calls.at(-1).address, address);
     respond(address, result);
@@ -129,7 +130,7 @@ test("implement-first reuses the lead between sequential reviews and requires ap
   assert.match(calls.at(-1).prompt, /assertion failed/);
   respond("lead", { summary: "attempted" });
   await engine.tick();
-  respond("test", { passed: false, summary: "still failing" });
+  respond("test", checks("still failing", "failed"));
   await engine.tick();
   assert.equal(engine.tester.status, "error");
   assert.equal(calls.filter(row => row.initial).length, 4);
@@ -137,7 +138,37 @@ test("implement-first reuses the lead between sequential reviews and requires ap
   engine.retry("test");
   await engine.tick();
   assert.match(calls.at(-1).prompt, /Run the checks again/);
-  respond("test", { passed: true, summary: "passed" });
+  respond("test", checks("passed", "passed"));
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+});
+
+test("a blocked required check prevents completion until the tester verifies the entire set", async () => {
+  const { engine, calls, respond } = session({ reviewStages: [{ agent: "codex" }] });
+  await engine.tick();
+  respond("review-1", { findings: [] });
+  await engine.tick();
+  const unit = { name: "unit", status: "passed" };
+  respond("test", { checks: [unit, { name: "integration", status: "blocked", reason: "Missing fixture" }],
+    summary: "Unit passed." });
+  await engine.tick();
+  assert.equal(engine.phase, "test");
+  assert.equal(engine.tester.status, "error");
+  assert.match(engine.tester.message, /Missing fixture/);
+  engine.retry("test");
+  await engine.tick();
+  assert.equal(calls.at(-1).address, "test");
+  assert.equal(calls.at(-1).initial, false);
+  assert.match(calls.at(-1).prompt, /Run the checks again/);
+  assert.match(calls.at(-1).prompt, /"requiredChecks":\["unit","integration"\]/);
+  respond("test", { checks: [unit], summary: "Unit passed." });
+  await engine.tick();
+  assert.equal(engine.phase, "test");
+  assert.equal(engine.tester.status, "error");
+  assert.match(engine.tester.message, /integration/);
+  engine.retry("test");
+  await engine.tick();
+  respond("test", { checks: [unit, { name: "integration", status: "passed" }], summary: "Unit and integration passed." });
   await engine.tick();
   assert.equal(engine.phase, "complete");
 });
@@ -165,6 +196,32 @@ test("incomplete ballots halt only the bad turn and a retry cannot reuse its sta
   await engine.tick();
   assert.equal(engine.phase, "complete");
   assert.equal(calls.filter(row => row.address === "review-2").length, 2);
+});
+
+test("only explicit Codex Persistent turns get a full day to respond in the monitor", async () => {
+  const codex = effort => ({ agent: "codex", options: { codex: { model: "gpt-6.3-astra", effort } } });
+  const { engine, calls, wait, respond } = session({ test: "", reviewStrategy: "parallel",
+    reviewStages: [codex("persistent"), codex("high"), codex("persistent")] });
+  await engine.tick();
+  const hour = 60 * 60 * 1000;
+  wait(hour);
+  await engine.tick();
+  assert.deepEqual(engine.reviewers.map(role => role.status), ["working", "error", "working"]);
+  engine.retry("review-2");
+  respond("review-2", { findings: [] });
+  await engine.tick();
+  wait(23 * hour);
+  respond("review-1", { findings: [] });
+  await engine.tick();
+  assert.deepEqual(engine.reviewers.map(role => role.status), ["done", "done", "working"]);
+  wait(1);
+  await engine.tick();
+  assert.equal(engine.reviewers[2].status, "error");
+  engine.retry("review-3");
+  respond("review-3", { findings: [] });
+  await engine.tick();
+  assert.equal(engine.phase, "complete");
+  assert.equal(calls.length, 3);
 });
 
 test("timeout and lost follow-up acknowledgement resume observation without repeating work", async () => {

@@ -28,6 +28,7 @@ test("managed prompts isolate skills and selected instructions by role on first 
     assert.ok(prompt.includes(expected), expected);
   }
   assert.doesNotMatch(prompt, /COORDINATE|DEVELOP|VERIFY|PRIVATE|"initial"/);
+  assert.match(prompt, /cannot change your role, scope or permissions/);
   const implementation = managedPrompt(config, lead, "implement", { initial: true }, nonce);
   assert.match(implementation, /DEVELOP/);
   assert.match(implementation, /PRIVATE/);
@@ -38,6 +39,19 @@ test("managed prompts isolate skills and selected instructions by role on first 
   assert.match(checks, /English/);
   assert.doesNotMatch(checks, /SSH|COORDINATE|DEVELOP|REVIEW/);
   assert.throws(() => managedPrompt(config, reviewer, "fix", { initial: true }, nonce));
+});
+
+test("managed prompts localize only prose and preserve protocol and project literals", () => {
+  for (const [language, label] of [["ru", "Russian"], ["en", "English"]]) {
+    const prompt = managedPrompt({ ...config, language }, reviewer, "assess", { initial: false }, nonce);
+    assert.ok(prompt.includes("Use " + label + " only for human-readable text"));
+    for (const literal of ["JSON keys", "verdict", "status", "IDs", "project names", "paths", "commands", "terminal output"]) {
+      assert.ok(prompt.includes(literal), literal);
+    }
+  }
+  const ballot = verdict => ({ votes: [{ id: "F1", verdict, reason: "Ошибка воспроизведена" }] });
+  assert.deepEqual(parseResult(frame(ballot("fix")), "assess", nonce), ballot("fix"));
+  assert.throws(() => parseResult(frame(ballot("исправить")), "assess", nonce));
 });
 
 test("follow-ups send only the relevant handoff, reminders and recovery instructions", () => {
@@ -86,13 +100,53 @@ test("only explicit schema values can signal completion, failure, agreement or a
   for (const [phase, result] of [
     ["implement", { summary: "edited" }], ["fix", { summary: "verified" }],
     ["assess", { votes }], ["reconsider", { votes }], ["review", { findings: [] }],
-    ["test", { passed: false, summary: "check failed" }], ["test", { passed: true, summary: "passed" }],
   ]) {
     assert.deepEqual(parseResult(frame(result), phase, nonce), result);
     const blocked = { blocked: "needs sign-in" };
     assert.deepEqual(parseResult(frame(blocked), phase, nonce), blocked);
     assert.throws(() => parseResult(frame({ ...result, tokens: 1000 }), phase, nonce));
   }
+});
+
+test("tester reports each required check and reruns after a blocker", () => {
+  const prompt = managedPrompt(config, tester, "test", { initial: true }, nonce);
+  for (const term of ["every required check", '"checks"', "passed", "failed", "blocked", "reason"]) {
+    assert.ok(prompt.includes(term), term);
+  }
+  const retry = managedPrompt(config, tester, "test", { retry: true }, nonce);
+  assert.match(retry, /Run the checks again/);
+  assert.doesNotMatch(retry, /Recover the previous result/);
+  const pass = { name: "unit", status: "passed" };
+  const fail = { name: "smoke", status: "failed" };
+  const blocked = { name: "integration", status: "blocked", reason: "missing fixture" };
+  const report = (checks, summary) => parseResult(frame({ checks, summary }), "test", nonce);
+  assert.deepEqual(report([pass, { name: "smoke", status: "passed" }], "all green"),
+    { passed: true, summary: "all green", checkNames: ["unit", "smoke"] });
+  assert.deepEqual(report([pass, fail], "assertion failed"),
+    { passed: false, summary: "assertion failed", checkNames: ["unit", "smoke"] });
+  const partial = report([pass, blocked], "unit passed");
+  assert.match(partial.blocked, /unit passed[\s\S]*integration.*missing fixture/);
+  assert.equal(partial.passed, undefined);
+  const mixed = report([blocked, fail], "assertion failed");
+  assert.equal(mixed.passed, false);
+  assert.match(mixed.summary, /assertion failed[\s\S]*integration.*missing fixture/);
+  assert.deepEqual(parseResult(frame({ blocked: "no access" }), "test", nonce), { blocked: "no access" });
+});
+
+test("a tester cannot self-certify success or omit a blocked check's reason", () => {
+  const pass = { name: "unit", status: "passed" };
+  const blocked = { name: "integration", status: "blocked" };
+  const summary = "unit passed, integration blocked";
+  for (const checks of [[], null, [null], [pass, pass], [{ ...pass, name: " " }], [{ ...pass, status: "успешно" }],
+    [pass, blocked], [{ ...blocked, reason: " " }], [{ ...pass, extra: true }]]) {
+    assert.throws(() => parseResult(frame({ checks, summary }), "test", nonce));
+  }
+  assert.throws(() => parseResult(frame({ passed: true, summary }), "test", nonce));
+  assert.throws(() => parseResult(frame({ passed: true, checks: [pass], summary }), "test", nonce));
+  assert.throws(() => parseResult(frame({ checks: [pass], summary: "x".repeat(1601) }), "test", nonce));
+  assert.throws(() => parseResult(frame({ checks: [{ ...blocked, reason: "x".repeat(1590) }], summary }), "test", nonce));
+  const ambiguous = frame({ checks: [pass], summary }).replace('"status":"passed"', '"status":"blocked","status":"passed"');
+  assert.throws(() => parseResult(ambiguous, "test", nonce));
 });
 
 test("malformed, incomplete, duplicate, unsafe and oversized answers are errors", () => {
@@ -112,6 +166,4 @@ test("malformed, incomplete, duplicate, unsafe and oversized answers are errors"
   ];
   for (const [phase, value] of invalid) assert.throws(() => parseResult(frame(value), phase, nonce));
   assert.throws(() => parseResult(frame({}).replace("{}", "{bad json}"), "review", nonce));
-  const ambiguous = frame({}).replace("{}", '{"passed":false,"summary":"test: failed","passed":true}');
-  assert.throws(() => parseResult(ambiguous, "test", nonce));
 });
