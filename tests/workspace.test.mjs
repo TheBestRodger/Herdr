@@ -661,7 +661,8 @@ test("the plus menu applies saved Claude and AGY options and preserves discovere
   assert.deepEqual(host.commands.map(({ args }) => args.argv), [
     ["wrapper", "claude", "--model", "sonnet", "--effort", "high", "--permission-mode", "plan"],
     ["agy", "--model", "gemini-4-neon-low", "--effort", "low", "--mode", "plan"],
-    ["codex", "--no-daemon"], ["wrapper", "custom"],
+    ["codex", "--no-daemon", "-m", "gpt-6.3-astra", "-c", 'model_reasoning_effort="max"'],
+    ["wrapper", "custom"],
   ]);
 });
 
@@ -800,7 +801,7 @@ test("all four launchers hand off only their selected files and retain each tab'
   assert.ok(large.includes("SKILL.md") && !large.includes('"text":') && large.length < 2000);
   selectFile(location, "agy", skill, false);
   startAgent("agy", false, cx); await cx.drain();
-  assert.deepEqual(host.commands.at(-1).args.argv, ["agy"]);
+  assert.deepEqual(host.commands.at(-1).args.argv, ["agy", "--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]);
   assert.deepEqual(contextHistory(location, "agy")[0].files, []);
 });
 
@@ -1601,11 +1602,15 @@ if (process.platform === "win32") {
     assert.deepEqual(received, [prompt]);
   });
 
-  test("install.ps1 installs keys.json even when the profile has no keys.json yet", async t => {
+  test("install.ps1 installs the terminal fonts and key bindings in a fresh profile", async t => {
     const appHome = project(t);
     const installer = join(process.cwd(), "install.ps1");
     const res = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", installer, "-AppHome", appHome], { cwd: process.cwd() });
     assert.equal(res.code, 0, res.stderr);
+    const fonts = join("mods", "herdr-ru-en", "fonts");
+    for (const name of ["CascadiaMono.ttf", "CascadiaMonoItalic.ttf", "OFL.txt"]) {
+      assert.ok(readFileSync(join(appHome, fonts, name)).equals(readFileSync(join(fonts, name))), name);
+    }
     const keysPath = join(appHome, "keys.json");
     assert.equal(existsSync(join(appHome, "mods", "herdr-ru-en", "review-consensus.cjs")), true);
     assert.equal(existsSync(keysPath), true);

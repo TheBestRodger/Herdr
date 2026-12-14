@@ -14,6 +14,8 @@
     16
   ],
   "background": "canvas",
+  "font": "Cascadia Mono",
+  "font_weight": 400,
   "terminal_padding": [
     14,
     12

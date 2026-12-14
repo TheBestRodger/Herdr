@@ -17,6 +17,7 @@ export const CONFIGURABLE_AGENTS = new Set(["agy", "deepseek", "codex", "claude"
 export const AGENT_SCHEMAS = {
   agy: {
     name: "AGY",
+    defaults: { model: "gemini-4-neon", effort: "xhigh" },
     models: [
       { id: "default", label: "Default" },
       { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
@@ -68,6 +69,7 @@ export const AGENT_SCHEMAS = {
   },
   codex: {
     name: "Codex",
+    defaults: { model: "gpt-6.3-astra", effort: "max" },
     get models() { return codexModels(); },
     efforts: [
       { id: "default", label: "Default" },
@@ -126,29 +128,24 @@ export function agentEffortsForModel(agentId, modelId) {
 }
 
 export function defaultAgentOptions(agentId) {
-  const schema = AGENT_SCHEMAS[agentId];
-  if (!schema) return { model: "default", effort: "default", permission: "default" };
-  return {
-    model: schema.models[0].id,
-    effort: schema.efforts[0].id,
-    permission: schema.permissions[0].id,
-  };
+  return normalizeAgentOptions(agentId);
 }
 
-export function normalizeAgentOptions(agentId, raw, fallback = defaultAgentOptions(agentId)) {
-  const defaults = defaultAgentOptions(agentId);
+export function normalizeAgentOptions(agentId, raw, fallback) {
   const schema = AGENT_SCHEMAS[agentId];
-  if (!schema) return defaults;
+  if (!schema) return { model: "default", effort: "default", permission: "default" };
+  const defaults = schema.defaults ?? {};
   const options = raw && typeof raw === "object" ? raw : {};
-  const resolve = (field, choices) => {
+  const resolve = (field, choices, initial) => {
     const saved = choices.find(item => item.id === options[field]);
-    const inherited = choices.find(item => item.id === fallback?.[field]);
-    return saved?.id ?? inherited?.id ?? defaults[field];
+    const inherited = choices.find(item => item.id === (fallback?.[field] ?? initial));
+    return saved?.id ?? inherited?.id ?? choices[0].id;
   };
-  const model = resolve("model", schema.models);
+  const model = resolve("model", schema.models, defaults.model);
+  const preferredEffort = model === defaults.model ? defaults.effort : undefined;
   return {
     model,
-    effort: resolve("effort", agentEffortsForModel(agentId, model)),
+    effort: resolve("effort", agentEffortsForModel(agentId, model), preferredEffort),
     permission: resolve("permission", schema.permissions),
   };
 }

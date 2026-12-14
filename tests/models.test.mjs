@@ -20,10 +20,10 @@ function codexPopup(t) {
   return { popup, cx, click };
 }
 
-test("Codex offers Persistent on Astra 6.3 and drops unsupported efforts on model changes", t => {
-  const { click, popup } = codexPopup(t);
-  assert.equal(renderButtons(popup).has("opt-codex-effort-persistent"), false);
-  click("model-gpt-6.3-astra");
+test("Codex defaults to Astra Max, keeps CLI defaults selectable and drops unsupported efforts", t => {
+  const { click, popup, cx } = codexPopup(t);
+  const preset = ["codex", "--no-daemon", "-m", "gpt-6.3-astra", "-c", 'model_reasoning_effort="max"'];
+  assert.deepEqual(buildAgentArgs("codex"), preset);
   click("effort-persistent");
   assert.deepEqual(buildAgentArgs("codex"), ["codex", "--no-daemon", "-m", "gpt-6.3-astra",
     "-c", 'model_reasoning_effort="persistent"']);
@@ -34,6 +34,10 @@ test("Codex offers Persistent on Astra 6.3 and drops unsupported efforts on mode
   click("model-gpt-6-luna");
   assert.equal(getAgentOptions("codex").effort, "default");
   assert.equal(renderButtons(popup).has("opt-codex-effort-ultra"), false);
+  click("model-default");
+  assert.deepEqual(buildAgentArgs("codex"), ["codex", "--no-daemon"]);
+  renderButtons(popup, cx).get("opt-reset")({}, cx);
+  assert.deepEqual(buildAgentArgs("codex"), preset);
 });
 
 test("Codex cache import updates popup and team choices without losing saved models on failed refresh", async t => {
@@ -59,15 +63,18 @@ test("Codex cache import updates popup and team choices without losing saved mod
   renderButtons(form, cx).get("orch-toggle-implement")({}, cx);
   assert.ok(renderButtons(form, cx).has("orch-implement-codex-model-gpt-7-test"));
   form.close();
-  writeFileSync(cache, JSON.stringify({ models: [{ ...row, slug: "gpt-6.2-sol" }] }));
+  writeFileSync(cache, JSON.stringify({ models: [{ ...row, slug: "gpt-6.3-astra" }] }));
   click("load");
   await cx.drain();
-  assert.deepEqual(agentEffortsForModel("codex", "gpt-6.2-sol").map(option => option.id), ["default", "high", "persistent"]);
+  assert.deepEqual(agentEffortsForModel("codex", "gpt-6.3-astra").map(option => option.id), ["default", "high", "persistent"]);
   assert.equal(getAgentOptions("codex").model, row.slug);
   writeFileSync(cache, "{");
   click("load");
   await cx.drain();
   assert.deepEqual(buildAgentArgs("codex"), ["codex", "--no-daemon", "-m", row.slug, "-c", 'model_reasoning_effort="high"']);
+  renderButtons(popup, cx).get("opt-reset")({}, cx);
+  assert.deepEqual(buildAgentArgs("codex"), ["codex", "--no-daemon", "-m", "gpt-6.3-astra"]);
+  assert.equal(renderButtons(popup, cx).has("opt-reset"), false);
   host.space = { id: "s1", active: true, machine: "remote", folder: "/project" };
   assert.equal(renderButtons(popup, cx).has("opt-codex-load"), false);
 });
@@ -80,5 +87,6 @@ test("malformed cached settings cannot inject Codex arguments or duplicate butto
   const buttons = renderButtons(popup);
   assert.ok(buttons.has("opt-codex-model-gpt-8-test"));
   assert.equal(buttons.has("opt-codex-model-" + model), false);
-  assert.deepEqual(buildAgentArgs("codex", { model, effort: "--arg" }), ["codex", "--no-daemon"]);
+  assert.deepEqual(buildAgentArgs("codex", { model, effort: "--arg" }), ["codex", "--no-daemon", "-m", "gpt-6.3-astra",
+    "-c", 'model_reasoning_effort="max"']);
 });

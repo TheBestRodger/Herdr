@@ -46,6 +46,11 @@ Install-File (Join-Path $modSource 'mod.json') $manifest
 foreach ($file in @('deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg', 'copy.svg', 'paste.svg', 'select-all.svg', 'quota-reader.cjs', 'review-consensus.cjs', 'start-orchestration.ps1')) {
     Install-File (Join-Path $modSource $file) (Join-Path $modTarget $file)
 }
+$fontTarget = Join-Path $modTarget 'fonts'
+[IO.Directory]::CreateDirectory($fontTarget) | Out-Null
+foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $modSource 'fonts') -File)) {
+    Install-File $file.FullName (Join-Path $fontTarget $file.Name)
+}
 foreach ($name in @('herdr-orchestration', 'herdr-developer', 'herdr-reviewer', 'herdr-tester')) {
     $skill = "skills\$name"
     [IO.Directory]::CreateDirectory((Join-Path $modTarget $skill)) | Out-Null

@@ -6,6 +6,8 @@
 
 Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **+** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск вкладок, общие настройки и системные диалоги открывает сам Herdr.
 
+Терминалы, включая вкладки Claude Code и других CLI-агентов, используют Cascadia Mono из комплекта макета. Размер текста можно менять в настройках Herdr.
+
 ## Как работать с проектом
 
 1. В боковой панели **Проекты** нажмите **Открыть папку** и выберите каталог со своими файлами. Повторный выбор той же папки возвращает к уже открытым вкладкам проекта. Полный путь виден под вкладками и при наведении на имя проекта.
@@ -25,7 +27,7 @@
 
 Для Codex нужен Codex CLI, для AGY — Google Antigravity CLI. Кнопка **Claude** открывает установленный Claude Code с его обычным входом. Кнопка **DeepSeek** запускает тот же клиент через официальный API DeepSeek с моделью Flash. [Инструкция DeepSeek](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/)
 
-Стрелка рядом с кнопкой агента открывает выбор модели, глубины рассуждений и прав. В **Codex** доступна **GPT-6.3 Astra** с уровнем **Длительная** (`persistent`). Кнопка **Модели из CLI** читает локальный файл `~/.codex/models_cache.json` и добавляет видимые модели GPT с поддерживаемыми уровнями рассуждений. Выбор сохраняется и для ролей оркестрации. Загрузка доступна в локальных и SSH-проектах. Доступность модели на машине Herdr зависит от её клиента и учётной записи.
+По умолчанию терминал **Codex** запускает **GPT-6.3 Astra** с глубиной рассуждений `max`, а **AGY** — **Gemini 4 Neon** с глубиной `xhigh`. Стрелка рядом с кнопкой агента открывает выбор модели, глубины и прав. Для Astra также доступна глубина **Длительная** (`persistent`). Кнопка **Модели из CLI** читает локальный файл `~/.codex/models_cache.json` и добавляет видимые модели GPT с поддерживаемыми уровнями рассуждений. Выбор сохраняется и для ролей оркестрации. Загрузка доступна в локальных и SSH-проектах. Доступность модели на машине Herdr зависит от её клиента и учётной записи.
 
 При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. **Shift + щелчок по DeepSeek** позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
@@ -158,6 +160,8 @@ Herdr автоматически подбирает навык по роли. М
 
 ## English
 
+Terminals, including Claude Code and other CLI agent tabs, use the bundled Cascadia Mono font. You can adjust the text size in Herdr settings.
+
 Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Add agent** row. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
 
 Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
@@ -170,7 +174,7 @@ Use the magnifying glass in the **Files** tree or press `Ctrl+Alt+F` to search p
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 
-Use the arrow beside **Codex** to select GPT-6.3 Astra and its **Persistent** reasoning level. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
+New **Codex** terminals default to **GPT-6.3 Astra** with `max` reasoning effort. **AGY** defaults to **Gemini 4 Neon** with `xhigh` effort. Use the arrow beside either agent to change its settings. Astra also offers **Persistent** reasoning. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
 
 ### Agent orchestration
 
