@@ -56,6 +56,7 @@ export const panes = () => { host.paneReads++; return host.panes ?? []; };
 export const terminals = () => { host.terminalReads++; return host.terminalsList; };
 export const focused = () => host.focusedState;
 export const agents = () => host.agentList ?? [];
+export const pickFolder = opts => host.pickFolder?.(opts) ?? null;
 export const pickFiles = opts => host.pickFiles?.(opts) ?? null;
 export const hc = args => host.hc?.(args);
 export const notify = message => host.notifications.push(message);
@@ -73,8 +74,7 @@ export const keys = () => [];
 export const theme = () => ({});
 export const noOp = () => {};
 export const knownAgents = options => host.knownAgents(options);
-export { noOp as props, noOp as layout,
-  noOp as pickFolder, noOp as nextCommand,
+export { noOp as props, noOp as layout, noOp as nextCommand,
   noOp as checking, noOp as machines, noOp as terminalRows };
 
 // Style methods return the element. Conditions and list ranges still run the panel's own code.

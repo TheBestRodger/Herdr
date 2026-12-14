@@ -1,16 +1,31 @@
 import { div, svg } from "gpui-kit";
 import { Button, Checkbox, Editor, EditorState, h_flex, Input, InputState, v_flex } from "gpui-base";
-import { agents, checking, closeOverlay, focused, hc, openOverlay, pickFiles, terminals, theme, window } from "herdr";
+import { agents, checking, closeOverlay, focused, hc, openOverlay, pickFiles, pickFolder, terminals, theme } from "herdr";
 import {
-  absolutePath, attachmentText, chatKey, checkLaunchProject, contextHistory, contextProject, contextPrompt, contextSelection, discoverFiles, fileKey,
+  absolutePath, attachmentText, chatKey, checkLaunchProject, contextHistory, contextPath, contextProject, contextPrompt, contextSelection, discoverFiles, fileKey,
   instructionFile, isRoleSkill, projectFileAtPath, projectKey, readContextFile, recordContext, resolveSelection,
-  selectFile, selectedFiles, terminalReceipt,
+  searchFolders, selectFile, selectedFiles, serverFileAtPath, setSearchFolder, terminalReceipt,
 } from "./context-files.js";
 import { tr } from "./language.js";
 import { reviewFocuses } from "./pipelines.js";
 import { activeSpace, agentPresets, isDeepSeek, sshProjectInstructions } from "./projects.js";
+import { chooseContextFolder } from "./servers.js";
 
-const sources = { project: "Project files", herdr: "Herdr skills", user: "Personal files" };
+const pageSize = 80;
+
+function sources(project) {
+  return {
+    project: "Project files", parents: "Parent folders",
+    ...(project.target ? { server: "Server profile" } : {}),
+    user: project.target ? "This computer" : "Personal files", herdr: "Herdr skills",
+  };
+}
+
+function describeFile(project, file) {
+  if (!project.target) return file.path;
+  const host = file.source === "project" ? project.target : tr("This computer");
+  return host + " · " + contextPath(project, file);
+}
 
 export function openContextDialog(project, agent, { team = false } = {}) {
   const { folder, target, machine } = project;
@@ -55,9 +70,10 @@ export default class ContextPanel {
     this.agent = options.agent ?? "codex";
     this.catalog = {};
     this.errors = {};
-    this.showLast = false;
+    this.limits = new Map();
+    this.view = "all";
     this.filter = InputState.new({});
-    this.filter.on("change", (_e, cx) => cx.notify());
+    this.filter.on("change", (_e, cx) => { this.limits.clear(); cx.notify(); });
   }
 
   closePreview() {
@@ -78,24 +94,69 @@ export default class ContextPanel {
   }
 
   refresh(project, cx) {
-    const request = this.scan = {};
+    this.requests = new Map();
+    this.limits.clear();
     this.catalog = {};
     this.errors = {};
     this.note = "";
+    this.folders = [];
     if (!project || checking()) return;
-    const key = projectKey(project);
-    for (const source of Object.keys(sources)) {
-      cx.spawn(async task => {
-        try {
-          const files = await discoverFiles(project, source);
-          if (this.scan === request && this.current(key)) this.catalog[source] = files;
-        } catch (error) {
-          if (this.scan === request && this.current(key)) this.errors[source] = error.message || String(error);
-        } finally {
-          if (this.scan === request && this.current(key)) task.notify();
-        }
-      });
+    for (const source of Object.keys(sources(project))) this.scan(project, source, cx);
+    this.syncFolders(project, cx);
+  }
+
+  scan(project, source, cx, folder) {
+    const key = projectKey(project), id = folder ?? source, request = {};
+    this.requests.set(id, request);
+    const current = () => this.requests.get(id) === request && this.current(key);
+    cx.spawn(async task => {
+      try {
+        const files = await discoverFiles(project, source, folder, warning => {
+          if (current()) this.errors[id] = warning;
+        });
+        if (current()) this.catalog[id] = files;
+      } catch (error) {
+        if (current()) this.errors[id] = error.message || String(error);
+      } finally {
+        if (current()) task.notify();
+      }
+    });
+  }
+
+  // The folder picker and other open panels can change the same shared list.
+  syncFolders(project, cx) {
+    const folders = searchFolders(project);
+    for (const old of this.folders) {
+      if (folders.includes(old)) continue;
+      this.requests.delete(old);
+      this.limits.delete(old);
+      delete this.catalog[old];
+      delete this.errors[old];
     }
+    for (const folder of folders) {
+      if (!this.requests.has(folder)) this.scan(project, "folder", cx, folder);
+    }
+    this.folders = folders;
+  }
+
+  addFolder(project, cx) {
+    const key = projectKey(project), path = this.filter.value();
+    this.note = "";
+    this.filter.set_value("");
+    if (project.target || project.machine) {
+      const directory = path.startsWith("/") || path.startsWith("~/") || path === "~";
+      chooseContextFolder(project, directory && !instructionFile(path) ? path : project.folder);
+      return;
+    }
+    cx.spawn(async task => {
+      try {
+        const folder = await pickFolder({ prompt: tr("Add search folder") });
+        if (folder && this.current(key)) setSearchFolder(project, folder, true);
+      } catch (error) {
+        if (this.current(key)) this.note = error.message || String(error);
+      }
+      if (this.current(key)) task.notify();
+    });
   }
 
   openFile(project, file, cx) {
@@ -121,14 +182,13 @@ export default class ContextPanel {
       try {
         const paths = await pickFiles({ prompt: tr("Add instruction files"), multiple: true });
         if (!this.current(key) || !paths) return;
-        const normalize = path => window()?.platform === "windows" ? path.replaceAll("\\", "/").toLowerCase() : path;
         let skipped = false;
         for (const path of paths.filter(instructionFile)) {
           if (team && isRoleSkill({ path })) { skipped = true; continue; }
-          const file = project.target ? null : projectFileAtPath(project, path);
-          const personal = this.catalog.user?.find(candidate => normalize(candidate.path) === normalize(path));
-          selectFile(project, agent, file?.source === "project" ? file : personal ?? { source: "user", path }, true);
+          const file = project.target ? { source: "user", path } : projectFileAtPath(project, path);
+          selectFile(project, agent, file, true);
         }
+        if (paths.some(instructionFile)) this.filter.set_value("");
         this.note = skipped ? tr("Herdr assigns team skills automatically.") :
           paths.every(instructionFile) ? "" : tr("Choose an AGENTS.md, AGENTS.override.md or SKILL.md file.");
       } catch (error) {
@@ -139,9 +199,11 @@ export default class ContextPanel {
   }
 
   addPath(project, agent, path, cx) {
-    const key = projectKey(project), file = projectFileAtPath(project, path);
+    const key = projectKey(project);
     cx.spawn(async task => {
       try {
+        const file = await serverFileAtPath(project, path);
+        if (!this.current(key)) return;
         await attachmentText(project, file);
         if (!this.current(key)) return;
         selectFile(project, agent, file, true);
@@ -194,21 +256,73 @@ export default class ContextPanel {
   }
 
   fileRow(t, project, file, checked, agent) {
-    const key = fileKey(file), title = file.path, preview = tr("Preview file") + " · " + title;
-    const parts = title.split(/[/\\]/), name = parts.at(-1), parent = parts.slice(0, -1).join("/");
+    const key = fileKey(file), title = describeFile(project, file), preview = tr("Preview file") + " · " + title;
+    const parts = file.path.split(/[/\\]/), name = parts.at(-1), detail = parts.length > 1 || project.target;
     return h_flex().flex_none().min_w(0).gap(4).items_center().tooltip(title)
-      .child(Checkbox.new("context-file-" + key).tab_index(0).checked(checked).h(parent ? 37 : 27).px(4).flex_1().min_w(0).flex().gap(6).items_center()
+      .child(Checkbox.new("context-file-" + key).tab_index(0).checked(checked).h(detail ? 37 : 27).px(4).flex_1().min_w(0).flex().gap(6).items_center()
         .rounded(4).cursor_pointer().hover(s => s.bg(t.hover)).accessibility_label(title)
         .on_change((value, cx) => { selectFile(project, agent, file, value); this.note = ""; cx.notify(); })
         .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(3)
           .border_1().border_color(checked ? t.accent : t.dim).text_color(t.accent).child(checked ? "✓" : ""))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(12).child(/^skill\.md$/i.test(name) && parent ? parts.at(-2) : name))
-          .when(Boolean(parent), el => el.child(div().truncate().text_size(10.5).text_color(t.dim).child(title)))))
+          .child(div().truncate().text_size(12).child(/^skill\.md$/i.test(name) && parts.at(-2) ? parts.at(-2) : name))
+          .when(Boolean(detail), el => el.child(div().truncate().text_size(10.5).text_color(t.dim).child(title)))))
       .child(Button.new("context-preview-" + key).tab_index(0).size(24).flex_none().flex().items_center().justify_center()
         .rounded(4).cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover))
         .accessibility_label(preview).tooltip(preview).on_click((_e, cx) => this.openFile(project, file, cx))
         .child(svg("mods/workspace-chrome/file-text.svg").size(14)));
+  }
+
+  catalogRows(body, t, project, agent, selected, team, hint) {
+    const filter = this.filter.value().trim().toLowerCase();
+    const checked = new Set(selected.map(fileKey)), seen = new Set();
+    const groups = [
+      ...this.folders.map(folder => ({ id: folder, folder })),
+      ...Object.entries(sources(project)).map(([id, label]) => ({ id, label })),
+    ];
+    // A folder may overlap the project, a profile or another search folder.
+    // The checkbox, preview and launch must all refer to the same file.
+    for (const group of groups) {
+      group.files = (this.catalog[group.id] ?? []).filter(file => {
+        const key = fileKey(file);
+        if (seen.has(key) || (team && isRoleSkill(file))) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+    const extra = selected.filter(file => !seen.has(fileKey(file)));
+    if (extra.length) groups.unshift({ label: "Added files", files: extra });
+    let matches = 0;
+    for (const { id, folder, label, files } of groups) {
+      if (team && id === "herdr") continue;
+      const visible = filter ? files.filter(file => file.path.toLowerCase().includes(filter) ||
+        (absolutePath(filter) && contextPath(project, file).toLowerCase().includes(filter))) : files;
+      const loading = id && !this.catalog[id] && !this.errors[id];
+      if (!visible.length && !this.errors[id] && !loading && (!folder || filter)) continue;
+      if (folder) {
+        const remove = tr("Stop searching this folder") + " · " + folder;
+        body.child(h_flex().flex_none().min_w(0).gap(5).items_center().pt(4)
+          .child(svg("mods/files/folder.svg").size(14).flex_none())
+          .child(div().flex_1().min_w(0).truncate().tooltip(folder).font_medium().child(folder))
+          .child(Button.new("context-remove-" + folder).tab_index(0).size(22).flex_none().flex().items_center()
+            .justify_center().rounded(4).cursor_pointer().hover(s => s.bg(t.hover)).tooltip(remove).accessibility_label(remove)
+            .on_click((_e, cx) => {
+              setSearchFolder(project, folder, false);
+              this.note = tr("Folder removed from search. Checked files stay selected.");
+              cx.notify();
+            }).child("×")));
+      } else body.child(div().pt(5).font_medium().child(tr(label)));
+      if (this.errors[id]) {
+        const problem = this.errors[id];
+        body.child(hint(problem.split("\n")[0]).truncate().tooltip(problem));
+      } else if (loading || !visible.length) body.child(hint(tr(loading ? "Loading…" : "No matching instruction files.")));
+      const limit = this.limits.get(id) ?? pageSize;
+      for (const file of visible.slice(0, limit)) body.child(this.fileRow(t, project, file, checked.has(fileKey(file)), agent));
+      if (visible.length > limit) body.child(button("context-more-" + id, tr("Show more") + " · " + (visible.length - limit),
+        cx => { this.limits.set(id, limit + pageSize); cx.notify(); }));
+      matches++;
+    }
+    if (!matches) body.child(hint(tr("No matching instruction files.")));
   }
 
   render(cx) {
@@ -220,7 +334,7 @@ export default class ContextPanel {
       this.closePreview();
       this.filter.set_value("");
       this.refresh(project, cx);
-    }
+    } else if (project && !checking()) this.syncFolders(project, cx);
     if (!this.fixed && chat?.address !== this.chatAddress) {
       this.chatAddress = chat?.address;
       if (agentPresets.some(agent => agent.id === chat?.id)) this.agent = chat.id;
@@ -233,20 +347,23 @@ export default class ContextPanel {
     const hint = text => div().flex_none().text_size(11.5).text_color(t.muted).child(text);
     if (!project) return panel.child(div().p(10).child(hint(tr("Open a project folder to choose context files."))));
     if (this.preview) {
+      const title = describeFile(project, this.preview.file);
       return panel.child(h_flex().flex_none().p(6).items_center().gap(6)
         .child(button("context-back", tr("Back"), cx => { this.closePreview(); cx.notify(); }))
-        .child(div().flex_1().min_w(0).truncate().tooltip(this.preview.file.path).child(this.preview.file.path)))
+        .child(div().flex_1().min_w(0).truncate().tooltip(title).child(title)))
         .child(this.editor ? Editor.new(this.editor).flex_1().min_h(0).w_full() : hint(this.preview.error || tr("Loading…")));
     }
     const agent = this.agent, inspected = chat?.id === agent ? chat : null;
     const team = this.team || teamChat(inspected);
     const selectable = file => !team || !isRoleSkill(file);
-    const selected = selectedFiles(project, agent).filter(selectable), selectedKeys = new Set(selected.map(fileKey));
+    const selected = selectedFiles(project, agent).filter(selectable);
     const remote = project.target || project.machine, path = this.filter.value();
+    const serverPath = path.startsWith("~/") || (project.target ? path.startsWith("/") : absolutePath(path));
+    const all = this.view === "all", history = this.view === "history";
     const findLabel = tr(remote ? "Find a file or enter a server path…" : "Find instruction file…");
     const location = [project.machine || project.target, project.folder].filter(Boolean).join(" · ");
     const body = v_flex().id("context-files").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(5);
-    if (this.showLast) {
+    if (history) {
       const last = contextHistory(project, agent, inspected);
       if (!last.length) body.child(hint(tr(inspected ? "No context recorded for this tab." : "No context recorded for this agent yet.")));
       for (const row of last) {
@@ -257,42 +374,38 @@ export default class ContextPanel {
         const details = [row.model !== "default" && row.model, row.effort !== "default" && row.effort,
           focus && tr(focus.label)].filter(Boolean);
         if (details.length) body.child(hint(details.join(" · ")));
-        for (const file of row.files) body.child(hint(file.path));
+        for (const file of row.files) body.child(hint(describeFile(project, file)));
         if (!row.files.length) body.child(hint(tr("No extra files selected.")));
       }
+    } else if (all) {
+      this.catalogRows(body, t, project, agent, selected, team, hint);
     } else {
-      const filter = this.filter.value().trim().toLowerCase();
-      for (const [source, label] of Object.entries(sources)) {
-        if (team && source === "herdr") continue;
-        const found = this.catalog[source] ?? [];
-        const files = new Map([...selected.filter(file => file.source === source), ...found].map(file => [fileKey(file), file]));
-        const visible = [...files.values()].filter(file => selectable(file) && file.path.toLowerCase().includes(filter));
-        body.child(div().pt(5).font_medium().child(tr(label)));
-        if (this.errors[source]) body.child(hint(this.errors[source]));
-        else if (!visible.length) body.child(hint(tr(this.catalog[source] ? "No matching instruction files." : "Loading…")));
-        for (const file of visible) body.child(this.fileRow(t, project, file, selectedKeys.has(fileKey(file)), agent));
-      }
+      for (const file of selected) body.child(this.fileRow(t, project, file, true, agent));
+      if (!selected.length) body.child(hint(tr("No extra files selected.")));
     }
+    const tab = (id, label, view) => button(id, label, cx => { this.view = view; this.note = ""; cx.notify(); }, this.view === view);
     return panel.child(v_flex().flex_none().p(8).gap(6)
       .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(location).child(location))
       .child(h_flex().flex_wrap().gap(4).children(agentPresets.map(({ id, name }) =>
         button("context-agent-" + id, name, cx => { this.agent = id; this.note = ""; cx.notify(); }, id === agent))))
       .child(h_flex().flex_wrap().gap(4)
-        .child(button("context-choose", tr("Selected files") + " · " + selected.length, cx => { this.showLast = false; cx.notify(); }, !this.showLast))
-        .child(button("context-last", tr(inspected ? "In this tab" : "Last handoff"), cx => { this.showLast = true; cx.notify(); }, this.showLast)))
-      .when(!this.showLast, el => el.child(h_flex().h(28).relative().items_center().rounded(5).border_1().border_color(t.input)
+        .child(tab("context-choose", tr("All files"), "all"))
+        .child(tab("context-selected", tr("Selected") + " · " + selected.length, "selected"))
+        .child(tab("context-last", tr(inspected ? "In this tab" : "Last handoff"), "history")))
+      .when(all, el => el.child(h_flex().h(28).relative().items_center().rounded(5).border_1().border_color(t.input)
         .when(!path, box => box.child(div().absolute().left(6).text_size(12).text_color(t.dim).child(findLabel)))
         .child(Input.new(this.filter).h_full().w_full().px(6).text_size(12).accessibility_label(findLabel)))))
       .child(body)
       .child(v_flex().flex_none().p(8).gap(6).border_t(1).border_color(t.border)
-        .child(hint(tr(this.showLast ? "The CLI may also load instructions on its own." :
+        .child(hint(tr(history ? "The CLI may also load instructions on its own." :
           team ? "Herdr assigns team skills automatically." : "Selected files apply to new launches of this agent.")))
         .when(Boolean(this.note), el => el.child(hint(this.note)))
         .child(h_flex().flex_wrap().gap(5)
-          .when(!project.machine && !this.showLast, el => el.child(button("context-add", tr("Add file…"), cx => this.pick(project, agent, cx, team))))
-          .when(Boolean(remote && !this.showLast && absolutePath(path) && instructionFile(path) && selectable({ path })), el =>
+          .when(all, el => el.child(button("context-add-folder", tr(remote ? "Server folder…" : "Add folder…"), cx => this.addFolder(project, cx))))
+          .when(!project.machine && all, el => el.child(button("context-add", tr(project.target ? "Local file…" : "Add file…"), cx => this.pick(project, agent, cx, team))))
+          .when(Boolean(remote && all && serverPath && instructionFile(path) && selectable({ path })), el =>
             el.child(button("context-add-path", tr("Add server file"), cx => this.addPath(project, agent, path, cx))))
-          .when(Boolean(!this.showLast && selected.length && chat?.ready && chat.id === agent && !this.sending), el =>
+          .when(Boolean(!history && selected.length && chat?.ready && chat.id === agent && !this.sending), el =>
             el.child(button("context-send", tr("Add to open chat"), cx => this.send(project, chat, cx))))));
   }
 }

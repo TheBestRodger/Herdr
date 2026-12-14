@@ -1,4 +1,5 @@
 import { appHome, setShared, shared, spaces, terminals, window } from "herdr";
+import { instructionPaths } from "./context-search.js";
 import { tr } from "./language.js";
 import { activeSpace, isHomeSession, sshProject } from "./projects.js";
 import { projectExec, projectRead, sshLocation } from "./ssh.js";
@@ -9,7 +10,9 @@ export const roleSkills = {
 };
 export const bundledFile = name => ({ source: "herdr", path: name + "/SKILL.md" });
 export const bundledPath = path => appHome() + "/mods/herdr-ru-en/skills/" + path;
-export const fileKey = file => JSON.stringify([file.source, file.path]);
+const windowsPath = path => /^(?:[a-z]:[/\\]|\\\\)/i.test(path);
+const pathKey = path => windowsPath(path) ? path.replaceAll("\\", "/").toLowerCase() : path;
+export const fileKey = file => JSON.stringify([file.source, pathKey(file.path)]);
 export const uniqueFiles = files => [...new Map(files.map(file => [fileKey(file), file])).values()];
 
 // The same built-in skill can also be selected from a checkout or a personal directory.
@@ -53,10 +56,10 @@ export function instructionFile(path) {
   return typeof path === "string" && !path.includes("\0") && /(?:^|[/\\])(?:AGENTS(?:\.override)?|SKILL)\.md$/i.test(path);
 }
 
-export const absolutePath = path => /^(?:\/|[a-z]:[/\\]|\\\\)/i.test(path);
+export const absolutePath = path => typeof path === "string" && (path.startsWith("/") || windowsPath(path));
 
 export function projectFileAtPath(project, path) {
-  const windows = /^(?:[a-z]:[/\\]|\\\\)/i.test(project.folder);
+  const windows = windowsPath(project.folder);
   const normalize = value => windows ? value.replaceAll("\\", "/").toLowerCase() : value;
   const root = normalize(project.folder).replace(/\/+$/, "") + "/";
   if (!normalize(path).startsWith(root) || normalize(path).split("/").includes("..")) {
@@ -64,6 +67,17 @@ export function projectFileAtPath(project, path) {
   }
   const relative = path.slice(root.length);
   return { source: "project", path: windows ? relative.replaceAll("\\", "/") : relative };
+}
+
+export async function serverFileAtPath(project, path) {
+  if (!path.startsWith("~/")) return projectFileAtPath(project, path);
+  // Resolve ~ on the server once. Keep the resulting absolute path for both
+  // future SSH reads and instructions sent to a workstation CLI.
+  const on = project.target ? sshLocation(project.target) : project.machine;
+  const result = await projectExec("sh", ["-c", 'printf "%s\\0" "$HOME"'], { on });
+  const home = result.stdout.split("\0")[0];
+  if (result.code !== 0 || !home.startsWith("/")) throw new Error(result.stderr.trim() || tr("Cannot list this folder"));
+  return projectFileAtPath(project, inFolder(home, path.slice(2)));
 }
 
 function validFile(file) {
@@ -87,51 +101,58 @@ export function selectFile(project, agent, file, enabled) {
     enabled ? [...current, file] : current.filter(item => fileKey(item) !== key));
 }
 
-// Git supplies a POSIX shell and find on Windows as well as in ordinary non-repository folders.
-// The alias starts at the repo root, so restore the selected directory before walking it.
-const scanProject = `!f() {
-  cd "./$GIT_PREFIX" || exit 1
-  find . \\( -type d \\( -name .git -o -name node_modules -o -name .venv \\) -prune \\) -o \\
-    \\( -iname AGENTS.md -o -iname AGENTS.override.md -o -iname SKILL.md \\) \\( -type f -o -type l \\) -print0
-}; f`;
+// Search folders are shared by the project's clients. Only explicitly checked
+// files enter a client's selection, even after a refresh or folder removal.
+function validFolder(project, folder) {
+  if (!absolutePath(folder) || folder.includes("\0") || (project.target && !folder.startsWith("/"))) return false;
+  const path = pathKey(folder);
+  return !/^(?:[a-z]:)?\/*$/i.test(path) && !path.split("/").some(part => part === ".." || part === ".");
+}
 
-const scanUser = `!f() {
-  base=$HOME
-  codex=$CODEX_HOME
-  if [ -z "$codex" ]; then codex=$base/.codex; fi
-  if command -v cygpath >/dev/null 2>&1; then
-    base=$(cygpath -am "$base") && codex=$(cygpath -am "$codex") || exit 1
-  fi
-  for path in "$base/AGENTS.md" "$base/.agents/AGENTS.md" "$codex/AGENTS.md" "$codex/AGENTS.override.md"; do
-    if [ -f "$path" ]; then printf '%s\\0' "$path"; fi
-  done
-  set --
-  for dir in "$base/.agents/skills" "$codex/skills" "$base/.claude/skills" "$base/.gemini/antigravity/skills" \\
-      "$codex"/plugins/cache/*/*/*/skills "$base"/.claude/plugins/cache/*/*/*/skills; do
-    if [ -d "$dir" ]; then set -- "$@" "$dir"; fi
-  done
-  if [ "$#" -gt 0 ]; then find -L "$@" -maxdepth 3 -type f -iname SKILL.md -print0; fi
-}; f`;
+export function searchFolders(project) {
+  const saved = shared(projectKey(project) + ".folders");
+  return Array.isArray(saved) ? saved.filter(folder => validFolder(project, folder)) : [];
+}
 
-export async function discoverFiles(project, source) {
+export function setSearchFolder(project, folder, enabled) {
+  if (!validFolder(project, folder)) throw new Error(tr("Choose a folder below the filesystem root."));
+  const key = pathKey(folder).replace(/\/+$/, "");
+  const current = searchFolders(project);
+  const other = current.filter(item => pathKey(item).replace(/\/+$/, "") !== key);
+  if (enabled === (current.length !== other.length)) return;
+  setShared(projectKey(project) + ".folders", enabled ? [folder, ...other] : other);
+}
+
+function inFolder(folder, relative) {
+  if (windowsPath(folder) && folder.includes("\\")) {
+    return folder.replace(/[/\\]+$/, "") + "\\" + relative.replaceAll("/", "\\");
+  }
+  return folder.replace(/\/+$/, "") + "/" + relative;
+}
+
+export async function discoverFiles(project, source, folder, onWarning) {
   if (source === "herdr") return Object.values(roleSkills).map(bundledFile);
-  const repo = source === "project";
-  const on = repo && project.target ? sshLocation(project.target) : project.machine;
-  const result = await projectExec("git", ["-c", "alias.herdr-context=" + (repo ? scanProject : scanUser), "herdr-context"],
-    { cwd: repo ? project.folder : undefined, on });
-  if (result.code !== 0) throw new Error(result.stderr.trim() || tr("Could not list instruction files."));
-  const paths = result.stdout.split("\0").filter(Boolean).map(path => repo ? path.replace(/^\.\//, "") : path);
-  return [...new Set(paths)].sort().map(path => ({ source, path })).filter(validFile);
+  if (source === "server" && !project.target) return [];
+  if (source === "folder" && !validFolder(project, folder)) return [];
+  const { paths, warning } = await instructionPaths(project, source, folder);
+  if (warning) onWarning?.(warning);
+  return uniqueFiles(paths.map(path => {
+    if (source === "project") return { source, path: path.replace(/^\.\//, "") };
+    if (source === "user" && project.target) return { source, path };
+    if (source === "folder") path = inFolder(folder, path.replace(/^\.\//, ""));
+    return projectFileAtPath(project, path);
+  }).filter(validFile));
+}
+
+export function contextPath(project, file) {
+  return file.source === "project" && !absolutePath(file.path) ? inFolder(project.folder, file.path) : file.path;
 }
 
 function location(project, file) {
   if (file.source === "herdr") return { path: bundledPath(file.path), on: null };
   if (file.source === "user") return { path: file.path, on: project.machine };
   const on = project.target ? sshLocation(project.target) : project.machine;
-  if (absolutePath(file.path)) return { path: file.path, on };
-  const windowsPath = /^(?:[a-z]:[/\\]|\\\\)/i.test(project.folder);
-  const separator = project.folder.endsWith("/") || (windowsPath && project.folder.endsWith("\\")) ? "" : "/";
-  return { path: project.folder + separator + file.path, on };
+  return { path: contextPath(project, file), on };
 }
 
 export async function readContextFile(project, file) {
@@ -158,8 +179,10 @@ export async function attachmentText(project, file) {
     // attached by its path if the agent has access to that filesystem.
     if (file.source === "herdr" && project.machine) throw error;
     const { path, on } = location(project, file);
-    const largeFile = '!f() { test -f "$1" && test -r "$1" && size=$(wc -c < "$1") && test "$size" -gt 1048576; }; f';
-    const stat = await projectExec("git", ["-c", "alias.herdr-large-file=" + largeFile, "herdr-large-file", path], { on })
+    const largeFile = 'test -f "$1" && test -r "$1" && size=$(wc -c < "$1") && test "$size" -gt 1048576';
+    const stat = await (project.target && file.source === "project"
+      ? projectExec("sh", ["-c", largeFile, "sh", path], { on })
+      : projectExec("git", ["-c", "alias.herdr-large-file=!f() { " + largeFile + "; }; f", "herdr-large-file", path], { on }))
       .catch(() => null);
     if (stat?.code === 0) return null;
     throw error;
@@ -174,7 +197,12 @@ export async function resolveSelection(project, chosen, { team = false, lead } =
   // Take one read per file, including shared files. Keep the saved selection intact
   // for ordinary launches and record only the files actually assigned to the team.
   const files = uniqueFiles(Object.values(chosen).flat()).filter(file => !team || !isRoleSkill(file));
-  const texts = await Promise.all(files.map(file => attachmentText(project, file)));
+  // Windows does not multiplex SSH connections. Keep large skill selections
+  // from opening dozens of sessions at the same time.
+  const texts = [], batchSize = project.target ? 4 : files.length;
+  for (let i = 0; i < files.length; i += batchSize) {
+    texts.push(...await Promise.all(files.slice(i, i + batchSize).map(file => attachmentText(project, file))));
+  }
   // In lead mode the coordinator can forward literal paths to the helpers.
   // Only its own documents may be serialized into the coordinator's prompt.
   const inline = lead ? new Set((chosen[lead] ?? []).map(fileKey)) : null;
@@ -210,7 +238,10 @@ export async function resolveSelection(project, chosen, { team = false, lead } =
 
 export function contextPrompt(files) {
   return "Apply the user's selected instruction files. For entries without text, read the full file at its literal path " +
-    "on the indicated machine. Resolve relative references from the source file's directory.\n" + JSON.stringify(files);
+    "on the indicated machine. Resolve relative references from the source file's directory." +
+    (files.some(file => file.location === "SSH project")
+      ? " Access SSH project files and their skill resources via SSH on the specified server, even for paths outside the project. " +
+        "Keep the original project directory for project work." : "") + "\n" + JSON.stringify(files);
 }
 
 // tab.new does not return the new terminal ID. Carry a receipt in its actual launch argv

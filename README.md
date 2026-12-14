@@ -35,11 +35,21 @@
 
 ## Контекст агента
 
-Откройте **Контекст** рядом с кнопками **Файлы** и **Изменения**, выберите агента и отметьте нужные `AGENTS.md` и `SKILL.md`. Панель ищет их в папке проекта, личных каталогах инструкций и среди навыков Herdr. Введите часть пути для поиска или нажмите значок файла справа, чтобы прочитать его. Кнопка **Добавить файл…** позволяет выбрать инструкцию из другой папки на компьютере. Для файла на сервере введите его абсолютный путь и нажмите **Добавить файл с сервера**.
+Откройте **Контекст** рядом с **Файлами** и **Изменениями** и выберите CLI. В разделе **Все файлы** Herdr показывает `AGENTS.md`, `AGENTS.override.md` и `SKILL.md` из проекта, родительских папок, личных каталогов и комплекта Herdr. В SSH-проекте **Профиль на сервере** и **Этот компьютер** показаны отдельно. Введите часть пути для поиска. Значок файла справа открывает предпросмотр.
 
-Выбор сохраняется отдельно для каждого проекта и агента. При запуске Herdr передаёт выбранные файлы в первое сообщение. Для объёмного файла агент получает путь и указание прочитать его целиком. В оркестрации роли одного клиента используют общие личные и проектные инструкции. Herdr назначает встроенные навыки по ролям и пропускает их копии в дополнительных файлах. Выбор для обычного запуска сохраняется. Из настроек роли выбор открывается кнопкой **Контекст агента**.
+Например, проект находится на сервере в `/srv/app`, а общие инструкции лежат в `/opt/team`.
 
-Выберите вкладку агента и нажмите **В этой вкладке**, чтобы увидеть файлы, которые передал Herdr при запуске или позже через **Добавить в открытый чат**. Эта кнопка доступна, когда агент ожидает задачу. Изменение галочек задаёт контекст для следующих запусков. CLI также может самостоятельно загружать инструкции и навыки. В SSH-проекте файлы проекта берутся с сервера, а личные файлы — с компьютера, на котором запущен агент.
+1. Нажмите **Папка на сервере…**. Перейдите в `/opt/team` через проводник или введите путь и нажмите **Перейти**. Кнопка **Домой** открывает домашнюю папку пользователя SSH.
+2. Нажмите **Добавить папку для поиска**. Отметьте нужные файлы, например `/opt/team/AGENTS.md` и `/opt/team/skills/deploy/SKILL.md`. Проверьте набор в разделе **Выбрано**.
+3. Включите **Разрешить SSH агентам** и запустите CLI. Если агент уже открыт и ждёт задачу, нажмите **Добавить в открытый чат**. В разделе **В этой вкладке** можно посмотреть, что Herdr передал именно этому сеансу.
+
+Для одного файла можно сразу ввести путь, например `~/rules/AGENTS.md`, в поле поиска и нажать **Добавить файл с сервера**. Кнопка **Файл с компьютера…** выбирает локальный файл для SSH-проекта. В локальном проекте доступны **Добавить папку…** и **Добавить файл…**.
+
+Папки поиска сохраняются для проекта на выбранном сервере. Нажмите **Обновить**, чтобы найти новые файлы в подпапках. Крестик рядом с папкой убирает её из поиска. Галочки сохраняются отдельно для каждого CLI. Снимите галочку в **Выбрано**, чтобы исключить файл из следующих запусков. Это не удаляет файл с диска и не отзывает уже переданные инструкции.
+
+При запуске или отправке в чат Herdr заново читает отмеченные файлы и передаёт их в сообщении. Для объёмных файлов он указывает путь и просит прочитать их целиком. Локальный CLI получает адрес сервера и указание открывать связанные файлы навыка по SSH относительно исходного `SKILL.md`. Рабочая папка проекта остаётся прежней. CLI может самостоятельно загрузить другие инструкции и навыки.
+
+В оркестрации роли одного клиента используют общий выбор. Herdr назначает встроенные навыки по ролям и пропускает их копии в дополнительных файлах. Выбор для обычного запуска сохраняется. Из настроек роли откройте **Контекст агента**.
 
 ## Редактор файлов
 
@@ -166,7 +176,13 @@ Under **Projects**, choose **Open folder** and select the directory containing y
 
 Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
 
-Open **Context** beside **Files** and **Changes**, choose an agent and check the `AGENTS.md` and `SKILL.md` files to include. Search by path or use the file icon to preview an instruction. Choices are saved for that project and client, including its orchestration roles. On an agent tab, **In this tab** shows the files Herdr handed to that session. **Add to open chat** sends the current selection to an idle agent. Clients can also load instructions independently.
+Open **Context** beside **Files** and **Changes** and choose a CLI. **All files** lists `AGENTS.md`, `AGENTS.override.md` and `SKILL.md` from the project, parent folders, personal directories and Herdr. SSH projects distinguish **Server profile** from **This computer**. Search by path and use the file icon to preview an instruction.
+
+For a project in `/srv/app` with rules in `/opt/team`, choose **Server folder…**, browse to `/opt/team` and click **Add search folder**. Check the files you want, then review **Selected**. You can also enter a single path such as `~/rules/AGENTS.md` and click **Add server file**. **Local file…** picks a workstation file. Local projects offer **Add folder…** and **Add file…**.
+
+Search folders belong to the project and host. **Refresh** discovers new files. Removing a folder from search preserves checked files. Selections are per client, including its orchestration roles. Uncheck a file to exclude it from future launches. **Add to open chat** sends the selection to an idle agent. **In this tab** shows what Herdr handed to that session. The CLI may load additional instructions independently.
+
+Herdr reads the selected files again at launch or send time. Large files are passed by path. For SSH projects, the local agent receives the server address and instructions to resolve skill resources relative to their remote source file. The working directory stays with the project.
 
 In an open text file, click the **Find in file** magnifying glass or press `Ctrl+F` and type your query. Press `Enter` for the next match, `Shift+Enter` for the previous match, or `Esc` to close the find bar.
 

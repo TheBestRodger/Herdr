@@ -15,6 +15,7 @@ import "./files-layout.test.mjs";
 import "./file-document.test.mjs";
 import "./files-open.test.mjs";
 import "./file-editor.test.mjs";
+import "./context-search.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
