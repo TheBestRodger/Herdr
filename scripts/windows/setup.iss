@@ -28,6 +28,7 @@ Source: "{#Payload}\herdr-core\*"; DestDir: "{app}\herdr-core"; Flags: ignorever
 Source: "{#Payload}\herdr-core\herdr-core.exe"; DestDir: "{app}\herdr-core"; DestName: "hc.exe"; Flags: ignoreversion
 Source: "{#Payload}\profile\mods\*"; DestDir: "{#ProfileDir}\mods"; Flags: ignoreversion recursesubdirs
 Source: "{#Payload}\profile\layouts\*"; DestDir: "{#ProfileDir}\layouts"; Flags: ignoreversion recursesubdirs
+Source: "{#Payload}\profile\themes\herdr-night-run.json"; DestDir: "{#ProfileDir}\themes"; Flags: ignoreversion
 Source: "{#Payload}\profile\keys.json"; DestDir: "{#ProfileDir}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "shared.json"; DestDir: "{#ProfileDir}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "Start-Herdr.cmd"; DestDir: "{app}"; Flags: ignoreversion

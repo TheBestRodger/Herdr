@@ -6,12 +6,12 @@ import { projectExec as exec, sshExec, sshHost, sshLocation } from "./ssh.js";
 import { tr, language } from "./language.js";
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
-// its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
+// its first terminal is in now, only where unusual: branch, ahead/behind. Click to
 // switch, right-click for its menu, drag to reorder.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
+import { spaces, machines, panes, run, openOverlay, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -535,6 +535,7 @@ export default class Spaces {
       .justify_center()
       .rounded(8)
       .when(on, (el) => el.bg(t.selected))
+      .when(on && this.night, el => el.child(div().absolute().left(0).top(6).bottom(6).w(3).rounded(2).bg(t.accent)))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
@@ -573,7 +574,9 @@ export default class Spaces {
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(name))
-          .child(g ? this.gitTail(g, tree, name, t) : div().flex_1()),
+          .child(g ? this.gitTail(g, tree, name, t) : div().flex_1())
+          .when(this.night && w.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+          .when(this.night && (w.status === "blocked" || w.status === "done"), el => el.child(div().size(7).flex_none().rounded_full().bg(t[w.status]))),
       );
   }
 
@@ -596,6 +599,7 @@ export default class Spaces {
 
   render() {
     const t = theme();
+    this.night = settings().theme === "herdr-night-run";
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
@@ -617,7 +621,14 @@ export default class Spaces {
       this.revealedAt = this.activeAt;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
-    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
+    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13).relative().overflow_hidden()
+      .when(this.night && !collapsed && list.length <= 4, el => el
+        .on_size_change((size, cx) => {
+          const room = Math.floor((size.height / settings().zoom - 180) / 30);
+          if (room !== this.routeRows) { this.routeRows = room; cx.notify(); }
+        })
+        .when(this.routeRows >= list.length, panel => panel.child(svg("mods/herdr-ru-en/night-route.svg")
+          .absolute().right(0).bottom(0).w(300).h(154).text_color(t.accent).opacity(0.35))))
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
         .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child(tr("Projects"))))

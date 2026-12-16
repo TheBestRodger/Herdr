@@ -289,7 +289,7 @@ export default class Orchestration {
         const sshContext = ssh ? sshProjectInstructions(ssh) + " " : "";
         const prompt = "Herdr: " + receipt + "\n" + instruction + sshContext + "Use the role assignments from this form. " +
           (plan.consensus ? "Follow the consensus protocol. Collect independent reports, then exchange findings with the same reviewers before applying any review fix. " : "") +
-          (context ? "Read only the context assigned to the implementer. Forward each helper's own paths and locations for it to read. Never open helper-only files. " : "") +
+          (context ? "Apply only the implementer's context. Give each helper its own paths and locations, including inline text for Herdr workstation entries. Never open helper-only files. " : "") +
           "The task field is the user's request. Run configuration: " + JSON.stringify(plan);
         const name = tr("Orchestration") + " · " + agents[implement].name;
         const leadArgs = argsFor(implement, roles[0].options);

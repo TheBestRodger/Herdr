@@ -3,9 +3,10 @@
 import { tr, language, counted } from "./language.js";
 import { sshProject, unreportedAgentTabs } from "./projects.js";
 import { Subscriptions } from "./subscriptions.js";
+import { muted, voiceMode, VoiceMonitor } from "./voice.js";
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, settings } from "herdr";
+import { spaces, agents, theme, run, window, keys, settings, checking } from "herdr";
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -57,6 +58,16 @@ function formatShortcut(keys, mac) {
 export default class WorkspaceStatus {
   init(options, cx) {
     this.quotas = new Subscriptions(options, cx);
+    if (!this.quotas.details && !checking()) {
+      this.voice = new VoiceMonitor();
+      // A minimized window stops painting. Read Herdr's in-memory status
+      // there too. Git is still queried only on the two edges of a turn.
+      cx.timer.every(1000, tick => {
+        if (window()?.visible !== false) return;
+        const reports = muted() || voiceMode() === "off" ? [] : agents();
+        this.voice.update(reports, reports.length ? spaces() : [], tick);
+      });
+    }
     this.width = 1200;
   }
 
@@ -68,13 +79,15 @@ export default class WorkspaceStatus {
     return key ? `${key}  ${tr("commands")}` : tr("commands");
   }
 
-  render() {
+  render(cx) {
     if (this.quotas.details) return this.quotas.panel();
     const t = theme();
-    const space = spaces().find(s => s.active);
+    const projects = spaces(), reports = agents();
+    this.voice?.update(reports, projects, cx);
+    const space = projects.find(s => s.active);
     const ssh = sshProject(space);
     const host = space?.machine ?? ssh?.target;
-    const list = agents().filter(agent => agent.space === space?.id);
+    const list = reports.filter(agent => agent.space === space?.id);
     const count = list.length + unreportedAgentTabs(space, list).length;
     const needs = list.filter(a => a.status === "blocked").length;
     const label = (icon, text) => h_flex().min_w(0).gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none()).child(div().max_w(160).truncate().child(text));
@@ -85,7 +98,7 @@ export default class WorkspaceStatus {
       })
       .child(label(host ? "server" : "monitor", host ?? tr("This computer")))
       .when(!ssh && Boolean(space?.branch) && this.width >= 430, el => el.child(label("branch", space.branch)))
-      .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(counted(count, "agent", "agents", "агент", "агента", "агентов"))
+      .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t[space?.status] ?? t.dim)).child(counted(count, "agent", "agents", "агент", "агента", "агентов"))
         .when(needs > 0, el => el.child(div().text_color(t.blocked).child(language() === "ru" ? `· ждут ответа: ${needs}` : `· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
       .child(this.quotas.strip(t, this.width, Boolean(space?.machine)))
       .when(this.width < 790, el => el.child(div().flex_1()))

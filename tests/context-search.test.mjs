@@ -5,12 +5,13 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { exec, host, renderButtons, renderHandlers, renderText, taskContext } from "./host.mjs";
 
-const { contextProject, fileKey, resolveSelection, searchFolders, selectedFiles, setSearchFolder, terminalReceipt } =
+const { bundledFile, contextHistory, contextProject, fileKey, resolveSelection, searchFolders, selectedFiles, setSearchFolder, terminalReceipt } =
   await import("../mods/herdr-ru-en/context-files.js");
 const { default: ContextPanel } = await import("../mods/herdr-ru-en/context-panel.js");
 const { default: Servers } = await import("../mods/herdr-ru-en/servers.js");
 const { startAgent } = await import("../mods/herdr-ru-en/launchers.js");
 const { selectLanguage } = await import("../mods/herdr-ru-en/language.js");
+const { languageSwitch } = await import("../mods/herdr-ru-en/switch.js");
 const sshProjectsKey = "herdr-customs.ru-en.ssh-projects";
 
 function workspace(t) {
@@ -69,6 +70,88 @@ function server(root) {
   };
   return { ssh, requests };
 }
+
+test("Herdr rules reach a local CLI in an empty SSH project and can be overridden per host and CLI", async t => {
+  const { root, cx, panel, click, check, write } = workspace(t);
+  const { ssh, requests } = server(root), project = contextProject();
+  const other = { ...project, target: "another-host" };
+  mkdirSync(join(root, "remote/app"), { recursive: true });
+  const general = bundledFile("software-engineering"), python = bundledFile("python-anti-patterns");
+  const texts = [general, python].map(file => {
+    const path = join("mods", "herdr-ru-en", "skills", file.path);
+    const text = readFileSync(path, "utf8");
+    write(path, text);
+    return text;
+  });
+  panel.render(cx); await cx.drain();
+  assert.deepEqual(selectedFiles(project, "codex"), []);
+  assert.ok(renderText(panel, cx).includes("Правила разработки"));
+  panel.filter.set_value("саморевью");
+  click("context-preview-" + fileKey(general)); await cx.drain();
+  assert.equal(panel.editor.value(), texts[0]);
+  click("context-back");
+  panel.filter.set_value("");
+  click("context-default-" + fileKey(general));
+  check(python);
+  assert.deepEqual(selectedFiles(project, "codex"), [general, python]);
+  assert.deepEqual(selectedFiles(other, "codex"), [general]);
+  assert.deepEqual(selectedFiles(project, "claude"), []);
+  startAgent("codex", false, cx); await cx.drain();
+  const launch = host.commands.find(event => event.command === "tab.new")?.args;
+  assert.ok(launch, JSON.stringify(host.notifications));
+  const argv = launch.argv;
+  const prompt = argv.includes("-LaunchFile") ? JSON.parse(readFileSync(argv.at(-1), "utf8")).args.at(-1) : argv.at(-1);
+  for (const text of texts) assert.ok(prompt.includes(JSON.stringify(text)));
+  assert.ok(prompt.includes(ssh.target) && prompt.includes(ssh.folder));
+  assert.ok(!requests.some(command => command.includes('cat "$1"')), "rules are read from Herdr only");
+  assert.deepEqual(contextHistory(project, "codex", { receipt: terminalReceipt({ argv }) })[0].files, [general, python]);
+
+  const switchTo = code => renderHandlers({ render: () => languageSwitch({}) }, cx, "on_change").get("language-" + code)();
+  switchTo("en");
+  assert.ok(renderText(panel, cx).includes("Engineering and self-review"));
+  switchTo("ru");
+  assert.ok(renderText(panel, cx).includes("Проверки Python"));
+  click("context-selected");
+  check(general, false);
+  assert.deepEqual(selectedFiles(project, "codex"), [python]);
+  assert.deepEqual(selectedFiles(other, "codex"), [general]);
+  click("context-choose");
+  check(general);
+  const extra = { source: "user", path: write("external/SKILL.md", "separate choice") };
+  host.pickFiles = () => [extra.path];
+  click("context-add"); await cx.drain();
+  click("context-default-" + fileKey(general));
+  assert.deepEqual(selectedFiles(project, "codex"), [python, extra]);
+  assert.deepEqual(selectedFiles(other, "codex"), []);
+  assert.ok(!JSON.stringify([...host.prefs]).includes("name: software-engineering"));
+});
+
+test("a missing or empty Herdr rule blocks the handoff and a restored rule reaches the idle chat", async t => {
+  const { space, cx, panel, click, check, write } = workspace(t);
+  const rule = bundledFile("software-engineering"), project = contextProject();
+  const path = join("mods", "herdr-ru-en", "skills", rule.path);
+  space.tabs = [{ id: "tab1", name: "Codex" }];
+  host.focusedState = { space: space.id, tab: "tab1", terminal: "t1" };
+  host.terminalsList = [{ address: "t1", created_ms: 100 }];
+  host.agentList = [{ address: "t1", space: space.id, tab: "tab1", program: { key: "codex" }, status: "idle" }];
+  const sent = [];
+  host.hc = async args => { sent.push(args.at(-1)); return { code: 0 }; };
+  panel.render(cx); await cx.drain();
+  check(rule);
+  startAgent("codex", false, cx); await cx.drain();
+  assert.deepEqual(host.commands, []);
+  assert.match(host.notifications.at(-1).body, /software-engineering/);
+  write(path, "\n  ");
+  click("context-send"); await cx.drain();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(contextHistory(project, "codex"), []);
+  assert.match(panel.note, /software-engineering/);
+  write(path, "Restored rule");
+  click("context-send"); await cx.drain();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /Restored rule/);
+  assert.deepEqual(contextHistory(project, "codex")[0].files, [rule]);
+});
 
 test("a local CLI gets only checked SSH instructions from parents, server profile and a browsed sibling", async t => {
   const { root, cx, panel, space, click, check, write } = workspace(t);

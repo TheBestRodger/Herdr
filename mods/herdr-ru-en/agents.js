@@ -4,8 +4,8 @@ import { tr, language } from "./language.js";
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { Button, v_flex, h_flex } from "gpui-base";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, settings } from "herdr";
 import { deepSeekColor, deepSeekIconPath, isDeepSeek, projectName, unreportedAgentTabs } from "./projects.js";
 
 function find(node, id) {
@@ -19,6 +19,29 @@ function find(node, id) {
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+
+// Count the project's reporting panes, even when their group is folded.
+// Picking a count steps through the matching panes in the current project.
+function activity(t, reports) {
+  const states = [["working", "Working"], ["blocked", "Waiting"], ["done", "Ready"]];
+  return h_flex().flex_none().px(12).pt(4).pb(7).gap(6)
+    .children(states.map(([status, title]) => {
+      const matches = reports.filter(a => a.status === status);
+      const next = matches[matches.findIndex(a => a.focused) + 1] ?? matches[0];
+      const label = tr(title) + " · " + matches.length;
+      const color = t[status];
+      const cell = next
+        ? Button.new("activity-" + status).tab_index(0).cursor_pointer().accessibility_label(label)
+          .tooltip(label + " · " + tr("Go to next agent")).on_click(() => run("pane.focus", { pane: next.pane }))
+          .hover(s => s.bg(t.hover))
+        : div();
+      return cell.flex_1().min_w(0).flex().flex_col().h(52).items_start().justify_start().rounded(6).bg(t.surface).overflow_hidden()
+        .child(div().w_full().h(2).flex_none().bg(next ? color : color + "55"))
+        .child(h_flex().px(8).h(27).flex_none().items_center().font_family("Cascadia Mono").text_size(16).font_semibold()
+          .text_color(next ? color : t.dim).child(String(matches.length).padStart(2, "0")))
+        .child(div().px(8).truncate().text_size(10.5).text_color(t.muted).child(tr(title)));
+    }));
+}
 
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 function toggleSidebar() {
@@ -242,8 +265,9 @@ export default class Agents {
     const now = Date.now();
     this.track(allAgents, now);
     const space = spaces().find(s => s.active);
-    let list = allAgents.filter(a => a.space === space?.id);
-    const unreported = unreportedAgentTabs(space, list);
+    const reports = allAgents.filter(a => a.space === space?.id);
+    const unreported = unreportedAgentTabs(space, reports);
+    const dashboard = settings().theme === "herdr-night-run" && (find(layout(), "sidebar")?.size?.px ?? 268) >= 240;
     const childrenByParent = new Map();
     for (const term of all) {
       if (term.state !== "live" || !term.parent) continue;
@@ -262,8 +286,8 @@ export default class Agents {
     };
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
-    const nested = new Set(collapsed ? [] : list.flatMap((a) => subsOf(a.address).map((s) => s.t.address)));
-    list = list.filter((a) => a.pinned || !nested.has(a.address));
+    const nested = new Set(collapsed ? [] : reports.flatMap((a) => subsOf(a.address).map((s) => s.t.address)));
+    let list = reports.filter((a) => a.pinned || !nested.has(a.address));
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
@@ -457,6 +481,10 @@ export default class Agents {
       .border_t(1)
       .border_color(t.border)
       .text_size(13)
+      .when(dashboard, el => el.on_size_change((size, cx) => {
+        const short = size.height / settings().zoom < 166;
+        if (this.short !== short) { this.short = short; cx.notify(); }
+      }))
       .when(!collapsed, (el) =>
         el.child(
           h_flex()
@@ -480,6 +508,7 @@ export default class Agents {
             ),
         ),
       )
+      .when(dashboard && !this.short, el => el.child(activity(t, reports)))
       .when(rows.length === 0 && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child(tr("Choose an agent above the terminal to open its tab."))),
       )

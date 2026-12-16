@@ -14,6 +14,7 @@
     16
   ],
   "background": "canvas",
+  "theme": "herdr-night-run",
   "font": "Cascadia Mono",
   "font_weight": 400,
   "terminal_padding": [
@@ -88,7 +89,7 @@
           "id": "sidebar-footer",
           "type": "block",
           "size": {
-            "px": 69
+            "px": 100
           },
           "content": {
             "mod": "herdr-ru-en",

@@ -16,6 +16,7 @@ import "./file-document.test.mjs";
 import "./files-open.test.mjs";
 import "./file-editor.test.mjs";
 import "./context-search.test.mjs";
+import "./voice.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
@@ -579,7 +580,7 @@ test("late machine searches cannot overwrite newer results or follow the user in
   panel.close();
 });
 
-test("working files expose independent preview and stage buttons while commit files virtualize via on_item_click", t => {
+test("working files expose independent preview and stage buttons while commit files virtualize via on_item_click", async t => {
   const root = project(t), cx = taskContext();
   const panel = new Changes();
   panel.context = { key: JSON.stringify({ cwd: root, on: null, space: "s1" }) };
@@ -604,6 +605,15 @@ test("working files expose independent preview and stage buttons while commit fi
 
   const buttons = renderButtons(panel, cx);
   assert.equal(host.lists.has("changes-list"), false);
+  host.prefs.set("herdr-customs.ru-en.voice", "off");
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  host.sounds.length = 0;
+  buttons.get("play-change-summary")({}, cx);
+  assert.deepEqual(host.sounds, ["mods/herdr-ru-en/voice/code.mp3"]);
+  panel.worktree.limited = true;
+  assert.equal(renderButtons(panel, cx).has("play-change-summary"), false);
+  panel.worktree.limited = false;
   for (const id of ["file-preview-staged-same.js", "index-staged-same.js", "index-staged-all-files",
     "file-preview-unstaged-same.js", "index-unstaged-same.js", "index-unstaged-all-files"]) {
     assert.ok(buttons.has(id), "expected working file control " + id);
@@ -619,7 +629,10 @@ test("working files expose independent preview and stage buttons while commit fi
   panel.commits = [{ hash: "abc123", shortHash: "abc123", subject: "test", author: "dev" }];
   const commitFiles = Array.from({ length: 1000 }, (_, i) => ({ path: "f" + i, status: "M", add: 1, del: 0 }));
   panel.commitFilesCache.set("abc123", { files: commitFiles, limited: false });
-  panel.render(cx);
+  now += 6000;
+  renderButtons(panel, cx).get("play-change-summary")({}, cx);
+  await cx.drain();
+  assert.equal(host.sounds.at(-1), "mods/herdr-ru-en/voice/files-many.mp3");
   const commitList = host.lists.get("commit-files-list");
   assert.ok(commitList);
   assert.equal(commitList.count, 1000);
@@ -869,6 +882,56 @@ test("team context resolves files once across roles and distinguishes sessions o
   const review = contextHistory(location, "codex", { receipt: { id: plan.contextRun, role: "review-2" } });
   assert.deepEqual(review[0].files, [bundledFile("herdr-reviewer"), rules]);
   assert.equal(review.length, 1);
+});
+
+test("a remote team receives its selected Herdr rules while helper-only files stay private", async t => {
+  project(t);
+  const cx = taskContext(), panel = new ContextPanel();
+  host.appHomeDir = process.cwd();
+  Object.assign(host.space, { folder: "/srv/code", machine: "builder" });
+  const location = contextProject();
+  const general = bundledFile("software-engineering"), python = bundledFile("python-anti-patterns");
+  const privateFile = { source: "project", path: "review/SKILL.md" };
+  t.mock.method(host, "execOnMachine", () => ({ code: 0, stdout: "", stderr: "" }));
+  host.readOnMachine = async (on, path) => {
+    assert.deepEqual([on, path], ["builder", "/srv/code/review/SKILL.md"]);
+    return "Private review checklist";
+  };
+  const previous = host.openOverlay;
+  t.after(() => { delete host.readOnMachine; host.openOverlay = previous; panel.close(); });
+  panel.init({ project: location, team: true, agent: "agy" });
+  panel.render(cx); await cx.drain();
+  const inputs = renderHandlers(panel, cx, "on_change");
+  assert.ok(!inputs.has("context-file-" + fileKey(bundledFile("herdr-developer"))));
+  inputs.get("context-file-" + fileKey(python))(true, cx);
+  selectFile(location, "agy", privateFile, true);
+  selectFile(location, "codex", general, true);
+  const form = new Orchestration();
+  form.init({ ...location, space: "s1" });
+  form.task.set_value("Check Python startup");
+  let config;
+  host.openOverlay = spec => { config = spec.props.config; };
+  form.launch(cx); await cx.drain();
+  assert.equal(form.error, "");
+  const { managedPrompt } = await import("../mods/herdr-ru-en/pipeline-protocol.js");
+  const implement = managedPrompt(config, config.roles[0], "implement", { initial: true }, "dev");
+  const review = managedPrompt(config, config.roles[1], "review", { initial: true }, "rev");
+  assert.match(implement, /name: software-engineering/);
+  assert.doesNotMatch(implement, /name: python-anti-patterns|Private review checklist/);
+  assert.match(review, /name: python-anti-patterns/);
+  assert.match(review, /Private review checklist/);
+  assert.doesNotMatch(review, /name: software-engineering|name: herdr-developer/);
+
+  form.managed = false;
+  form.launch(cx); await cx.drain();
+  assert.equal(form.error, "");
+  const { plan } = latestOrchestrationLaunch();
+  assert.deepEqual(plan.context.byAgent, { codex: [0], agy: [1, 2] });
+  const [, rule, privateEntry] = plan.context.files;
+  assert.equal(rule.location, "Herdr workstation");
+  assert.equal(rule.text, readFileSync(join(host.appHomeDir, "mods", "herdr-ru-en", "skills", python.path), "utf8"));
+  assert.deepEqual(privateEntry, { path: "/srv/code/review/SKILL.md", location: "agent machine" });
+  assert.doesNotMatch(launchedAgent().args.at(-1), /Private review checklist/);
 });
 
 test("the lead can route helper paths without receiving private reviewer or tester text over SSH", async t => {
@@ -1603,16 +1666,30 @@ if (process.platform === "win32") {
     assert.deepEqual(received, [prompt]);
   });
 
-  test("install.ps1 installs the terminal fonts and key bindings in a fresh profile", async t => {
+  test("install.ps1 installs skills, terminal fonts, key bindings, Night Run and the offline voice", async t => {
     const appHome = project(t);
     const installer = join(process.cwd(), "install.ps1");
     const res = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", installer, "-AppHome", appHome], { cwd: process.cwd() });
     assert.equal(res.code, 0, res.stderr);
+    for (const file of await discoverFiles({ folder: appHome }, "herdr")) {
+      const path = join("mods", "herdr-ru-en", "skills", file.path);
+      assert.deepEqual(readFileSync(join(appHome, path)), readFileSync(path));
+    }
+    assert.equal(existsSync(join(appHome, "AGENTS.md")), false);
     const fonts = join("mods", "herdr-ru-en", "fonts");
     for (const name of ["CascadiaMono.ttf", "CascadiaMonoItalic.ttf", "OFL.txt"]) {
       assert.ok(readFileSync(join(appHome, fonts, name)).equals(readFileSync(join(fonts, name))), name);
     }
     const keysPath = join(appHome, "keys.json");
+    const mod = join("mods", "herdr-ru-en");
+    const layout = JSON.parse(readFileSync(join(appHome, "layouts", "herdr-ru-en.json"), "utf8"));
+    assert.equal(layout.theme, "herdr-night-run");
+    const theme = join("themes", layout.theme + ".json");
+    assert.deepEqual(readFileSync(join(appHome, theme)), readFileSync(theme));
+    for (const file of ["voice.js", "voice-state.cjs", "voice-menu.js", "voice.svg", "night-run.svg", "night-route.svg",
+      ...readdirSync(join(mod, "voice")).map(name => join("voice", name))]) {
+      assert.deepEqual(readFileSync(join(appHome, mod, file)), readFileSync(join(mod, file)), file);
+    }
     assert.equal(existsSync(join(appHome, "mods", "herdr-ru-en", "review-consensus.cjs")), true);
     assert.equal(existsSync(keysPath), true);
     const parsed = JSON.parse(readFileSync(keysPath, "utf8"));

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="154" viewBox="0 0 300 154" fill="none" stroke="#fff">
+  <defs>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <path d="M22 0H0V22" stroke-opacity=".20" stroke-width=".8"/>
+    </pattern>
+    <linearGradient id="fade" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".62" stop-color="#fff"/>
+    </linearGradient>
+    <mask id="horizon">
+      <rect width="300" height="154" fill="url(#fade)" stroke="none"/>
+    </mask>
+    <path id="contour" d="M-20 66C46 68 67 11 109 26S152 82 194 65S241 9 315 13"/>
+  </defs>
+  <g mask="url(#horizon)">
+    <rect width="300" height="154" fill="url(#grid)" stroke="none"/>
+    <g stroke-opacity=".28" stroke-width=".8">
+      <use href="#contour"/>
+      <use href="#contour" y="6"/>
+      <use href="#contour" y="12"/>
+      <use href="#contour" y="18"/>
+      <use href="#contour" y="24"/>
+      <path d="M62 167C95 130 145 146 173 121S215 121 234 110S265 72 312 71"/>
+      <path d="M72 167C108 134 145 153 176 128S215 129 238 116S265 82 312 78"/>
+      <path d="M89 164C116 143 149 161 180 134S215 137 242 123S267 92 312 86"/>
+      <path d="M115 166C143 157 157 164 184 140S219 143 246 130S270 104 312 98"/>
+    </g>
+  </g>
+  <path d="M-6 152 48 98Q55 91 65 91H111Q120 91 126 97L135 106Q140 111 149 111H171Q180 111 189 102L221 70Q228 63 237 63H266L307 22"
+        stroke-opacity=".85" stroke-linejoin="round" stroke-width="1.5"/>
+  <g stroke-width="1.1">
+    <circle cx="87" cy="91" r="6" stroke-opacity=".68"/>
+    <circle cx="87" cy="91" r="2" fill="#fff"/>
+    <circle cx="203" cy="88" r="6" stroke-opacity=".68"/>
+    <circle cx="203" cy="88" r="2" fill="#fff"/>
+    <circle cx="266" cy="63" r="11" stroke-opacity=".38"/>
+    <circle cx="266" cy="63" r="6"/>
+    <circle cx="266" cy="63" r="2" fill="#fff"/>
+  </g>
+</svg>

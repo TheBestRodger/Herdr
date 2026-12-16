@@ -1,17 +1,18 @@
 import { Button, Checkbox, h_flex } from "gpui-base";
-import { div } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay, readTextFile, settings, theme, window } from "herdr";
 import { checkLaunchProject, contextProject, contextPrompt, contextSelection, newContextRun, recordContext, resolveContext } from "./context-files.js";
 import { openFileSearch } from "./file-search.js";
 import { language, tr } from "./language.js";
 import { chooseServer } from "./servers.js";
 import {
-  activeSpace, agentPresets, chooseProject, inProject, isHomeSession, openAgentTab,
+  activeSpace, agentPresets, chooseProject, deepSeekIconPath, inProject, isHomeSession, openAgentTab,
   rememberSshSpaces, requireSshAgentAccess, setSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { openOrchestration } from "./orchestration.js";
 import { withCodexModels } from "./codex-models.js";
+import { openVoiceMenu } from "./voice-menu.js";
 import { openCopyView } from "./terminal-copy.js";
 import {
   CONFIGURABLE_AGENTS,
@@ -20,6 +21,13 @@ import {
   getAgentOptions,
   hasCustomOptions,
 } from "./agent-options.js";
+
+const launcherIcons = {
+  codex: ["icons/codex.svg"],
+  agy: ["icons/antigravity.svg", "ansi5"],
+  deepseek: [deepSeekIconPath, "ansi4"],
+  claude: ["icons/claude.svg", "ansi3"],
+};
 
 function openOptions(agentId) {
   openOverlay({
@@ -147,6 +155,7 @@ export default class Launchers {
         if (command === "choose-server") chooseServer();
         if (command === "orchestration") openOrchestration(task);
         if (command === "copy-view") openCopyView();
+        if (command === "voice") openVoiceMenu();
       }
     });
   }
@@ -162,7 +171,9 @@ export default class Launchers {
     const ssh = sshProject(space);
     const folder = ssh?.folder ?? (space && !isHomeSession(space) && space.folder);
     const host = space?.machine ?? ssh?.target;
-    const logicalWidth = (this.width ?? 1000) / settings().zoom;
+    const prefs = settings();
+    const logicalWidth = (this.width ?? 1000) / prefs.zoom;
+    const icons = prefs.theme === "herdr-night-run" && logicalWidth >= (ssh ? 960 : 760);
     const compact = logicalWidth < (ssh ? 820 : 640);
     const tight = logicalWidth < (ssh ? 560 : 470);
     return h_flex().size_full().min_w(0).items_center().gap(tight ? 4 : 6).px(tight ? 6 : 10)
@@ -186,6 +197,7 @@ export default class Launchers {
             .child(compact ? "SSH" : label)));
       })
       .children(agentPresets.map(agent => {
+        const [icon, color] = launcherIcons[agent.id] ?? [];
         const configurable = CONFIGURABLE_AGENTS.has(agent.id);
         const custom = configurable && hasCustomOptions(agent.id);
         const summary = configurable ? describeAgentOptions(agent.id) : "";
@@ -201,6 +213,7 @@ export default class Launchers {
           .text_color(t.foreground).text_size(12).font_medium().cursor_pointer()
           .hover(style => style.bg(t.hover))
           .on_click((event, cx) => startAgent(agent, event.modifiers?.shift === true, cx))
+          .when(icons && icon, el => el.gap(5).child((color ? svg(icon).text_color(t[color]) : image(icon)).size(14).flex_none()))
           .child(agent.name);
 
         if (!configurable) {
@@ -238,6 +251,7 @@ export default class Launchers {
           .bg(t.surface).text_color(t.foreground).text_size(12).font_medium().cursor_pointer()
           .tooltip(tr("Orchestration")).accessibility_label(tr("Orchestration"))
           .hover(style => style.bg(t.hover)).on_click((_e, cx) => openOrchestration(cx))
+          .when(icons, el => el.flex().gap(5).child(svg("mods/workspace-chrome/branch.svg").size(14).text_color(t.done)))
           .child(tight ? "→" : tr("Orchestration")),
       )
       .when(Boolean(folder || host) && !compact, el => {

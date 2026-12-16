@@ -15,7 +15,7 @@ Use the form's folder, task, mode, language and assignments. Read `reviewer` the
 
 Apply `developerSkill` or the [developer skill](../herdr-developer/SKILL.md). Include the contents of `reviewer.skill` or its inline `skillText` for **every** reviewer. Use the tester's own arguments and skill. Without a form, follow the requested roles and round count (default one), using the [reviewer](../herdr-reviewer/SKILL.md) and [tester](../herdr-tester/SKILL.md) skills. To change the lead client, start from the form with that implementer selected.
 
-`context.byAgent` maps each client ID to ordered zero-based indexes in `context.files` (missing means none). Apply only the implementer's entries, using their `text` or reading the full file on the indicated machine. Never open files assigned solely to helpers. Give each helper only its own literal paths and locations, in order. Have it read those files itself and flag any inaccessible file. Resolve relative references from each source directory. Keep context out of reports.
+`context.byAgent` maps each client ID to ordered zero-based indexes in `context.files` (missing means none). Apply only the implementer's entries, using their `text` or reading the full file on the indicated machine. Never open files assigned solely to helpers. Give each helper only its assigned entries, in order. For `Herdr workstation` entries, forward the bundled rule's inline `text` because the server cannot open that path. For all other entries, forward only the literal path and location. Have the helper read those files itself and flag any inaccessible file. Resolve relative references from each source directory. Keep context out of reports.
 
 ## Review and verification
 

@@ -38,6 +38,9 @@ try {
     $sourceZip = Join-Path $stage.FullName 'source.zip'
     $source = Join-Path $stage.FullName 'source'
     $files = @('install.ps1', 'layouts', 'mods', 'LICENSE', 'NOTICE', 'INSTALL-RU.txt', 'scripts/windows')
+    # Keep revisions from before layout themes buildable.
+    $files += @(git -C $root ls-tree --name-only $tree -- themes)
+    if ($LASTEXITCODE -ne 0) { throw "Cannot list the themes in $Revision" }
     git -C $root -c core.autocrlf=false archive --format=zip "--output=$sourceZip" $tree -- @files
     if ($LASTEXITCODE) { throw "Cannot archive release sources from $Revision" }
     Expand-Archive -LiteralPath $sourceZip -DestinationPath $source

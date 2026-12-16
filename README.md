@@ -2,11 +2,31 @@
 
 Двуязычный макет для настольного Herdr. В правой части верхней панели выберите **RU** или **EN**. Язык меняется сразу и сохраняется при следующем запуске. При первом открытии включён русский.
 
-![Выбор папки проекта, переключатель RU/EN и четыре кнопки агентов в Herdr](preview.png)
+![Herdr RU/EN в теме Night Run с индикаторами агентов и панелью изменений, демонстрационный проект](preview.png)
+
+[Послушать экскурсию по Night Run, 30 секунд](preview-ru.mp3) · [Пример сводки о коде и тестах, 2 секунды](mods/herdr-ru-en/voice/code-tests.mp3)
 
 Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **+** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск вкладок, общие настройки и системные диалоги открывает сам Herdr.
 
 Терминалы, включая вкладки Claude Code и других CLI-агентов, используют Cascadia Mono из комплекта макета. Размер текста можно менять в настройках Herdr.
+
+## Night Run и озвучка Codex
+
+В теме **Night Run** голубой счётчик показывает работающих агентов текущего проекта, янтарный — тех, кто ждёт ответа, зелёный — завершивших работу. Нажмите на число, чтобы перейти к агенту. Повторное нажатие выбирает следующего. На узкой панели остаётся список без счётчиков. В **Settings → Look** можно выбрать **Light** и тему **paper** или **Dark** и **herdr-night-run**. Herdr запоминает темы для светлого и тёмного режима отдельно.
+
+Нажмите **Озвучка → Прослушать пример** внизу слева. То же меню открывается из палитры команд по запросу **Озвучка Codex**. Речь остаётся русской при переключении RU/EN. Выбранный режим сохраняется.
+
+| Режим | Когда звучит голос |
+| --- | --- |
+| **Сводка** по умолчанию | После работы Codex в локальном проекте Git. Если обнаружены правки, звучит тип файлов или их количество. Нужны Node.js и Git. |
+| **События** | Когда Codex закончил работу или ждёт ответа. Git и Node.js для этих сигналов не нужны. |
+| **Выкл.** | Только по запросу. Нажмите значок звуковой волны рядом с числом файлов в **Изменениях**, чтобы услышать сводку по рабочим файлам или выбранному коммиту. Эта кнопка работает во всех трёх режимах, включая SSH-проекты. |
+
+Громкость регулируется на уровне приложения в микшере системы. **Settings → Alerts** управляет общим звуком Herdr. В комплекте 29 готовых реплик с оригинальным синтетическим голосом. Озвучка работает локально, без микрофона, облачного сервиса и отдельного голосового движка. Текст ответа Codex, пути и вывод терминала вслух не читаются.
+
+Автоматический режим реагирует на статусы Codex, которые получает открытый Herdr. В начале и конце работы локальный помощник сравнивает список Git и метаданные файлов, учитывая новые коммиты в той же ветке. Правки другого процесса в этой папке за тот же период тоже могут попасть в сводку. При смене ветки, недоступном Git, отсутствии статусов или слишком большом списке (свыше 2 000 путей) сводка пропускается. Для SSH и удалённых машин используйте кнопку в **Изменениях** или режим **События**.
+
+Ещё варианты из [галереи Herdr](https://herdr.dev/gallery/) — [Islands](https://github.com/Yofukashiya/herdr-islands) с сеткой и радаром агентов, [Telemetry](https://github.com/kyujonglee/herdr-telemetry) со сводками по сессиям и [Expanse Flight Deck](https://github.com/avihut/herdr-expanse) с панелью экипажа. Для чтения ответов и голосового ввода есть отдельный проект [Herdr Voice Agent](https://github.com/RoverWillemars/Herdr-Voice-Agent). Устанавливать эти проекты для Night Run не требуется.
 
 ## Как работать с проектом
 
@@ -37,6 +57,19 @@
 
 Откройте **Контекст** рядом с **Файлами** и **Изменениями** и выберите CLI. В разделе **Все файлы** Herdr показывает `AGENTS.md`, `AGENTS.override.md` и `SKILL.md` из проекта, родительских папок, личных каталогов и комплекта Herdr. В SSH-проекте **Профиль на сервере** и **Этот компьютер** показаны отдельно. Введите часть пути для поиска. Значок файла справа открывает предпросмотр.
 
+### Правила разработки
+
+В начале списка можно включить два встроенных навыка. Они поставляются с Herdr RU/EN и работают без отдельного `AGENTS.md` в проекте, домашней папке или на сервере.
+
+- [Разработка и саморевью](mods/herdr-ru-en/skills/software-engineering/SKILL.md) помогает проследить влияние правки на всю систему, проверить совместимость и отказы, выбрать тесты и перечитать итоговый diff.
+- [Проверки Python](mods/herdr-ru-en/skills/python-anti-patterns/SKILL.md) охватывают импорты, типы, исключения, ресурсы, асинхронный код и запуск приложения.
+
+Нажмите **☆** у правила, чтобы выбранный CLI получал его по умолчанию во всех проектах. Галочка слева показывает, что получит этот CLI в текущем проекте. Снимите её для исключения, например на одном сервере. Повторное нажатие **★** отключает правило по умолчанию. При смене значения по умолчанию текущий проект принимает его, явные настройки других проектов сохраняются.
+
+Например, для Codex можно отметить **★** у общего навыка и поставить галочку у **Проверок Python** только в Python-проекте. Выбор действует при обычном запуске и в оркестрации. Для открытого сеанса нажмите **Добавить в открытый чат**, когда агент ждёт задачу.
+
+### Файлы из других папок
+
 Например, проект находится на сервере в `/srv/app`, а общие инструкции лежат в `/opt/team`.
 
 1. Нажмите **Папка на сервере…**. Перейдите в `/opt/team` через проводник или введите путь и нажмите **Перейти**. Кнопка **Домой** открывает домашнюю папку пользователя SSH.
@@ -49,7 +82,7 @@
 
 При запуске или отправке в чат Herdr заново читает отмеченные файлы и передаёт их в сообщении. Для объёмных файлов он указывает путь и просит прочитать их целиком. Локальный CLI получает адрес сервера и указание открывать связанные файлы навыка по SSH относительно исходного `SKILL.md`. Рабочая папка проекта остаётся прежней. CLI может самостоятельно загрузить другие инструкции и навыки.
 
-В оркестрации роли одного клиента используют общий выбор. Herdr назначает встроенные навыки по ролям и пропускает их копии в дополнительных файлах. Выбор для обычного запуска сохраняется. Из настроек роли откройте **Контекст агента**.
+В оркестрации роли одного клиента используют общий выбор. Herdr автоматически назначает ролевые навыки и пропускает их копии в дополнительных файлах. Выбор для обычного запуска сохраняется. Из настроек роли откройте **Контекст агента**.
 
 ## Редактор файлов
 
@@ -94,9 +127,9 @@
 
 ### Кто управляет запуском
 
-По умолчанию выбран **Herdr · монитор**. Herdr через Core запускает каждую роль в отдельном терминале, проверяет ответы и переключает этапы. Одновременно работают до трёх агентов. В первом сообщении каждый получает задачу, выбранные личные и проектные инструкции и только свой встроенный навык. Для обсуждения и повторных проверок Herdr возвращается в те же терминалы. Ревьюеры получают указание работать только на чтение. Код меняет исполнитель.
+По умолчанию выбран **Herdr · монитор**. Herdr через Core запускает каждую роль в отдельном терминале, проверяет ответы и переключает этапы. Одновременно работают до трёх агентов. В первом сообщении каждый получает задачу, выбранные правила разработки, личные и проектные инструкции и навык своей роли. Для обсуждения и повторных проверок Herdr возвращается в те же терминалы. Ревьюеры получают указание работать только на чтение. Код меняет исполнитель.
 
-В режиме **Ведущий агент** исполнитель сам запускает помощников через `hc` по [инструкции](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md). Для файлов, выбранных только для помощников, Herdr передаёт ведущему лишь пути и расположение. Каждый помощник читает назначенные ему файлы сам. Права доступа к файловой системе задаёт среда запуска. Для подсчёта голосов в локальных и SSH-проектах ведущий может использовать [скрипт Node.js](mods/herdr-ru-en/review-consensus.cjs). На машине Herdr или без Node.js ведущий считает голоса сам.
+В режиме **Ведущий агент** исполнитель сам запускает помощников через `hc` по [инструкции](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md). Для личных и проектных файлов, выбранных только для помощников, Herdr передаёт ведущему лишь пути и расположение. Каждый помощник читает назначенные ему файлы сам. На машине Herdr ведущий передаёт помощникам текст выбранных встроенных правил, поскольку файлы макета находятся на вашем компьютере. Права доступа к файловой системе задаёт среда запуска. Для подсчёта голосов в локальных и SSH-проектах ведущий может использовать [скрипт Node.js](mods/herdr-ru-en/review-consensus.cjs). На машине Herdr или без Node.js ведущий считает голоса сам.
 
 ### Как пользоваться монитором
 
@@ -156,6 +189,8 @@ Herdr автоматически подбирает навык по роли. М
 
 ## Установка в Windows
 
+Для **Night Run и озвучки** используйте текущие исходники и `.\install.ps1` по инструкции ниже. В опубликованную сборку 1.0.1 эти изменения ещё не входили.
+
 Для нового ноутбука с Windows 10/11 x64 скачайте [полный релиз 1.0.1](https://github.com/TheBestRodger/Herdr/releases/download/v1.0.1/Herdr-RU-EN-1.0.1-windows-x64.zip). Извлеките ZIP, запустите `Herdr-RU-EN-Setup.exe` и откройте **Herdr RU-EN** из меню **Пуск**. Установщик включает Herdr App 0.1.20, Core 0.1.23 и макет, использует отдельный профиль и работает без интернета и прав администратора. [Краткая инструкция](INSTALL-RU.txt)
 
 ### Добавить макет в уже установленный Herdr
@@ -166,9 +201,13 @@ Herdr автоматически подбирает навык по роли. М
 
 Исходники можно редактировать в папке проекта. После сохранения снова выполните `.\install.ps1`, чтобы Herdr подхватил изменения. Скрипт копирует только файлы этого макета. Он находит профиль по `HERDR_APP_HOME`, затем по `XDG_CONFIG_HOME`, а по умолчанию использует `~/.config/herdr-app`.
 
-Для ручной установки скопируйте папку `mods/herdr-ru-en/` в `mods/` профиля, а файлы `layouts/herdr-ru-en.json` и `layouts/herdr-ru-en.png` в его папку `layouts/`. Этот же способ подходит для macOS и Linux. Для возврата к обычному виду выберите **Herdr** в настройках макета.
+Для ручной установки скопируйте папку `mods/herdr-ru-en/` в `mods/` профиля, файлы `layouts/herdr-ru-en.json` и `layouts/herdr-ru-en.png` в `layouts/`, а `themes/herdr-night-run.json` в `themes/`. Этот же способ подходит для macOS и Linux. Для возврата к обычному виду выберите **Herdr** в настройках макета.
 
 ## English
+
+**Night Run** shows working, waiting and finished agents in cyan, amber and mint. Click a counter to jump to the next matching agent in the project. Choose **Settings → Look → Light → paper** for a light workspace or **Dark → herdr-night-run** to return.
+
+Open **Voice → Play sample** at the bottom left. All 29 built-in phrases are in Russian and play offline. **Summary** reports the types or count of files changed during a local Codex turn. It requires Node.js, Git and live Codex status reports. Concurrent edits in the same project may be included. **Alerts** announces completion or a request for input. **Off** disables automatic speech. In any mode, click the waveform in **Changes** for the listed files or selected commit, including SSH projects. The voice never reads terminal output or file paths. Herdr's master sound switch is under **Settings → Alerts**.
 
 Terminals, including Claude Code and other CLI agent tabs, use the bundled Cascadia Mono font. You can adjust the text size in Herdr settings.
 
@@ -177,6 +216,8 @@ Under **Projects**, choose **Open folder** and select the directory containing y
 Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
 
 Open **Context** beside **Files** and **Changes** and choose a CLI. **All files** lists `AGENTS.md`, `AGENTS.override.md` and `SKILL.md` from the project, parent folders, personal directories and Herdr. SSH projects distinguish **Server profile** from **This computer**. Search by path and use the file icon to preview an instruction.
+
+Under **Development rules**, check **Engineering and self-review** or **Python checks** for this project. Click **☆** to use a rule by default for this CLI across projects. The checkbox shows the effective choice for this project and lets you override the default. Changing the star applies the new default here and preserves explicit choices in other projects. Herdr supplies these skills for ordinary launches and team roles without requiring a separate `AGENTS.md` on either machine.
 
 For a project in `/srv/app` with rules in `/opt/team`, choose **Server folder…**, browse to `/opt/team` and click **Add search folder**. Check the files you want, then review **Selected**. You can also enter a single path such as `~/rules/AGENTS.md` and click **Add server file**. **Local file…** picks a workstation file. Local projects offer **Add folder…** and **Add file…**.
 
@@ -200,9 +241,9 @@ Press **Ctrl+Alt+O** or choose **+ → Orchestration**. In **Pipelines**, start 
 
 Choose 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between rounds. **Parallel** runs up to three reviewers at once and waits for all reviews before fixes. **Consensus** adds a vote and a discussion of disputed findings.
 
-The default **Herdr · live** mode runs up to three agents at once through Core. Herdr opens a terminal for each role and validates each reply. Roles using the same client share its selected user and project instructions. In both modes Herdr assigns built-in skills by role and skips copies in the extra files. Ask for a read-only review in the task to keep every strategy read-only through testing and follow-ups.
+The default **Herdr · live** mode runs up to three agents at once through Core. Herdr opens a terminal for each role and validates each reply. Roles using the same client share its development rules and selected user and project instructions. In both modes Herdr assigns role skills automatically and skips copies in the extra files. Ask for a read-only review in the task to keep every strategy read-only through testing and follow-ups.
 
-Select **Lead agent** to let the implementer coordinate the team through `hc` and follow the run in its terminal. For files assigned only to helpers, the lead receives just the paths and locations. Each helper reads its own files. Filesystem access still depends on the environment. The lead can use the [Node.js helper](mods/herdr-ru-en/review-consensus.cjs) to tally votes in local and SSH projects. On a connected Herdr machine or without Node, the lead counts votes itself.
+Select **Lead agent** to let the implementer coordinate the team through `hc` and follow the run in its terminal. For personal and project files assigned only to helpers, the lead receives just the paths and locations. Each helper reads its own files. On a connected Herdr machine the lead forwards the text of selected built-in rules because the layout files live on the workstation. Filesystem access still depends on the environment. The lead can use the [Node.js helper](mods/herdr-ru-en/review-consensus.cjs) to tally votes in local and SSH projects. On a connected Herdr machine or without Node, the lead counts votes itself.
 
 **Launch plan** shows the team, context and installed CLI checks. Enter the task and choose **Run team** or press **Ctrl+Enter**. In SSH projects the clients run locally and work via SSH. Connected Herdr machines run all roles through their own Herdr Core.
 
@@ -226,7 +267,7 @@ The optional tester runs last. On failure, choose **Fix and retest → Continue*
 
 ### Installation and shortcuts
 
-Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/` and `layouts/` into the corresponding folders in your Herdr App profile. Terminal copy works via `Ctrl+C` (copies when text is selected, otherwise passes through to the program), `Ctrl+Shift+C`, `Ctrl+Shift+A` (select all), `Ctrl+Shift+Y` (read-only selectable text view for TUI chats), the right-click context menu, and the copy/paste/text-view toolbar buttons in each pane header.
+Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/`, `layouts/` and `themes/` into the corresponding folders in your Herdr App profile. Terminal copy works via `Ctrl+C` (copies when text is selected, otherwise passes through to the program), `Ctrl+Shift+C`, `Ctrl+Shift+A` (select all), `Ctrl+Shift+Y` (read-only selectable text view for TUI chats), the right-click context menu, and the copy/paste/text-view toolbar buttons in each pane header.
 
 ## Публикация
 

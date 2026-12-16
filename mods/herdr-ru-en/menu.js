@@ -126,6 +126,8 @@ function items(p, git) {
       return [
         ["Open folder", "herdr-ru-en.open-project", {}],
         ["Keybinds", "app.help", {}],
+        ["Theme: Night Run", "app.theme", { name: "herdr-night-run" }],
+        ["Theme: paper", "app.theme", { name: "paper" }],
         ["Theme: graphite", "app.theme", { name: "graphite" }],
         ["Theme: ink", "app.theme", { name: "ink" }],
         ["Theme: moss", "app.theme", { name: "moss" }],

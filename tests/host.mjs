@@ -10,15 +10,16 @@ registerHooks({ resolve(name, context, next) {
 } });
 
 export const host = {
-  zoom: 1, openOverlay: null, spaces: null,
+  zoom: 1, openOverlay: null, spaces: null, theme: null, layout: null, props: null, soundEnabled: true, visible: true,
   calls: [], commands: [], prefs: new Map(), paneReads: 0, terminalReads: 0,
   closedOverlays: [], focusedState: null, terminalsList: [], appHomeDir: null, homeDir: null,
-  lists: new Map(), bindings: [], agentList: [], notifications: [],
+  lists: new Map(), bindings: [], agentList: [], notifications: [], sounds: [],
   knownAgents: () => [],
   execOnMachine: () => { throw Error("Unexpected machine command in the test host"); },
 };
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
   getItem: key => host.prefs.get(key) ?? null, setItem: (key, value) => host.prefs.set(key, value),
+  removeItem: key => host.prefs.delete(key),
 } });
 const execute = promisify(execFile);
 export async function exec(program, args, { cwd, timeout = 30000, on } = {}) {
@@ -60,21 +61,25 @@ export const pickFolder = opts => host.pickFolder?.(opts) ?? null;
 export const pickFiles = opts => host.pickFiles?.(opts) ?? null;
 export const hc = args => host.hc?.(args);
 export const notify = message => host.notifications.push(message);
+export const playSound = sound => host.sounds.push(sound);
 export const closeOverlay = id => { host.closedOverlays.push(id); return null; };
 export const openOverlay = spec => host.openOverlay?.(spec);
 export const appHome = () => host.appHomeDir;
 export const home = () => host.homeDir;
-export const window = () => ({ active: true, visible: true, platform: process.platform === "win32" ? "windows" : "linux" });
+export const window = () => ({ active: true, visible: host.visible, platform: process.platform === "win32" ? "windows" : "linux" });
 export const shared = key => host.prefs.get(key);
 export const setShared = (key, value) => host.prefs.set(key, value);
 export const run = (command, args) => host.commands.push({ command, args });
 export const watchFolder = () => { throw Error("No native watcher in the test host"); };
-export const settings = () => ({ zoom: host.zoom, font_size: 13 });
+export const settings = () => ({ zoom: host.zoom, theme: host.theme, font_size: 13, sounds: { enabled: host.soundEnabled } });
+export const layout = () => host.layout;
+export const props = () => host.props;
+export const updates = () => ({ app: { ready: false } });
 export const keys = () => [];
 export const theme = () => ({});
 export const noOp = () => {};
 export const knownAgents = options => host.knownAgents(options);
-export { noOp as props, noOp as layout, noOp as nextCommand,
+export { noOp as setAgentOrder, noOp as nextCommand,
   noOp as checking, noOp as machines, noOp as terminalRows };
 
 // Style methods return the element. Conditions and list ranges still run the panel's own code.

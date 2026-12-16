@@ -2,9 +2,10 @@ import { div, svg } from "gpui-kit";
 import { Button, Checkbox, Editor, EditorState, h_flex, Input, InputState, v_flex } from "gpui-base";
 import { agents, checking, closeOverlay, focused, hc, openOverlay, pickFiles, pickFolder, terminals, theme } from "herdr";
 import {
-  absolutePath, attachmentText, chatKey, checkLaunchProject, contextHistory, contextPath, contextProject, contextPrompt, contextSelection, discoverFiles, fileKey,
-  instructionFile, isRoleSkill, projectFileAtPath, projectKey, readContextFile, recordContext, resolveSelection,
-  searchFolders, selectFile, selectedFiles, serverFileAtPath, setSearchFolder, terminalReceipt,
+  absolutePath, attachmentText, chatKey, checkLaunchProject, contextHistory, contextPath, contextProject, contextPrompt, contextSelection,
+  defaultRule, developmentRule, developmentRules, discoverFiles, fileKey, instructionFile, isRoleSkill, projectFileAtPath, projectKey,
+  readContextFile, recordContext, resolveSelection, searchFolders, selectFile, selectedFiles, serverFileAtPath,
+  setDefaultRule, setSearchFolder, terminalReceipt,
 } from "./context-files.js";
 import { tr } from "./language.js";
 import { reviewFocuses } from "./pipelines.js";
@@ -22,6 +23,7 @@ function sources(project) {
 }
 
 function describeFile(project, file) {
+  if (developmentRule(file)) return "Herdr · " + file.path;
   if (!project.target) return file.path;
   const host = file.source === "project" ? project.target : tr("This computer");
   return host + " · " + contextPath(project, file);
@@ -258,6 +260,9 @@ export default class ContextPanel {
   fileRow(t, project, file, checked, agent) {
     const key = fileKey(file), title = describeFile(project, file), preview = tr("Preview file") + " · " + title;
     const parts = file.path.split(/[/\\]/), name = parts.at(-1), detail = parts.length > 1 || project.target;
+    const rule = developmentRule(file), pinned = rule && defaultRule(agent, file);
+    const label = rule ? tr(rule.label) : /^skill\.md$/i.test(name) && parts.at(-2) ? parts.at(-2) : name;
+    const pin = rule && tr(pinned ? "Remove from this CLI's defaults" : "Use by default for this CLI across projects") + " · " + label;
     return h_flex().flex_none().min_w(0).gap(4).items_center().tooltip(title)
       .child(Checkbox.new("context-file-" + key).tab_index(0).checked(checked).h(detail ? 37 : 27).px(4).flex_1().min_w(0).flex().gap(6).items_center()
         .rounded(4).cursor_pointer().hover(s => s.bg(t.hover)).accessibility_label(title)
@@ -265,8 +270,15 @@ export default class ContextPanel {
         .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(3)
           .border_1().border_color(checked ? t.accent : t.dim).text_color(t.accent).child(checked ? "✓" : ""))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(12).child(/^skill\.md$/i.test(name) && parts.at(-2) ? parts.at(-2) : name))
-          .when(Boolean(detail), el => el.child(div().truncate().text_size(10.5).text_color(t.dim).child(title)))))
+          .child(div().truncate().text_size(12).child(label))
+          .when(Boolean(detail), el => el.child(div().truncate().text_size(10.5).text_color(t.dim).child(rule ? parts.at(-2) : title)))))
+      .when(Boolean(rule), el => el.child(Button.new("context-default-" + key).tab_index(0).size(24).flex_none().flex().items_center()
+        .justify_center().rounded(4).text_size(16).text_color(pinned ? t.accent : t.muted).cursor_pointer().hover(s => s.bg(t.hover))
+        .tooltip(pin).accessibility_label(pin).on_click((_e, cx) => {
+          setDefaultRule(project, agent, file, !pinned);
+          this.note = "";
+          cx.notify();
+        }).child(pinned ? "★" : "☆")))
       .child(Button.new("context-preview-" + key).tab_index(0).size(24).flex_none().flex().items_center().justify_center()
         .rounded(4).cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover))
         .accessibility_label(preview).tooltip(preview).on_click((_e, cx) => this.openFile(project, file, cx))
@@ -277,13 +289,14 @@ export default class ContextPanel {
     const filter = this.filter.value().trim().toLowerCase();
     const checked = new Set(selected.map(fileKey)), seen = new Set();
     const groups = [
+      { label: "Development rules", files: developmentRules, hint: "✓ for this project · ★ by default for this CLI" },
       ...this.folders.map(folder => ({ id: folder, folder })),
       ...Object.entries(sources(project)).map(([id, label]) => ({ id, label })),
     ];
     // A folder may overlap the project, a profile or another search folder.
     // The checkbox, preview and launch must all refer to the same file.
     for (const group of groups) {
-      group.files = (this.catalog[group.id] ?? []).filter(file => {
+      group.files = (group.files ?? this.catalog[group.id] ?? []).filter(file => {
         const key = fileKey(file);
         if (seen.has(key) || (team && isRoleSkill(file))) return false;
         seen.add(key);
@@ -293,10 +306,13 @@ export default class ContextPanel {
     const extra = selected.filter(file => !seen.has(fileKey(file)));
     if (extra.length) groups.unshift({ label: "Added files", files: extra });
     let matches = 0;
-    for (const { id, folder, label, files } of groups) {
+    for (const { id, folder, label, files, hint: help } of groups) {
       if (team && id === "herdr") continue;
-      const visible = filter ? files.filter(file => file.path.toLowerCase().includes(filter) ||
-        (absolutePath(filter) && contextPath(project, file).toLowerCase().includes(filter))) : files;
+      const visible = filter ? files.filter(file => {
+        const rule = developmentRule(file);
+        return file.path.toLowerCase().includes(filter) || (rule && tr(rule.label).toLowerCase().includes(filter)) ||
+          (absolutePath(filter) && contextPath(project, file).toLowerCase().includes(filter));
+      }) : files;
       const loading = id && !this.catalog[id] && !this.errors[id];
       if (!visible.length && !this.errors[id] && !loading && (!folder || filter)) continue;
       if (folder) {
@@ -312,6 +328,7 @@ export default class ContextPanel {
               cx.notify();
             }).child("×")));
       } else body.child(div().pt(5).font_medium().child(tr(label)));
+      if (help) body.child(hint(tr(help)));
       if (this.errors[id]) {
         const problem = this.errors[id];
         body.child(hint(problem.split("\n")[0]).truncate().tooltip(problem));

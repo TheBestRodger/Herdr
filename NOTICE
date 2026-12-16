@@ -14,6 +14,13 @@ The bundled Cascadia Mono fonts come from Microsoft Cascadia Code v2407.24
 Their SIL Open Font License is included in mods/herdr-ru-en/fonts/OFL.txt.
 The installed Herdr App supplies icons and other runtime assets.
 
+Night Run includes an original theme, route graphic, logo and sound design.
+The Russian clips in mods/herdr-ru-en/voice/ and the spoken tour in
+preview-ru.mp3 were synthesized locally with Qwen3-TTS VoiceDesign and Base
+(https://github.com/QwenLM/Qwen3-TTS). The voice was created from a text
+description. No recordings of actors or game audio were used. The package
+contains the resulting audio only. It does not include model weights.
+
 The Windows installer includes Herdr App and herdr-core with their original
 licenses and third-party notices. Its initial keymap includes defaults/keys.json
 from Herdr App v0.1.20, distributed under Apache License 2.0.

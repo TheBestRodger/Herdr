@@ -10,6 +10,12 @@ export const roleSkills = {
 };
 export const bundledFile = name => ({ source: "herdr", path: name + "/SKILL.md" });
 export const bundledPath = path => appHome() + "/mods/herdr-ru-en/skills/" + path;
+const ruleDefinitions = [
+  { file: bundledFile("software-engineering"), label: "Engineering and self-review" },
+  { file: bundledFile("python-anti-patterns"), label: "Python checks" },
+];
+export const developmentRules = ruleDefinitions.map(rule => rule.file);
+export const developmentRule = file => file?.source === "herdr" && ruleDefinitions.find(rule => rule.file.path === file.path);
 const windowsPath = path => /^(?:[a-z]:[/\\]|\\\\)/i.test(path);
 const pathKey = path => windowsPath(path) ? path.replaceAll("\\", "/").toLowerCase() : path;
 export const fileKey = file => JSON.stringify([file.source, pathKey(file.path)]);
@@ -18,7 +24,7 @@ export const uniqueFiles = files => [...new Map(files.map(file => [fileKey(file)
 // The same built-in skill can also be selected from a checkout or a personal directory.
 const roleNames = new Set(Object.values(roleSkills));
 export function isRoleSkill(file) {
-  if (file.source === "herdr") return true;
+  if (file.source === "herdr") return !developmentRule(file);
   const parts = file.path.toLowerCase().split(/[/\\]+/).filter(part => part && part !== ".");
   return parts.at(-1) === "skill.md" && roleNames.has(parts.at(-2));
 }
@@ -80,6 +86,21 @@ export async function serverFileAtPath(project, path) {
   return projectFileAtPath(project, inFolder(home, path.slice(2)));
 }
 
+// Rule defaults and project exceptions live separately from the ordered list of
+// files. Editing that list must never turn inherited defaults into fixed choices.
+const ruleKey = (project, agent, rule) =>
+  (project ? projectKey(project) : "herdr-customs.ru-en.context.defaults") + "." + agent + "." + rule.path;
+
+export function defaultRule(agent, rule) {
+  return shared(ruleKey(null, agent, rule)) === true;
+}
+
+export function setDefaultRule(project, agent, rule, enabled) {
+  if (!developmentRule(rule)) return;
+  setShared(ruleKey(null, agent, rule), enabled);
+  setShared(ruleKey(project, agent, rule), null);
+}
+
 function validFile(file) {
   if (!instructionFile(file?.path)) return false;
   if (file.source === "herdr") return Object.values(roleSkills).some(name => file.path === bundledFile(name).path);
@@ -87,14 +108,26 @@ function validFile(file) {
   return file.source === "project" && (absolutePath(file.path) || !file.path.split(/[/\\]/).includes(".."));
 }
 
-export function selectedFiles(project, agent) {
+function explicitFiles(project, agent) {
   const files = shared(projectKey(project) + "." + agent);
   return Array.isArray(files) ? uniqueFiles(files.filter(validFile)) : [];
 }
 
+export function selectedFiles(project, agent) {
+  const rules = developmentRules.filter(rule => {
+    const choice = shared(ruleKey(project, agent, rule));
+    return typeof choice === "boolean" ? choice : defaultRule(agent, rule);
+  });
+  return [...rules, ...explicitFiles(project, agent)];
+}
+
 export function selectFile(project, agent, file, enabled) {
+  if (developmentRule(file)) {
+    setShared(ruleKey(project, agent, file), enabled === defaultRule(agent, file) ? null : enabled);
+    return;
+  }
   if (!validFile(file)) return;
-  const key = fileKey(file), current = selectedFiles(project, agent);
+  const key = fileKey(file), current = explicitFiles(project, agent);
   const includes = current.some(item => fileKey(item) === key);
   if (enabled === includes) return;
   setShared(projectKey(project) + "." + agent,
@@ -131,7 +164,7 @@ function inFolder(folder, relative) {
 }
 
 export async function discoverFiles(project, source, folder, onWarning) {
-  if (source === "herdr") return Object.values(roleSkills).map(bundledFile);
+  if (source === "herdr") return [...developmentRules, ...Object.values(roleSkills).map(bundledFile)];
   if (source === "server" && !project.target) return [];
   if (source === "folder" && !validFolder(project, folder)) return [];
   const { paths, warning } = await instructionPaths(project, source, folder);
@@ -159,6 +192,7 @@ export async function readContextFile(project, file) {
   const { path, on } = location(project, file);
   try {
     const text = await projectRead(path, { on });
+    if (developmentRule(file) && !text?.trim()) throw new Error(tr("Run the layout installer to restore these skills."));
     if (typeof text === "string") return text;
   } catch (error) {
     throw new Error(tr("Cannot read instruction file") + " · " + path + "\n" + (error.message || String(error)));
@@ -177,7 +211,7 @@ export async function attachmentText(project, file) {
   } catch (error) {
     // The host text reader stops at 1 MiB. A readable larger file can still be
     // attached by its path if the agent has access to that filesystem.
-    if (file.source === "herdr" && project.machine) throw error;
+    if (file.source === "herdr" && (project.machine || developmentRule(file))) throw error;
     const { path, on } = location(project, file);
     const largeFile = 'test -f "$1" && test -r "$1" && size=$(wc -c < "$1") && test "$size" -gt 1048576';
     const stat = await (project.target && file.source === "project"
@@ -204,7 +238,8 @@ export async function resolveSelection(project, chosen, { team = false, lead } =
     texts.push(...await Promise.all(files.slice(i, i + batchSize).map(file => attachmentText(project, file))));
   }
   // In lead mode the coordinator can forward literal paths to the helpers.
-  // Only its own documents may be serialized into the coordinator's prompt.
+  // Private helper documents must stay out of the coordinator's prompt. A
+  // remote helper needs the public bundled rules inline to use them at all.
   const inline = lead ? new Set((chosen[lead] ?? []).map(fileKey)) : null;
   const documents = [], indexes = new Map();
   // Keep the initial CLI argument small enough for Windows. Larger files stay accessible
@@ -217,7 +252,7 @@ export async function resolveSelection(project, chosen, { team = false, lead } =
     const where = file.source === "herdr" && project.machine ? "Herdr workstation"
       : file.source === "project" && project.target ? "SSH project" : "agent machine";
     const entry = { path, location: where };
-    if (text !== null && (!inline || inline.has(key))) {
+    if (text !== null && (!inline || inline.has(key) || where === "Herdr workstation")) {
       const cost = JSON.stringify(text).length;
       if (cost <= remaining || where === "Herdr workstation") {
         entry.text = text;

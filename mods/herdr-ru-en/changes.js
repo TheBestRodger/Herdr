@@ -1,8 +1,9 @@
 // Derived from Herdr App 0.1.18, defaults/mods/changes/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout with live translations and a local/remote Git graph.
 import { tr, counted, language } from "./language.js";
+import { changeClip, muted, speak } from "./voice.js";
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, Button, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { projectLocation as location } from "./projects.js";
 import { watchFolder, theme, settings, window, props } from "herdr";
 import { pathBatches, projectExec as exec, projectRead as readTextFile, sshExec, sshHost } from "./ssh.js";
@@ -1307,6 +1308,15 @@ export default class Changes {
                 .child(activeCommit ? activeCommit.subject || activeCommit.shortHash : tr("Changed files")))
               .when(fileCount > 0, e => e.child(div().px(4).text_size(10).text_color(t.muted).flex_none()
                 .child(counted(fileCount, "file", "files", "файл", "файла", "файлов"))))
+              .when(fileCount > 0 && !limited && !muted(), e => e.child(
+                Button.new("play-change-summary").tab_index(0).flex_none().size(23).rounded(5).flex().items_center().justify_center()
+                  .cursor_pointer().text_color(t.accent).hover(s => s.bg(t.hover))
+                  .tooltip(tr("Play change summary")).accessibility_label(tr("Play change summary"))
+                  .on_click((_e, cx) => {
+                    const files = working ? [...staged.files, ...unstaged.files] : commitFiles.files;
+                    speak(changeClip(files.map(file => file.path)), cx);
+                  })
+                  .child(svg("mods/herdr-ru-en/voice.svg").size(15))))
               .when(Boolean(activeCommit), e => e.child(
                 div().id("working-tree").flex_none().px(5).py(2).rounded(4).text_size(11).text_color(t.accent).cursor_pointer()
                   .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.selectRow(UNCOMMITTED_ID, cx)).child(tr("Working tree")))))
