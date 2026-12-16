@@ -49,6 +49,8 @@
 
 По умолчанию терминал **Codex** запускает **GPT-6.3 Astra** с глубиной рассуждений `max`, а **AGY** — **Gemini 4 Neon** с глубиной `xhigh`. Стрелка рядом с кнопкой агента открывает выбор модели, глубины и прав. Для Astra также доступна глубина **Длительная** (`persistent`). Кнопка **Модели из CLI** читает локальный файл `~/.codex/models_cache.json` и добавляет видимые модели GPT с поддерживаемыми уровнями рассуждений. Выбор сохраняется и для ролей оркестрации. Загрузка доступна в локальных и SSH-проектах. Доступность модели на машине Herdr зависит от её клиента и учётной записи.
 
+В новых вкладках **Codex**, включая роли оркестрации, Herdr запрашивает максимальное контекстное окно модели. Для GPT-6.3 Astra это **872 000 токенов**. Кнопка **Модели из CLI** обновляет лимиты из поля `max_context_window` в кэше. Строка состояния Codex показывает остаток в процентах и размер окна. Команда `/status` показывает также число занятых токенов. Эти параметры действуют только при запуске из Herdr и не меняют общий `config.toml`.
+
 При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. **Shift + щелчок по DeepSeek** позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
 На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. В пространстве из раздела **Машины Herdr** кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
@@ -232,6 +234,8 @@ Use the magnifying glass in the **Files** tree or press `Ctrl+Alt+F` to search p
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 
 New **Codex** terminals default to **GPT-6.3 Astra** with `max` reasoning effort. **AGY** defaults to **Gemini 4 Neon** with `xhigh` effort. Use the arrow beside either agent to change its settings. Astra also offers **Persistent** reasoning. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
+
+New **Codex** tabs, including orchestration roles, request the model’s maximum context window. GPT-6.3 Astra supports **872,000 tokens**. **Load CLI models** refreshes the limits from `max_context_window` in the cache. The Codex status line shows the percentage remaining and the window size. Run `/status` to see the number of tokens in use. Herdr passes these settings at launch and leaves your shared `config.toml` unchanged.
 
 ### Agent orchestration
 

@@ -6,11 +6,13 @@ import { activeSpace, sshProject } from "./projects.js";
 import { startAgent } from "./launchers.js";
 import { contextProject, selectedFiles } from "./context-files.js";
 import { openContextDialog } from "./context-panel.js";
-import { codexModels, loadCodexModels, withCodexModels } from "./codex-models.js";
+import { codexContextWindow, codexModels, codexWindowLabel, loadCodexModels, withCodexModels } from "./codex-models.js";
 
 export { loadCodexModels };
 
 const OPTIONS_KEY = "herdr-customs.ru-en.agent-options";
+// Let each Codex TUI report its own live usage. Put context before long paths and titles.
+const codexStatusLine = "tui.status_line=['model-with-reasoning','context-remaining','context-window-size','current-dir','thread-name']";
 
 export const CONFIGURABLE_AGENTS = new Set(["agy", "deepseek", "codex", "claude"]);
 
@@ -229,6 +231,7 @@ export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh =
     if (!args.includes("--no-daemon")) args.push("--no-daemon");
     if (model !== "default") args.push("-m", model);
     if (effort !== "default") args.push("-c", `model_reasoning_effort="${effort}"`);
+    args.push("-c", `model_context_window=${codexContextWindow(model)}`, "-c", codexStatusLine);
     if (ssh && permission !== "full") {
       const base = ["workspace", "auto"].includes(permission) ? ":workspace" : ":read-only";
       args.push("-c", "default_permissions=herdr-ssh", "-c", `permissions.herdr-ssh.extends=${base}`,
@@ -374,6 +377,10 @@ export default class AgentOptionsPopup {
             .child(tr("Agent context") + " · " + selectedFiles(project, this.agentId).length))))
       // Footer: preview + launch
       .child(v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border).bg(t.raised)
+        .when(this.agentId === "codex", el => el.child(
+          h_flex().items_center().justify_between().text_size(12)
+            .child(div().text_color(t.muted).child(tr("Max context window")))
+            .child(div().font_semibold().text_color(t.accent).child(codexWindowLabel(opts.model)))))
         .child(div().w_full().truncate().text_size(10.5).text_color(t.dim).tooltip(preview).child(preview))
         .child(h_flex().gap(8).justify_end()
           .child(Button.new("opt-done").tab_index(0).h(28).px(12).flex().items_center().rounded(6).border_1().border_color(t.border)

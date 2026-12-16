@@ -442,6 +442,7 @@ const russian = {
   "Cannot load history": "Не удалось загрузить историю коммитов",
   "Options": "Параметры",
   "Model": "Модель",
+  "Max context window": "Максимальное окно контекста",
   "Reasoning": "Глубина",
   "Reasoning effort": "Глубина рассуждений",
   "Permissions": "Уровень разрешений",

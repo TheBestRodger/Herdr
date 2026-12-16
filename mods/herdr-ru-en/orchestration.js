@@ -16,7 +16,7 @@ import {
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { sshTarget } from "./ssh.js";
-import { withCodexModels } from "./codex-models.js";
+import { codexWindowLabel, withCodexModels } from "./codex-models.js";
 import {
   MAX_REVIEW_ROUNDS, agents, cloneReviewStage, initialRoleOptions, loadPipeline, modes, pipelineSettings,
   preferencesKey, reviewFocuses, reviewStrategies, roleDefaults, selectedOptions, strategyFor, teamRoles,
@@ -394,6 +394,7 @@ export default class Orchestration {
           .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(5)
             .when(Boolean(round), el => el.child(summaryPill(tr("Focus"), tr(focus.label), { accent: Boolean(slot.focus) })))
             .child(summaryPill(tr("Model"), tr(labels.model.label), { accent: opts.model !== defaults.model }))
+            .when(agentId === "codex", row => row.child(summaryPill(tr("Max context window"), codexWindowLabel(opts.model))))
             .child(summaryPill(tr("Reasoning"), tr(labels.effort.label), { accent: opts.effort !== defaults.effort }))
             .child(summaryPill(tr("Permissions"), tr(labels.permission.label), {
               accent: opts.permission !== defaults.permission,

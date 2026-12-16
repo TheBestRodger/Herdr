@@ -675,7 +675,7 @@ test("the plus menu applies saved Claude and AGY options and preserves discovere
   assert.deepEqual(host.commands.map(({ args }) => args.argv), [
     ["wrapper", "claude", "--model", "sonnet", "--effort", "high", "--permission-mode", "plan"],
     ["agy", "--model", "gemini-4-neon-low", "--effort", "low", "--mode", "plan"],
-    ["codex", "--no-daemon", "-m", "gpt-6.3-astra", "-c", 'model_reasoning_effort="max"'],
+    buildAgentArgs("codex"),
     ["wrapper", "custom"],
   ]);
 });
@@ -1213,6 +1213,8 @@ test("parallel review template sends a frozen, reordered plan with per-round foc
     [[1, "claude", "security"], [2, "agy", "correctness"], [3, "codex", "tests"]]);
   assert.ok(reviewers[0].argv.includes("sonnet"));
   assert.ok(reviewers[2].argv.includes('model_reasoning_effort="persistent"'));
+  assert.ok(reviewers[2].argv.includes("model_context_window=872000"));
+  assert.ok(reviewers[2].argv.some(arg => arg.startsWith("tui.status_line=") && arg.includes("context-remaining")));
   assert.ok(reviewers[2].argv.includes("read-only"));
   const [history] = contextHistory({ folder }, "codex", { receipt: { id: plan.contextRun, role: "review-3" } });
   assert.deepEqual([history.round, history.focus, history.model, history.effort], [3, "tests", "gpt-6.3-astra", "persistent"]);
