@@ -2,14 +2,16 @@
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { agentPresets, deepSeekColor, deepSeekIconPath, sshProject, terminalTabOptions } from "./projects.js";
 import { tr } from "./language.js";
-import { startAgent as startPreset } from "./launchers.js";
+import { openOptions, startAgent as startPreset } from "./launchers.js";
+import { CONFIGURABLE_AGENTS, describeAgentOptions } from "./agent-options.js";
 import { openOrchestration } from "./orchestration.js";
 import { div, svg, image } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { Button, h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
+const agentKey = agent => agent.id ?? (agent.key === "antigravity" ? "agy" : agent.key);
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -89,8 +91,10 @@ export default class NewMenu {
     const t = theme();
     return h_flex().id(id).h(31).px(9).gap(10).rounded(7).items_center().flex_none()
       .text_color(enabled ? t.foreground : t.dim).when(enabled, el => el.hover(s => s.bg(t.selected)))
-      .on_click((_e, cx) => { if (enabled) action(cx); })
-      .child(icon).child(div().flex_1().child(name)).child(div().text_size(11).text_color(t.dim).child(hint));
+      .on_click((_e, cx) => { if (enabled) action(cx, _e); })
+      .child(icon).child(div().flex_1().min_w(0).truncate().child(name))
+      .when(Boolean(hint), el => el.child(div().max_w(190).min_w(0).truncate()
+        .tooltip(hint).text_size(11).text_color(t.dim).child(hint)));
   }
   render() {
     const t = theme();
@@ -100,11 +104,20 @@ export default class NewMenu {
     const overlay = props()?.overlay;
     const dismiss = () => closeOverlay(overlay);
     const afterClose = action => () => { dismiss(); action(); };
-    const startAgent = (agent, cx) => startPreset(agent, false, cx, dismiss);
+    const startAgent = (agent, cx, event) => {
+      const replaceKey = agentKey(agent) === "deepseek" && canReplaceDeepSeekKey && event?.modifiers?.shift === true;
+      return startPreset(replaceKey ? "deepseek" : agent, replaceKey, cx, dismiss);
+    };
     const installed = this.agents.filter(a => a.installed);
-    const launchable = ssh ? agentPresets : installed;
-    const choices = ssh || this.failed ? launchable : [...launchable, ...this.agents.filter(a => !a.installed).slice(0, 2)];
-    return v_flex().min_h(0).w_full().h(Math.min(491, 198 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
+    const installedKeys = new Set(installed.map(agentKey));
+    const local = !ssh && !space?.machine;
+    const fallbackPresets = local ? agentPresets.filter(agent => !installedKeys.has(agentKey(agent))) : [];
+    const launchable = ssh ? agentPresets : [...installed, ...fallbackPresets];
+    const launchKeys = new Set(launchable.map(agentKey));
+    const unavailable = ssh || this.failed ? [] : this.agents.filter(a => !a.installed && !launchKeys.has(agentKey(a))).slice(0, 2);
+    const choices = [...launchable, ...unavailable];
+    const canReplaceDeepSeekKey = local && window()?.platform === "windows";
+    return v_flex().min_h(0).w_full().h(Math.min(491, 198 + Math.max(1, choices.length + (this.failed ? 1 : 0) + (canReplaceDeepSeekKey ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -121,14 +134,28 @@ export default class NewMenu {
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.map((agent, index) => {
           const key = agent.key ?? agent.id;
-          const enabled = Boolean(ssh || agent.installed);
-          const hint = enabled ? (index < 9 ? String(index + 1) : "") : tr("not installed");
+          const enabled = index < launchable.length;
+          const id = agentKey(agent);
+          const configurable = enabled && CONFIGURABLE_AGENTS.has(id);
+          const number = index < 9 ? String(index + 1) : "";
+          const summary = configurable ? describeAgentOptions(id, undefined, { includeDefaults: id === "codex" }) : "";
+          const hint = enabled ? [number, summary].filter(Boolean).join(" · ") : tr("not installed");
           const icon = key === "deepseek"
             ? svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)
-            : ssh ? svg("icons/shell.svg").size(14)
+            : ssh || !agent.icon ? svg("icons/shell.svg").size(14)
               : agent.tint ? svg(agent.icon).size(14).text_color(t.foreground) : image(agent.icon).size(14);
-          return this.row(key, icon, agent.name, cx => startAgent(agent, cx), hint, enabled);
+          const launch = this.row(key, icon, agent.name, (cx, event) => startAgent(agent, cx, event), hint, enabled);
+          if (!configurable) return launch;
+          const label = `${agent.name} · ${tr("Configure model, reasoning and permissions")}`;
+          return h_flex().w_full().items_center()
+            .child(div().min_w(0).flex_1().child(launch))
+            .child(Button.new(`options-${id}`).tab_index(0).size(27).flex_none()
+              .accessibility_label(label).tooltip(label)
+              .on_click(() => { dismiss(); openOptions(id); }).child("⋯"));
         }))
+        .when(canReplaceDeepSeekKey, el => el.child(this.row("deepseek-replace-key", div().w(14).child("↻"), tr("Replace DeepSeek API key"), cx => {
+          startPreset("deepseek", true, cx, dismiss);
+        })))
         .when(!ssh && (this.failed || this.agents.length === 0), el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? tr("Could not check installed agents") : tr("Checking installed agents…")))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), tr("Open folder"), afterClose(() => run("herdr-ru-en.open-project"))))

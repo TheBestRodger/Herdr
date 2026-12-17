@@ -3,12 +3,12 @@ import { div, image, svg } from "gpui-kit";
 import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay, readTextFile, settings, theme, window } from "herdr";
 import { checkLaunchProject, contextProject, contextPrompt, contextSelection, newContextRun, recordContext, resolveContext } from "./context-files.js";
 import { openFileSearch } from "./file-search.js";
-import { openHistory, rememberWorkspaces } from "./project-history.js";
+import { openHistory } from "./project-history.js";
 import { language, tr } from "./language.js";
 import { chooseServer } from "./servers.js";
 import {
   activeSpace, agentPresets, chooseProject, deepSeekIconPath, inProject, isHomeSession, openAgentTab,
-  rememberSshSpaces, requireSshAgentAccess, setSshAgentAccess,
+  requireSshAgentAccess, setSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { openOrchestration } from "./orchestration.js";
@@ -30,7 +30,7 @@ const launcherIcons = {
   claude: ["icons/claude.svg", "ansi3"],
 };
 
-function openOptions(agentId) {
+export function openOptions(agentId) {
   openOverlay({
     mod: "herdr-ru-en",
     kind: "popup",
@@ -144,31 +144,30 @@ export function startAgent(agentOrId, replaceKey, cx, dismiss) {
   }, dismiss);
 }
 
+export function watchWorkspaceCommands(cx) {
+  if (!cx?.spawn || checking()) return;
+  cx.spawn(async task => {
+    for (;;) {
+      const command = await nextCommand();
+      if (command === "open-project") chooseProject(task);
+      if (command === "history") openHistory();
+      if (command === "search-files") openFileSearch();
+      if (command === "choose-server") chooseServer();
+      if (command === "orchestration") openOrchestration(task);
+      if (command === "copy-view") openCopyView();
+      if (command === "voice") openVoiceMenu();
+    }
+  });
+}
+
 export default class Launchers {
-  init(_props, cx) {
-    this.width = 1000;
-    if (checking()) return;
-    cx.spawn(async task => {
-      for (;;) {
-        const command = await nextCommand();
-        if (command === "open-project") chooseProject(task);
-        if (command === "history") openHistory();
-        if (command === "search-files") openFileSearch();
-        if (command === "choose-server") chooseServer();
-        if (command === "orchestration") openOrchestration(task);
-        if (command === "copy-view") openCopyView();
-        if (command === "voice") openVoiceMenu();
-      }
-    });
-  }
+  init() { this.width = 1000; }
 
   render() {
     return withCodexModels(() => this.toolbar());
   }
 
   toolbar() {
-    rememberSshSpaces();
-    this.workspaceSnapshot = rememberWorkspaces(this.workspaceSnapshot);
     const t = theme();
     const space = activeSpace();
     const ssh = sshProject(space);

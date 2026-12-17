@@ -2,7 +2,9 @@
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr } from "./language.js";
 import { editorInfo, requestClose } from "./editor-tabs.js";
-import { deepSeekColor, deepSeekIconPath, isDeepSeek } from "./projects.js";
+import { deepSeekColor, deepSeekIconPath, isDeepSeek, rememberSshSpaces, sshProject } from "./projects.js";
+import { rememberWorkspaces } from "./project-history.js";
+import { watchWorkspaceCommands } from "./launchers.js";
 import { languageSwitch } from "./switch.js";
 import { div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
@@ -51,7 +53,8 @@ function fileLabels(tabs) {
 }
 
 export default class Tabs {
-  init() {
+  init(_props, cx) {
+    watchWorkspaceCommands(cx);
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
@@ -115,6 +118,8 @@ export default class Tabs {
   }
 
   render() {
+    rememberSshSpaces();
+    this.workspaceSnapshot = rememberWorkspaces(this.workspaceSnapshot);
     const t = theme();
     const night = settings().theme === "herdr-night-run";
     const space = spaces().find(p => p.active);
@@ -127,8 +132,9 @@ export default class Tabs {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .on_mouse_down("left", stop).on_click(action).child(label);
+    const button = (id, label, action, accessibleName) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", stop).on_click(action)
+      .when(Boolean(accessibleName), el => el.accessibility_label(accessibleName).tooltip(accessibleName)).child(label);
     const leads = new Map();
     for (const pane of panes()) {
       const first = leads.get(pane.tab);
@@ -164,6 +170,11 @@ export default class Tabs {
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); requestClose("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
+    const strip = find(root, "agent-launchers");
+    const remote = Boolean(sshProject(space) || space?.machine);
+    if (strip && Boolean(strip.hidden) === remote) {
+      run(remote ? "layout.show" : "layout.hide", { id: "agent-launchers" });
+    }
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
@@ -192,7 +203,7 @@ export default class Tabs {
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 288, height: 512, props: { part: "newMenu" } })))
+      .child(button("tab-new", "+", () => openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 370, height: 512, props: { part: "newMenu" } }), tr("New tab")))
       .when(enabled.includes("files"), el => el.child(panelButton("files", tr("Files"), "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", tr("Changes"), "mods/changes/changes.svg")))
       .when(enabled.includes("context"), el => el.child(panelButton("context", tr("Context"), "mods/workspace-chrome/layers.svg")))

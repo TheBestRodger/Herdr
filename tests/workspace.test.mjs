@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { Button, div, exec, host, renderButtons, renderHandlers, taskContext, v_virtual_list } from "./host.mjs";
+import { Button, div, exec, host, renderButtons, renderHandlers, renderText, taskContext, v_virtual_list } from "./host.mjs";
 import "./models.test.mjs";
 import "./launcher.test.mjs";
 import "./consensus.test.mjs";
@@ -679,6 +679,53 @@ test("the plus menu applies saved Claude and AGY options and preserves discovere
     buildAgentArgs("codex"),
     ["wrapper", "custom"],
   ]);
+});
+
+test("launcher strip stays hidden locally and returns on SSH without losing workspace history", t => {
+  const root = project(t), previous = host.layout;
+  t.after(() => { host.layout = previous; });
+  const strip = { id: "agent-launchers", hidden: false };
+  host.layout = { children: [strip] };
+  const tabs = new Tabs();
+  tabs.init();
+  tabs.render();
+  assert.deepEqual(host.commands.at(-1), { command: "layout.hide", args: { id: strip.id } });
+  assert.ok(host.prefs.get("herdr-customs.ru-en.workspace-history").some(p => p.folder === root));
+  strip.hidden = true;
+  host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: host.space.id, target: "demo", folder: "/demo" }]);
+  tabs.render();
+  assert.deepEqual(host.commands.at(-1), { command: "layout.show", args: { id: strip.id } });
+  tabs.close();
+});
+
+test("plus exposes local presets and opens Codex options without starting a terminal", t => {
+  project(t);
+  const oldOverlay = host.openOverlay;
+  t.after(() => { host.openOverlay = oldOverlay; });
+  let opened;
+  host.openOverlay = spec => { opened = spec; };
+  const menu = new NewMenu();
+  menu.agents = [];
+  const cx = taskContext(), buttons = renderButtons(menu, cx);
+  for (const id of ["codex", "agy", "deepseek", "claude"]) assert.ok(buttons.has(id), id);
+  const labels = renderText(menu, cx).join(" ");
+  assert.match(labels, /Astra/i);
+  assert.match(labels, /макс|max/i);
+  buttons.get("options-codex")({}, cx);
+  assert.deepEqual(opened?.props, { part: "agentOptions", agent: "codex" });
+  assert.deepEqual(host.commands, []);
+});
+
+test("plus does not start Codex in an SSH workspace without permission", async t => {
+  project(t);
+  host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: host.space.id, target: "demo", folder: "/demo" }]);
+  const menu = new NewMenu();
+  menu.agents = [];
+  const cx = taskContext();
+  renderButtons(menu, cx).get("codex")({}, cx);
+  await cx.drain();
+  assert.ok(!host.commands.some(entry => entry.command === "tab.new"));
+  assert.equal(host.notifications.length, 1);
 });
 
 test("AGY option filtering and buildAgentArgs keep model suffix and effort in sync", () => {
