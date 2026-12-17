@@ -1,7 +1,6 @@
 import { View } from "gpui-kit";
 import { props } from "herdr";
 import Tabs from "./tabs.js";
-import Launchers from "./launchers.js";
 import History from "./history.js";
 import AgentOptionsPopup from "./agent-options.js";
 import Orchestration from "./orchestration.js";
@@ -20,7 +19,7 @@ import Menu from "./menu.js";
 import CopyView from "./copy-view.js";
 import ContextPanel from "./context-panel.js";
 
-const panels = { tabs: Tabs, launchers: Launchers, agentOptions: AgentOptionsPopup, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
+const panels = { tabs: Tabs, agentOptions: AgentOptionsPopup, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
   pane: Pane, files: Files, fileEditor: FileEditor, changes: Changes, context: ContextPanel, newMenu: NewMenu, menu: Menu,
   orchestration: Orchestration, pipelineRun: PipelineRun, copyView: CopyView, history: History };
 

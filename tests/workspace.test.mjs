@@ -669,21 +669,84 @@ test("the plus menu applies saved Claude and AGY options and preserves discovere
   ]);
 });
 
-test("launcher strip stays hidden locally and returns on SSH without losing workspace history", t => {
+test("the same tab header has one plus and no launcher strip for local, SSH, and Herdr machines", t => {
   const root = project(t), previous = host.layout;
   t.after(() => { host.layout = previous; });
-  const strip = { id: "agent-launchers", hidden: false };
-  host.layout = { children: [strip] };
+  const layout = JSON.parse(readFileSync("layouts/herdr-ru-en.json", "utf8"));
+  assert.ok(!JSON.stringify(layout).includes("agent-launchers"));
+  host.layout = layout;
   const tabs = new Tabs();
   tabs.init();
-  tabs.render();
-  assert.deepEqual(host.commands.at(-1), { command: "layout.hide", args: { id: strip.id } });
+  for (const kind of ["local", "ssh", "machine"]) {
+    if (kind === "ssh") host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: host.space.id, target: "demo", folder: "/demo" }]);
+    if (kind === "machine") host.space.machine = "box";
+    assert.ok(renderButtons(tabs).has("tab-new"), kind);
+    assert.ok(!host.commands.some(cmd => cmd.args?.id === "agent-launchers"), kind);
+  }
   assert.ok(host.prefs.get("herdr-customs.ru-en.workspace-history").some(p => p.folder === root));
-  strip.hidden = true;
-  host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: host.space.id, target: "demo", folder: "/demo" }]);
-  tabs.render();
-  assert.deepEqual(host.commands.at(-1), { command: "layout.show", args: { id: strip.id } });
   tabs.close();
+});
+
+test("plus opens the server picker without connecting to a server", t => {
+  project(t);
+  const old = host.props;
+  t.after(() => { host.props = old; });
+  host.props = { overlay: "plus-menu" };
+  const menu = new NewMenu(); menu.agents = [];
+  renderButtons(menu, taskContext()).get("choose-server")({}, taskContext());
+  assert.deepEqual(host.closedOverlays, ["plus-menu"]);
+  assert.deepEqual(host.commands, [{ command: "herdr-ru-en.choose-server", args: undefined }]);
+});
+
+test("plus uses the same discovered catalog on local and SSH workspaces, with Core scoped to its machine", async t => {
+  project(t);
+  const old = host.knownAgents;
+  t.after(() => { host.knownAgents = old; });
+  const scope = [];
+  host.knownAgents = ({ on }) => {
+    scope.push(on ?? "local");
+    return [
+      { key: "antigravity", name: "Antigravity", run: ["wrapper", "agy"], installed: true },
+      { key: "agy", name: "AGY duplicate", run: ["duplicate"], installed: true },
+      { key: "copilot", name: "Copilot", run: ["copilot"], installed: true },
+    ];
+  };
+  for (const kind of ["local", "ssh", "machine"]) {
+    if (kind === "ssh") host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: host.space.id, target: "demo", folder: "/demo" }]);
+    if (kind === "machine") host.space.machine = "box";
+    const menu = new NewMenu(), cx = taskContext();
+    menu.init({}, cx);
+    await cx.drain();
+    const controls = renderButtons(menu, cx);
+    assert.ok(controls.has("antigravity"), kind);
+    assert.ok(!controls.has("agy"), kind);
+    assert.ok(controls.has("copilot"), kind);
+    assert.equal(controls.has("codex"), kind !== "machine", kind);
+    if (kind === "machine") {
+      controls.get("antigravity")({}, cx);
+      await cx.drain();
+      const launch = host.commands.findLast(cmd => cmd.command === "tab.new");
+      assert.deepEqual(launch?.args?.argv?.slice(0, 2), ["wrapper", "agy"]);
+    }
+    menu.close();
+  }
+  assert.deepEqual(scope, ["local", "local", "box"]);
+});
+
+test("a stale plus menu cannot launch a command discovered on another machine", async t => {
+  project(t);
+  const old = host.knownAgents;
+  t.after(() => { host.knownAgents = old; });
+  host.space.machine = "box";
+  host.knownAgents = () => [{ key: "copilot", name: "Copilot", run: ["remote-wrapper"], installed: true }];
+  const menu = new NewMenu(), cx = taskContext(); menu.init({}, cx); await cx.drain();
+  const launch = renderButtons(menu, cx).get("copilot");
+  assert.ok(launch);
+  host.space = { ...host.space, id: "local", machine: undefined };
+  launch({}, cx);
+  await cx.drain();
+  assert.ok(!host.commands.some(cmd => cmd.command === "tab.new"));
+  assert.ok(!renderButtons(menu, cx).has("copilot"));
 });
 
 test("plus exposes local presets and opens Codex options without starting a terminal", t => {
@@ -704,16 +767,22 @@ test("plus exposes local presets and opens Codex options without starting a term
   assert.deepEqual(host.commands, []);
 });
 
-test("plus does not start Codex in an SSH workspace without permission", async t => {
+test("plus requires exact per-project SSH consent for clicks and shortcuts", async t => {
   project(t);
-  host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: host.space.id, target: "demo", folder: "/demo" }]);
-  const menu = new NewMenu();
-  menu.agents = [];
+  const sshKey = "herdr-customs.ru-en.ssh-projects";
+  const other = { space: "s2", target: "other", folder: "/demo" };
+  host.prefs.set(sshKey, [{ space: host.space.id, target: "demo", folder: "/demo", allowAgentSsh: "false" }, other]);
+  const menu = new NewMenu(); menu.agents = [];
   const cx = taskContext();
   renderButtons(menu, cx).get("codex")({}, cx);
+  renderHandlers(menu, cx, "on_key_down").get("new-menu")({ key: "1", modifiers: {} }, cx);
   await cx.drain();
   assert.ok(!host.commands.some(entry => entry.command === "tab.new"));
-  assert.equal(host.notifications.length, 1);
+  assert.equal(host.notifications.length, 2);
+  renderHandlers(menu, cx, "on_change").get("allow-ssh-agents")(true, cx);
+  assert.equal(host.prefs.get(sshKey)[0].allowAgentSsh, true);
+  assert.deepEqual(host.prefs.get(sshKey)[1], other);
+  assert.ok(!host.commands.some(entry => entry.command === "tab.new"), "granting access must not launch automatically");
 });
 
 test("AGY option filtering and buildAgentArgs keep model suffix and effort in sync", () => {

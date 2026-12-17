@@ -2,7 +2,7 @@
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr } from "./language.js";
 import { editorInfo, requestClose } from "./editor-tabs.js";
-import { deepSeekColor, deepSeekIconPath, isDeepSeek, rememberSshSpaces, sshProject } from "./projects.js";
+import { deepSeekColor, deepSeekIconPath, isDeepSeek, rememberSshSpaces } from "./projects.js";
 import { rememberWorkspaces } from "./project-history.js";
 import { watchWorkspaceCommands } from "./launchers.js";
 import { languageSwitch } from "./switch.js";
@@ -170,11 +170,6 @@ export default class Tabs {
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); requestClose("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
-    const strip = find(root, "agent-launchers");
-    const remote = Boolean(sshProject(space) || space?.machine);
-    if (strip && Boolean(strip.hidden) === remote) {
-      run(remote ? "layout.show" : "layout.hide", { id: "agent-launchers" });
-    }
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))

@@ -50,8 +50,10 @@ export function setSshAgentAccess(space, enabled) {
     item === project ? { ...item, space: space.id, allowAgentSsh: enabled } : item));
 }
 
+export const sshAgentAccessGranted = project => project?.allowAgentSsh === true;
+
 export function requireSshAgentAccess(project, title) {
-  if (!project || project.allowAgentSsh === true) return true;
+  if (!project || sshAgentAccessGranted(project)) return true;
   notify({ title, body: tr("Allow agent SSH access in this project.") });
   return false;
 }

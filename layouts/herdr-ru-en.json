@@ -121,16 +121,6 @@
           }
         },
         {
-          "id": "agent-launchers",
-          "type": "block",
-          "hidden": true,
-          "size": { "px": 36 },
-          "content": {
-            "mod": "herdr-ru-en",
-            "props": { "part": "launchers" }
-          }
-        },
-        {
           "id": "work-body",
           "type": "row",
           "padding": 8,

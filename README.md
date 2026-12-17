@@ -23,7 +23,7 @@
 
 Для проекта на Linux-сервере нажмите **Сервер** рядом с **Открыть папку**. Выберите SSH-подключение из `~/.ssh/config` или введите `user@host`. Проводник начинает с домашней папки на сервере. Можно перейти по вложенным папкам или ввести абсолютный путь и нажать **Открыть папку**. Herdr откроет SSH-терминал в этой папке, а **Файлы** и **Изменения** будут читать выбранный сервер. Для просмотра нужен SSH-вход по ключу с уже подтверждённым ключом хоста. Первый вход можно выполнить через **Открыть SSH-терминал**.
 
-Чтобы дать агентам доступ к SSH-проекту, поставьте галочку **Разрешить SSH агентам** над терминалом. Herdr сохранит выбор для этого пространства. Новые агенты запускаются на вашем компьютере. Они получают адрес и путь к проекту и используют ваш SSH-клиент для команд на сервере. Установите нужные CLI на компьютере, где работает Herdr. Чтобы применить выбор, откройте новую вкладку агента.
+Чтобы дать агентам доступ к SSH-проекту, поставьте галочку **Разрешить SSH агентам** в меню **+**. Herdr сохранит выбор для этого пространства. Новые агенты запускаются на вашем компьютере. Они получают адрес и путь к проекту и используют ваш SSH-клиент для команд на сервере. Установите нужные CLI на компьютере, где работает Herdr. Чтобы применить выбор, откройте новую вкладку агента.
 
 Для локального Codex галочка включает сетевой доступ в песочнице на время нового сеанса. В стандартном режиме локальные файлы доступны для чтения. Права на сервере определяет учётная запись SSH.
 
@@ -31,7 +31,7 @@
 
 Запись `~` в обычном Herdr означает домашнюю папку. В этом макете старые безымянные области в домашней папке отображаются как **Домашняя сессия** с номером и сохраняют свои вкладки.
 
-В локальном проекте запуск и настройки агентов находятся в меню **+** рядом с вкладками. У Codex в этом меню видны выбранные модель и глубина рассуждений. В SSH-проектах сохраняется отдельная полоса с разрешением доступа.
+Запуск и настройки агентов находятся в одном меню **+** рядом с вкладками: для локальных проектов, SSH и машин Herdr. У Codex в меню видны выбранные модель и глубина рассуждений. В SSH-проекте это же меню содержит разрешение доступа.
 
 Для Codex нужен Codex CLI, для AGY — Google Antigravity CLI. Кнопка **Claude** открывает установленный Claude Code с его обычным входом. Кнопка **DeepSeek** запускает тот же клиент через официальный API DeepSeek с моделью Flash. [Инструкция DeepSeek](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/)
 
@@ -211,9 +211,9 @@ Herdr автоматически подбирает навык по роли. М
 
 Terminals, including Claude Code and other CLI agent tabs, use the bundled Cascadia Mono font. You can adjust the text size in Herdr settings.
 
-Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Add agent** row. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
+Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **+** menu. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
 
-Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
+Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** in the **+** menu. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
 
 After a reboot, a saved tab may open a shell. Select **History → This project** or **All chats** at the bottom left, find the conversation and click **Resume**. It opens by ID in a new tab in its original folder without sending the task again. **Workspaces** switches to an open project or reopens its folder. Reopen SSH projects and enable **Allow agent SSH access** before resuming.
 
