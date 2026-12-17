@@ -184,16 +184,16 @@ export function hasCustomOptions(agentId) {
   return cur.model !== def.model || cur.effort !== def.effort || cur.permission !== def.permission;
 }
 
-export function describeAgentOptions(agentId, opts = getAgentOptions(agentId)) {
+export function describeAgentOptions(agentId, opts = getAgentOptions(agentId), { includeDefaults = false } = {}) {
   const schema = AGENT_SCHEMAS[agentId];
   if (!schema) return "";
   const def = defaultAgentOptions(agentId);
   const parts = [];
-  if (opts.model !== def.model) {
+  if (includeDefaults || opts.model !== def.model) {
     const m = schema.models.find(x => x.id === opts.model);
     if (m) parts.push(tr(m.label));
   }
-  if (opts.effort !== def.effort) {
+  if (includeDefaults || opts.effort !== def.effort) {
     const e = schema.efforts.find(x => x.id === opts.effort);
     if (e) parts.push(tr(e.label));
   }

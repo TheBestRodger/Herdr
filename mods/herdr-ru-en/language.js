@@ -498,6 +498,7 @@ const russian = {
   "Send right-clicks to pane": "Передавать правый клик в панель",
   "Close pane": "Закрыть панель",
   "New tab": "Новая вкладка",
+  "Replace DeepSeek API key": "Заменить API-ключ DeepSeek",
   "Close": "Закрыть",
   "New worktree": "Создать рабочее дерево",
   "Open worktree": "Открыть рабочее дерево",
