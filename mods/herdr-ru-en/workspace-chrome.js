@@ -3,7 +3,6 @@
 import { tr } from "./language.js";
 import { chooseServer } from "./servers.js";
 import { openHistory } from "./project-history.js";
-import { voiceButton } from "./voice-menu.js";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout, settings } from "herdr";
@@ -48,7 +47,6 @@ export default class WorkspaceChrome {
       return v_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border).px(8).pt(4).pb(8).text_size(13)
         .when(collapsed, el => el.px(0).items_center())
         .child(row("history", "clock", tr("History"), false, openHistory))
-        .child(voiceButton(t, collapsed))
         .child(row("settings", "settings", tr("Settings"), false, () => run("app.settings"))
           .when(Boolean(updates().app.ready), el => el.child(collapsed ? ready.absolute().top(5).right(6) : ready)))
         .child(row("machine", "server", tr("Choose server"), true, chooseServer));

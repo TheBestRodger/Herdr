@@ -4,29 +4,15 @@
 
 ![Herdr RU/EN в теме Night Run с индикаторами агентов и панелью изменений, демонстрационный проект](preview.png)
 
-[Послушать экскурсию по Night Run, 30 секунд](preview-ru.mp3) · [Пример сводки о коде и тестах, 2 секунды](mods/herdr-ru-en/voice/code-tests.mp3)
-
 Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **+** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск вкладок, общие настройки и системные диалоги открывает сам Herdr.
 
 Терминалы, включая вкладки Claude Code и других CLI-агентов, используют Cascadia Mono из комплекта макета. Размер текста можно менять в настройках Herdr.
 
-## Night Run и озвучка Codex
+## Night Run
 
 В теме **Night Run** голубой счётчик показывает работающих агентов текущего проекта, янтарный — тех, кто ждёт ответа, зелёный — завершивших работу. Нажмите на число, чтобы перейти к агенту. Повторное нажатие выбирает следующего. На узкой панели остаётся список без счётчиков. В **Settings → Look** можно выбрать **Light** и тему **paper** или **Dark** и **herdr-night-run**. Herdr запоминает темы для светлого и тёмного режима отдельно.
 
-Нажмите **Озвучка → Прослушать пример** внизу слева. То же меню открывается из палитры команд по запросу **Озвучка Codex**. Речь остаётся русской при переключении RU/EN. Выбранный режим сохраняется.
-
-| Режим | Когда звучит голос |
-| --- | --- |
-| **Сводка** по умолчанию | После работы Codex в локальном проекте Git. Если обнаружены правки, звучит тип файлов или их количество. Нужны Node.js и Git. |
-| **События** | Когда Codex закончил работу или ждёт ответа. Git и Node.js для этих сигналов не нужны. |
-| **Выкл.** | Только по запросу. Нажмите значок звуковой волны рядом с числом файлов в **Изменениях**, чтобы услышать сводку по рабочим файлам или выбранному коммиту. Эта кнопка работает во всех трёх режимах, включая SSH-проекты. |
-
-Громкость регулируется на уровне приложения в микшере системы. **Settings → Alerts** управляет общим звуком Herdr. В комплекте 29 готовых реплик с оригинальным синтетическим голосом. Озвучка работает локально, без микрофона, облачного сервиса и отдельного голосового движка. Текст ответа Codex, пути и вывод терминала вслух не читаются.
-
-Автоматический режим реагирует на статусы Codex, которые получает открытый Herdr. В начале и конце работы локальный помощник сравнивает список Git и метаданные файлов, учитывая новые коммиты в той же ветке. Правки другого процесса в этой папке за тот же период тоже могут попасть в сводку. При смене ветки, недоступном Git, отсутствии статусов или слишком большом списке (свыше 2 000 путей) сводка пропускается. Для SSH и удалённых машин используйте кнопку в **Изменениях** или режим **События**.
-
-Ещё варианты из [галереи Herdr](https://herdr.dev/gallery/) — [Islands](https://github.com/Yofukashiya/herdr-islands) с сеткой и радаром агентов, [Telemetry](https://github.com/kyujonglee/herdr-telemetry) со сводками по сессиям и [Expanse Flight Deck](https://github.com/avihut/herdr-expanse) с панелью экипажа. Для чтения ответов и голосового ввода есть отдельный проект [Herdr Voice Agent](https://github.com/RoverWillemars/Herdr-Voice-Agent). Устанавливать эти проекты для Night Run не требуется.
+Ещё варианты из [галереи Herdr](https://herdr.dev/gallery/) — [Islands](https://github.com/Yofukashiya/herdr-islands) с сеткой и радаром агентов, [Telemetry](https://github.com/kyujonglee/herdr-telemetry) со сводками по сессиям и [Expanse Flight Deck](https://github.com/avihut/herdr-expanse) с панелью экипажа. Устанавливать эти проекты для Night Run не требуется.
 
 ## Как работать с проектом
 
@@ -205,7 +191,7 @@ Herdr автоматически подбирает навык по роли. М
 
 ## Установка в Windows
 
-Для **Night Run и озвучки** используйте текущие исходники и `.\install.ps1` по инструкции ниже. В опубликованную сборку 1.0.1 эти изменения ещё не входили.
+Для **Night Run** используйте текущие исходники и `.\install.ps1` по инструкции ниже. В опубликованную сборку 1.0.1 эта тема ещё не входила.
 
 Для нового ноутбука с Windows 10/11 x64 скачайте [полный релиз 1.0.1](https://github.com/TheBestRodger/Herdr/releases/download/v1.0.1/Herdr-RU-EN-1.0.1-windows-x64.zip). Извлеките ZIP, запустите `Herdr-RU-EN-Setup.exe` и откройте **Herdr RU-EN** из меню **Пуск**. Установщик включает Herdr App 0.1.20, Core 0.1.23 и макет, использует отдельный профиль и работает без интернета и прав администратора. [Краткая инструкция](INSTALL-RU.txt)
 
@@ -222,8 +208,6 @@ Herdr автоматически подбирает навык по роли. М
 ## English
 
 **Night Run** shows working, waiting and finished agents in cyan, amber and mint. Click a counter to jump to the next matching agent in the project. Choose **Settings → Look → Light → paper** for a light workspace or **Dark → herdr-night-run** to return.
-
-Open **Voice → Play sample** at the bottom left. All 29 built-in phrases are in Russian and play offline. **Summary** reports the types or count of files changed during a local Codex turn. It requires Node.js, Git and live Codex status reports. Concurrent edits in the same project may be included. **Alerts** announces completion or a request for input. **Off** disables automatic speech. In any mode, click the waveform in **Changes** for the listed files or selected commit, including SSH projects. The voice never reads terminal output or file paths. Herdr's master sound switch is under **Settings → Alerts**.
 
 Terminals, including Claude Code and other CLI agent tabs, use the bundled Cascadia Mono font. You can adjust the text size in Herdr settings.
 

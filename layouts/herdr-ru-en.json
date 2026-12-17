@@ -89,7 +89,7 @@
           "id": "sidebar-footer",
           "type": "block",
           "size": {
-            "px": 128
+            "px": 96
           },
           "content": {
             "mod": "herdr-ru-en",

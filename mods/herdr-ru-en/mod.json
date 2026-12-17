@@ -12,11 +12,6 @@
       "words": "resume restore sessions history chats projects история чаты проекты сессии восстановить"
     },
     {
-      "title": "Codex voice / Озвучка Codex",
-      "command": "herdr-ru-en.voice",
-      "words": "audio sound voice summary alerts play звук голос сводка озвучка"
-    },
-    {
       "title": "Search in files / Поиск в файлах",
       "command": "herdr-ru-en.search-files",
       "words": "find text project grep поиск текст проект файлы"

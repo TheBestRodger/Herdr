@@ -11,7 +11,6 @@ import Spaces from "./spaces.js";
 import Agents from "./agents.js";
 import Chrome from "./workspace-chrome.js";
 import Status from "./workspace-status.js";
-import VoiceMenu from "./voice-menu.js";
 import Pane from "./pane.js";
 import Files from "./files.js";
 import FileEditor from "./file-editor.js";
@@ -23,7 +22,7 @@ import ContextPanel from "./context-panel.js";
 
 const panels = { tabs: Tabs, launchers: Launchers, agentOptions: AgentOptionsPopup, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
   pane: Pane, files: Files, fileEditor: FileEditor, changes: Changes, context: ContextPanel, newMenu: NewMenu, menu: Menu,
-  orchestration: Orchestration, pipelineRun: PipelineRun, copyView: CopyView, voice: VoiceMenu, history: History };
+  orchestration: Orchestration, pipelineRun: PipelineRun, copyView: CopyView, history: History };
 
 export default class BilingualWorkspace extends View {
   init(initialProps, cx) {
