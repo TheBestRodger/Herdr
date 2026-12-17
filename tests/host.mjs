@@ -79,8 +79,9 @@ export const keys = () => [];
 export const theme = () => ({});
 export const noOp = () => {};
 export const knownAgents = options => host.knownAgents(options);
+export const machines = () => [];
 export { noOp as setAgentOrder, noOp as nextCommand,
-  noOp as checking, noOp as machines, noOp as terminalRows };
+  noOp as checking, noOp as terminalRows };
 
 // Style methods return the element. Conditions and list ranges still run the panel's own code.
 let capturing;

@@ -3,6 +3,7 @@
 import { deepSeekColor, deepSeekIconPath, setSshAgentAccess, sshAgentAccessGranted, sshProject, terminalTabOptions } from "./projects.js";
 import { tr } from "./language.js";
 import { agentLaunchCatalog, agentLaunchId } from "./agent-catalog.js";
+import { launchMenuScope } from "./launch-menu-entry.js";
 import { withCodexModels } from "./codex-models.js";
 import { openOptions, startAgent as startPreset } from "./launchers.js";
 import { CONFIGURABLE_AGENTS, describeAgentOptions } from "./agent-options.js";
@@ -14,10 +15,6 @@ import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, prop
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents";
 const active = () => spaces().find(space => space.active);
-const scope = space => {
-  const ssh = sshProject(space);
-  return JSON.stringify([space?.id, space?.machine, ssh?.target, ssh?.folder]);
-};
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -77,18 +74,18 @@ export default class NewMenu {
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.agents = [];
-    this.scope = scope(space);
+    this.scope = launchMenuScope(space);
     const machine = space?.machine;
     const where = machine ?? "";
     this.agents = shared(KNOWN)?.[where] ?? [];
     cx.spawn(async cx => {
       try {
         const discovered = await knownAgents({ on: machine });
-        if (scope(active()) !== this.scope) return;
+        if (launchMenuScope(active()) !== this.scope) return;
         this.agents = discovered;
         setShared(KNOWN, { ...shared(KNOWN), [where]: this.agents });
       }
-      catch { if (scope(active()) === this.scope) { this.agents = []; this.failed = true; } }
+      catch { if (launchMenuScope(active()) === this.scope) { this.agents = []; this.failed = true; } }
       cx.notify();
     });
   }
@@ -113,8 +110,8 @@ export default class NewMenu {
     const worktrees = Boolean(space) && !ssh;
     const overlay = props()?.overlay;
     const dismiss = () => closeOverlay(overlay);
-    const menuScope = this.scope ?? scope(space);
-    const isCurrent = () => scope(active()) === menuScope;
+    const menuScope = this.scope ?? launchMenuScope(space);
+    const isCurrent = () => launchMenuScope(active()) === menuScope;
     const afterClose = action => () => { const current = isCurrent(); dismiss(); if (current) action(); };
     const startAgent = (agent, cx, event) => {
       if (!isCurrent()) return dismiss();
@@ -125,7 +122,7 @@ export default class NewMenu {
     const choices = isCurrent() ? [...launchable, ...unavailable] : [];
     const canReplaceDeepSeekKey = !ssh && !space?.machine && window()?.platform === "windows";
     const accessLabel = tr("Allow agent SSH access");
-    return v_flex().min_h(0).w_full().h(Math.min(491, 229 + (ssh ? 33 : 0) + Math.max(1, choices.length + (this.failed ? 1 : 0) + (canReplaceDeepSeekKey ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
+    return v_flex().min_h(0).w_full().h(Math.min(491, 198 + (ssh ? 33 : 0) + Math.max(1, choices.length + (this.failed ? 1 : 0) + (canReplaceDeepSeekKey ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -172,7 +169,7 @@ export default class NewMenu {
             .child(div().min_w(0).flex_1().child(launch))
             .child(Button.new(`options-${id}`).tab_index(0).size(27).flex_none()
               .accessibility_label(label).tooltip(label)
-              .on_click(afterClose(() => openOptions(id))).child("⋯"));
+              .on_click(afterClose(() => openOptions(id, { fromLaunch: true, launchScope: menuScope, launcher: { id, name: agent.name, run: agent.run, argv: agent.argv } }))).child("⋯"));
         }))
         .when(canReplaceDeepSeekKey, el => el.child(this.row("deepseek-replace-key", div().w(14).child("↻"), tr("Replace DeepSeek API key"), cx => {
           if (!isCurrent()) return dismiss();
@@ -180,7 +177,6 @@ export default class NewMenu {
         })))
         .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? tr("Could not check installed agents") : tr("Checking installed agents…")))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
-      .child(this.row("choose-server", svg("mods/workspace-chrome/server.svg").size(14), tr("Choose server"), afterClose(() => run("herdr-ru-en.choose-server"))))
       .child(this.row("space", div().w(14).child("+"), tr("Open folder"), afterClose(() => run("herdr-ru-en.open-project"))))
       .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), tr("New worktree…"), afterClose(() => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: space?.folder || panes().find(p => p.focused)?.cwd, action: "new" } })), "", worktrees))
       .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), tr("Open worktree…"), afterClose(() => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: space?.folder || panes().find(p => p.focused)?.cwd, action: "open" } })), "", worktrees));

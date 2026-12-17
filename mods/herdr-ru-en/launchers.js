@@ -18,13 +18,13 @@ import {
   getAgentOptions,
 } from "./agent-options.js";
 
-export function openOptions(agentId) {
+export function openOptions(agentId, source = {}) {
   openOverlay({
     mod: "herdr-ru-en",
     kind: "popup",
     width: 400,
     height: 500,
-    props: { part: "agentOptions", agent: agentId },
+    props: { ...source, part: "agentOptions", agent: agentId },
   });
 }
 

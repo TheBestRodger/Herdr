@@ -4,7 +4,7 @@
 
 ![Herdr RU/EN в теме Night Run с индикаторами агентов и панелью изменений, демонстрационный проект](preview.png)
 
-Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **+** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск вкладок, общие настройки и системные диалоги открывает сам Herdr.
+Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **Запуск** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск вкладок, общие настройки и системные диалоги открывает сам Herdr.
 
 Терминалы, включая вкладки Claude Code и других CLI-агентов, используют Cascadia Mono из комплекта макета. Размер текста можно менять в настройках Herdr.
 
@@ -23,7 +23,7 @@
 
 Для проекта на Linux-сервере нажмите **Сервер** рядом с **Открыть папку**. Выберите SSH-подключение из `~/.ssh/config` или введите `user@host`. Проводник начинает с домашней папки на сервере. Можно перейти по вложенным папкам или ввести абсолютный путь и нажать **Открыть папку**. Herdr откроет SSH-терминал в этой папке, а **Файлы** и **Изменения** будут читать выбранный сервер. Для просмотра нужен SSH-вход по ключу с уже подтверждённым ключом хоста. Первый вход можно выполнить через **Открыть SSH-терминал**.
 
-Чтобы дать агентам доступ к SSH-проекту, поставьте галочку **Разрешить SSH агентам** в меню **+**. Herdr сохранит выбор для этого пространства. Новые агенты запускаются на вашем компьютере. Они получают адрес и путь к проекту и используют ваш SSH-клиент для команд на сервере. Установите нужные CLI на компьютере, где работает Herdr. Чтобы применить выбор, откройте новую вкладку агента.
+Чтобы дать агентам доступ к SSH-проекту, поставьте галочку **Разрешить SSH агентам** в меню **Запуск**. Herdr сохранит выбор для этого пространства. Новые агенты запускаются на вашем компьютере. Они получают адрес и путь к проекту и используют ваш SSH-клиент для команд на сервере. Установите нужные CLI на компьютере, где работает Herdr. Чтобы применить выбор, откройте новую вкладку агента.
 
 Для локального Codex галочка включает сетевой доступ в песочнице на время нового сеанса. В стандартном режиме локальные файлы доступны для чтения. Права на сервере определяет учётная запись SSH.
 
@@ -31,7 +31,7 @@
 
 Запись `~` в обычном Herdr означает домашнюю папку. В этом макете старые безымянные области в домашней папке отображаются как **Домашняя сессия** с номером и сохраняют свои вкладки.
 
-Запуск и настройки агентов находятся в одном меню **+** рядом с вкладками: для локальных проектов, SSH и машин Herdr. У Codex в меню видны выбранные модель и глубина рассуждений. В SSH-проекте это же меню содержит разрешение доступа.
+Запуск и настройки агентов находятся в одном меню **Запуск** рядом с вкладками: для локальных проектов, SSH и машин Herdr. У Codex в меню видны выбранные модель и глубина рассуждений. В SSH-проекте это же меню содержит разрешение доступа.
 
 Для Codex нужен Codex CLI, для AGY — Google Antigravity CLI. Кнопка **Claude** открывает установленный Claude Code с его обычным входом. Кнопка **DeepSeek** запускает тот же клиент через официальный API DeepSeek с моделью Flash. [Инструкция DeepSeek](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/)
 
@@ -39,7 +39,7 @@
 
 В новых вкладках **Codex**, включая роли оркестрации, Herdr запрашивает максимальное контекстное окно модели. Для GPT-6.3 Astra это **872 000 токенов**. Кнопка **Модели из CLI** обновляет лимиты из поля `max_context_window` в кэше. Строка состояния Codex показывает остаток в процентах и размер окна. Команда `/status` показывает также число занятых токенов. Эти параметры действуют только при запуске из Herdr и не меняют общий `config.toml`.
 
-При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. В меню **+** есть действие **Заменить API-ключ DeepSeek**. **Shift + щелчок по DeepSeek** тоже позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
+При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. В меню **Запуск** есть действие **Заменить API-ключ DeepSeek**. **Shift + щелчок по DeepSeek** тоже позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
 На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. В пространстве из раздела **Машины Herdr** кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
 
@@ -211,9 +211,9 @@ Herdr автоматически подбирает навык по роли. М
 
 Terminals, including Claude Code and other CLI agent tabs, use the bundled Cascadia Mono font. You can adjust the text size in Herdr settings.
 
-Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **+** menu. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
+Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Launch** menu. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
 
-Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** in the **+** menu. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
+Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** in the **Launch** menu. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
 
 After a reboot, a saved tab may open a shell. Select **History → This project** or **All chats** at the bottom left, find the conversation and click **Resume**. It opens by ID in a new tab in its original folder without sending the task again. **Workspaces** switches to an open project or reopens its folder. Reopen SSH projects and enable **Allow agent SSH access** before resuming.
 

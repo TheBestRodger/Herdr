@@ -4,10 +4,11 @@ import { tr } from "./language.js";
 import { editorInfo, requestClose } from "./editor-tabs.js";
 import { deepSeekColor, deepSeekIconPath, isDeepSeek, rememberSshSpaces } from "./projects.js";
 import { rememberWorkspaces } from "./project-history.js";
+import { openLaunchMenu } from "./launch-menu-entry.js";
 import { watchWorkspaceCommands } from "./launchers.js";
 import { languageSwitch } from "./switch.js";
 import { div, svg, image } from "gpui-kit";
-import { h_flex, ScrollHandle } from "gpui-base";
+import { Button, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, layout, settings } from "herdr";
 
 function find(node, id) {
@@ -132,9 +133,8 @@ export default class Tabs {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, label, action, accessibleName) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .on_mouse_down("left", stop).on_click(action)
-      .when(Boolean(accessibleName), el => el.accessibility_label(accessibleName).tooltip(accessibleName)).child(label);
+    const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", stop).on_click(action).child(label);
     const leads = new Map();
     for (const pane of panes()) {
       const first = leads.get(pane.tab);
@@ -198,7 +198,11 @@ export default class Tabs {
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 370, height: 512, props: { part: "newMenu" } }), tr("New tab")))
+      .child(Button.new("tab-new").tab_index(0).h(26).w(74).flex_none().flex()
+        .items_center().justify_center().rounded(6).text_size(12).text_color(t.muted)
+        .hover(style => style.bg(t.hover).text_color(t.foreground))
+        .tooltip(tr("Open launch menu")).accessibility_label(tr("Open launch menu"))
+        .on_mouse_down("left", stop).on_click(openLaunchMenu).child(tr("Launch menu")))
       .when(enabled.includes("files"), el => el.child(panelButton("files", tr("Files"), "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", tr("Changes"), "mods/changes/changes.svg")))
       .when(enabled.includes("context"), el => el.child(panelButton("context", tr("Context"), "mods/workspace-chrome/layers.svg")))

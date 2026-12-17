@@ -24,6 +24,8 @@ const { MATCH_LIMIT, locateHit, readSearchExcerpt, searchProject } = await impor
 const { openFileSearch } = await import("../mods/herdr-ru-en/file-search.js");
 const { selectLanguage } = await import("../mods/herdr-ru-en/language.js");
 const { default: Tabs } = await import("../mods/herdr-ru-en/tabs.js");
+const { default: Spaces } = await import("../mods/herdr-ru-en/spaces.js");
+const { default: WorkspaceChrome } = await import("../mods/herdr-ru-en/workspace-chrome.js");
 const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
 const { default: Orchestration, MAX_REVIEW_ROUNDS } = await import("../mods/herdr-ru-en/orchestration.js");
 const { savedPipelines, teamRoles, pipelineSettings } = await import("../mods/herdr-ru-en/pipelines.js");
@@ -687,15 +689,33 @@ test("the same tab header has one plus and no launcher strip for local, SSH, and
   tabs.close();
 });
 
-test("plus opens the server picker without connecting to a server", t => {
+test("Server exists only with the project controls, including narrow sidebars", t => {
   project(t);
-  const old = host.props;
-  t.after(() => { host.props = old; });
-  host.props = { overlay: "plus-menu" };
-  const menu = new NewMenu(); menu.agents = [];
-  renderButtons(menu, taskContext()).get("choose-server")({}, taskContext());
-  assert.deepEqual(host.closedOverlays, ["plus-menu"]);
-  assert.deepEqual(host.commands, [{ command: "herdr-ru-en.choose-server", args: undefined }]);
+  host.space.name = "Demo";
+  const old = [host.layout, host.props, host.openOverlay];
+  t.after(() => { [host.layout, host.props, host.openOverlay] = old; });
+  let opened;
+  host.openOverlay = spec => { opened = spec; };
+  const sidebar = { id: "sidebar", size: { px: 268 } };
+  host.layout = { children: [sidebar] };
+  const cx = taskContext(), spaces = new Spaces();
+  spaces.init({}, cx);
+  for (const width of [268, 44]) {
+    sidebar.size.px = width;
+    const controls = renderButtons(spaces, cx);
+    assert.ok(controls.has("space-new"));
+    controls.get("choose-server")({}, cx);
+    assert.equal(opened?.props.part, "servers");
+    const menu = new NewMenu(); menu.agents = [];
+    assert.ok(!renderButtons(menu, cx).has("choose-server"));
+    host.props = { footer: true };
+    const footer = renderButtons(new WorkspaceChrome(), cx);
+    assert.ok(!footer.has("machine"));
+    assert.ok(footer.has("history") && footer.has("settings"));
+    host.props = null;
+  }
+  assert.deepEqual(host.commands, [], "opening a dialog must not connect");
+  spaces.close();
 });
 
 test("plus uses the same discovered catalog on local and SSH workspaces, with Core scoped to its machine", async t => {
@@ -763,8 +783,46 @@ test("plus exposes local presets and opens Codex options without starting a term
   assert.match(labels, /Astra/i);
   assert.match(labels, /макс|max/i);
   buttons.get("options-codex")({}, cx);
-  assert.deepEqual(opened?.props, { part: "agentOptions", agent: "codex" });
+  assert.equal(opened?.props.part, "agentOptions");
+  assert.equal(opened?.props.agent, "codex");
+  assert.equal(opened?.props.fromLaunch, true);
   assert.deepEqual(host.commands, []);
+});
+
+test("Launch → options → Back returns to the same menu and preserves settings and the discovered command", async t => {
+  project(t);
+  host.space.machine = "builder";
+  const old = host.openOverlay;
+  t.after(() => { host.openOverlay = old; });
+  let opened;
+  host.openOverlay = spec => { opened = spec; };
+  const cx = taskContext(), tabs = new Tabs();
+  tabs.init();
+  assert.match(renderText(tabs, cx).join(" "), /Запуск|Launch/);
+  renderButtons(tabs, cx).get("tab-new")({}, cx);
+  assert.equal(opened?.props.part, "newMenu");
+  const menu = new NewMenu();
+  menu.agents = [{ key: "codex", name: "Codex", run: ["machine-wrapper", "codex"], installed: true }];
+  renderButtons(menu, cx).get("options-codex")({}, cx);
+  const options = new AgentOptionsPopup();
+  options.init({ ...opened.props, overlay: "agent-options-test" }, cx);
+  const buttons = renderButtons(options, cx);
+  buttons.get("opt-codex-effort-high")({}, cx);
+  buttons.get("opt-back-launch")({}, cx);
+  assert.equal(host.closedOverlays.at(-1), "agent-options-test");
+  assert.equal(opened?.props.part, "newMenu");
+  assert.equal(host.prefs.get("herdr-customs.ru-en.agent-options").codex.effort, "high");
+  assert.deepEqual(host.commands, []);
+  buttons.get("opt-launch")({}, cx);
+  await cx.drain();
+  const launch = host.commands.findLast(cmd => cmd.command === "tab.new");
+  assert.deepEqual(launch?.args?.argv?.slice(0, 2), ["machine-wrapper", "codex"]);
+  const count = host.commands.length;
+  host.space = { ...host.space, id: "other", machine: undefined };
+  buttons.get("opt-launch")({}, cx);
+  await cx.drain();
+  assert.equal(host.commands.length, count);
+  assert.equal(opened?.props.part, "newMenu");
 });
 
 test("plus requires exact per-project SSH consent for clicks and shortcuts", async t => {
