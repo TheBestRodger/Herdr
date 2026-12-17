@@ -13,7 +13,6 @@ import {
 } from "./projects.js";
 import { openOrchestration } from "./orchestration.js";
 import { withCodexModels } from "./codex-models.js";
-import { openVoiceMenu } from "./voice-menu.js";
 import { openCopyView } from "./terminal-copy.js";
 import {
   CONFIGURABLE_AGENTS,
@@ -155,7 +154,6 @@ export function watchWorkspaceCommands(cx) {
       if (command === "choose-server") chooseServer();
       if (command === "orchestration") openOrchestration(task);
       if (command === "copy-view") openCopyView();
-      if (command === "voice") openVoiceMenu();
     }
   });
 }

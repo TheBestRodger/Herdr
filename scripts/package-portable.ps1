@@ -6,8 +6,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $source = git -C $root rev-parse --verify --end-of-options "$Revision^{tree}"
 if ($LASTEXITCODE -ne 0) { throw "Cannot resolve Git revision $Revision" }
 $payload = @('install.ps1', 'layouts', 'mods', 'LICENSE', 'NOTICE', 'preview.png', 'README.md', 'RECIPE.md')
-# Older releases have neither the Night Run theme nor its audio tour.
-$payload += @(git -C $root ls-tree --name-only $source -- themes preview-ru.mp3)
+# Older releases may not have the Night Run theme.
+$payload += @(git -C $root ls-tree --name-only $source -- themes)
 if ($LASTEXITCODE -ne 0) { throw "Cannot list the assets in $Revision" }
 $names = @('Herdr-RU-EN-portable.zip', 'Herdr-RU-EN-portable-ssh.zip')
 $pending = @($names | ForEach-Object { Join-Path $root ('.' + [guid]::NewGuid().ToString('N') + '.tmp') })

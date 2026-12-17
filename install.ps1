@@ -57,12 +57,12 @@ Install-File $themeSource $themeTarget
 Install-File (Join-Path $modSource 'mod.json') $manifest
 foreach ($file in @(
     'deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg',
-    'copy.svg', 'paste.svg', 'select-all.svg', 'night-run.svg', 'night-route.svg', 'voice.svg', 'voice-state.cjs',
+    'copy.svg', 'paste.svg', 'select-all.svg', 'night-run.svg', 'night-route.svg',
     'quota-reader.cjs', 'history-reader.cjs', 'review-consensus.cjs', 'start-orchestration.ps1'
 )) {
     Install-File (Join-Path $modSource $file) (Join-Path $modTarget $file)
 }
-foreach ($folder in @('fonts', 'voice')) {
+foreach ($folder in @('fonts')) {
     $target = Join-Path $modTarget $folder
     [IO.Directory]::CreateDirectory($target) | Out-Null
     foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $modSource $folder) -File)) {

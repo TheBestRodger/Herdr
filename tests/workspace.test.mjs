@@ -16,7 +16,6 @@ import "./file-document.test.mjs";
 import "./files-open.test.mjs";
 import "./file-editor.test.mjs";
 import "./context-search.test.mjs";
-import "./voice.test.mjs";
 import "./history.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
@@ -606,15 +605,7 @@ test("working files expose independent preview and stage buttons while commit fi
 
   const buttons = renderButtons(panel, cx);
   assert.equal(host.lists.has("changes-list"), false);
-  host.prefs.set("herdr-customs.ru-en.voice", "off");
-  let now = Date.now();
-  t.mock.method(Date, "now", () => now);
-  host.sounds.length = 0;
-  buttons.get("play-change-summary")({}, cx);
-  assert.deepEqual(host.sounds, ["mods/herdr-ru-en/voice/code.mp3"]);
-  panel.worktree.limited = true;
-  assert.equal(renderButtons(panel, cx).has("play-change-summary"), false);
-  panel.worktree.limited = false;
+  assert.equal(buttons.has("play-change-summary"), false);
   for (const id of ["file-preview-staged-same.js", "index-staged-same.js", "index-staged-all-files",
     "file-preview-unstaged-same.js", "index-unstaged-same.js", "index-unstaged-all-files"]) {
     assert.ok(buttons.has(id), "expected working file control " + id);
@@ -630,10 +621,7 @@ test("working files expose independent preview and stage buttons while commit fi
   panel.commits = [{ hash: "abc123", shortHash: "abc123", subject: "test", author: "dev" }];
   const commitFiles = Array.from({ length: 1000 }, (_, i) => ({ path: "f" + i, status: "M", add: 1, del: 0 }));
   panel.commitFilesCache.set("abc123", { files: commitFiles, limited: false });
-  now += 6000;
-  renderButtons(panel, cx).get("play-change-summary")({}, cx);
-  await cx.drain();
-  assert.equal(host.sounds.at(-1), "mods/herdr-ru-en/voice/files-many.mp3");
+  assert.equal(renderButtons(panel, cx).has("play-change-summary"), false);
   const commitList = host.lists.get("commit-files-list");
   assert.ok(commitList);
   assert.equal(commitList.count, 1000);
@@ -1716,7 +1704,7 @@ if (process.platform === "win32") {
     assert.deepEqual(received, [prompt]);
   });
 
-  test("install.ps1 installs skills, terminal fonts, key bindings, Night Run and the offline voice", async t => {
+  test("install.ps1 installs skills, terminal fonts, key bindings and Night Run without speech assets", async t => {
     const appHome = project(t);
     const installer = join(process.cwd(), "install.ps1");
     const res = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", installer, "-AppHome", appHome], { cwd: process.cwd() });
@@ -1737,11 +1725,13 @@ if (process.platform === "win32") {
     const theme = join("themes", layout.theme + ".json");
     assert.deepEqual(readFileSync(join(appHome, theme)), readFileSync(theme));
     for (const file of ["history.js", "history-reader.cjs", "project-history.js",
-      "voice.js", "voice-state.cjs", "voice-menu.js", "voice.svg", "night-run.svg", "night-route.svg",
-      ...readdirSync(join(mod, "voice")).map(name => join("voice", name))]) {
+      "night-run.svg", "night-route.svg"]) {
       assert.deepEqual(readFileSync(join(appHome, mod, file)), readFileSync(join(mod, file)), file);
     }
     assert.equal(existsSync(join(appHome, "mods", "herdr-ru-en", "review-consensus.cjs")), true);
+    for (const obsolete of ["voice.js", "voice-state.cjs", "voice-menu.js", "voice.svg", "voice"]) {
+      assert.equal(existsSync(join(appHome, mod, obsolete)), false, obsolete);
+    }
     assert.equal(existsSync(keysPath), true);
     const parsed = JSON.parse(readFileSync(keysPath, "utf8"));
     assert.equal(parsed.terminal["ctrl-shift-y"], "herdr-ru-en.copy-view");
