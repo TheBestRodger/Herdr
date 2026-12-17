@@ -3,6 +3,7 @@ import { div, image, svg } from "gpui-kit";
 import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay, readTextFile, settings, theme, window } from "herdr";
 import { checkLaunchProject, contextProject, contextPrompt, contextSelection, newContextRun, recordContext, resolveContext } from "./context-files.js";
 import { openFileSearch } from "./file-search.js";
+import { openHistory, rememberWorkspaces } from "./project-history.js";
 import { language, tr } from "./language.js";
 import { chooseServer } from "./servers.js";
 import {
@@ -151,6 +152,7 @@ export default class Launchers {
       for (;;) {
         const command = await nextCommand();
         if (command === "open-project") chooseProject(task);
+        if (command === "history") openHistory();
         if (command === "search-files") openFileSearch();
         if (command === "choose-server") chooseServer();
         if (command === "orchestration") openOrchestration(task);
@@ -166,6 +168,7 @@ export default class Launchers {
 
   toolbar() {
     rememberSshSpaces();
+    this.workspaceSnapshot = rememberWorkspaces(this.workspaceSnapshot);
     const t = theme();
     const space = activeSpace();
     const ssh = sshProject(space);

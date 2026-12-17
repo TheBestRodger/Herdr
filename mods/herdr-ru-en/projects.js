@@ -64,8 +64,10 @@ export function sshProjectInstructions({ target, folder }) {
     "Read applicable project instructions on the server when starting a task. Use the local working directory for temporary files.";
 }
 
+export const sshWorkspacePath = spaceId => appHome() + "/data/ssh-workspaces/" + encodeURIComponent(spaceId);
+
 export async function sshAgentWorkspace(spaceId) {
-  const folder = appHome() + "/data/ssh-workspaces/" + encodeURIComponent(spaceId);
+  const folder = sshWorkspacePath(spaceId);
   const result = window()?.platform === "windows"
     ? await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
         "$ErrorActionPreference='Stop'; [IO.Directory]::CreateDirectory('" +
@@ -167,13 +169,13 @@ export function activeSpace() {
   return spaces().find(space => space.active);
 }
 
-function localPath(path) {
+export function localPath(path) {
   if (!path) return "";
   if (window()?.platform !== "windows") return path.replace(/\/+$/, "") || "/";
   return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
-function folderName(folder, local = true) {
+export function folderName(folder, local = true) {
   const windows = local && window()?.platform === "windows";
   const clean = windows ? folder.replace(/\\/g, "/") : folder;
   const leaf = clean.replace(/\/+$/, "").split("/").pop();
@@ -233,12 +235,12 @@ export function terminalTabOptions(space) {
   return { space: space?.id, ...(space?.folder ? { folder: space.folder } : {}) };
 }
 
-export function openProjectTab({ space, folder }, options = {}) {
+export function openProjectTab({ space, folder, workspaceName }, options = {}) {
   const args = folder ? { ...options, folder } : { ...options };
   if (space) run("tab.new", { ...args, space: space.id });
   else {
     const { name, ...first } = args;
-    run("space.new", { ...first, name: folderName(folder), ...(name ? { tab: name } : {}), machine: "" });
+    run("space.new", { ...first, name: workspaceName || folderName(folder), ...(name ? { tab: name } : {}), machine: "" });
   }
 }
 

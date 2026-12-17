@@ -55,6 +55,18 @@
 
 На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. В пространстве из раздела **Машины Herdr** кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
 
+## Как вернуться к чату после перезагрузки
+
+После перезагрузки [Herdr Core](https://github.com/herdrdev/herdr-app#readme) возвращает сохранённые вкладки в их папки. Если агент не передал команду возобновления, во вкладке откроется обычная оболочка. В Windows это может быть PowerShell. Переписка остаётся в истории самого клиента.
+
+1. Нажмите **История** внизу слева или найдите **История чатов и рабочих областей** в палитре команд (`Ctrl+Shift+P`).
+2. Откройте **Этот проект** или **Все чаты**. Найдите диалог по заголовку, дате, агенту, папке или ID. **Возобновить** откроет выбранный диалог в новой вкладке в исходной папке. Задача и файлы контекста повторно не отправляются.
+3. В разделе **Рабочие области** можно перейти к открытому проекту или заново открыть папку закрытого. Для SSH-проекта сначала откройте его и включите **Разрешить SSH агентам**. Доступ проверяется при каждом возобновлении.
+
+Для списка чатов нужен Node.js 22.15 или новее. При открытии окна макет читает локальные индексы Codex, AGY, Claude Code и отдельного профиля DeepSeek. В `shared.json` сохраняются названия и пути рабочих областей, имена машин, адреса и идентификаторы SSH-проектов. Срок хранения переписок определяет клиент. Удалённые чаты, архив Codex, вывод старого терминала и незавершённые запуски оркестрации в список не входят.
+
+Если клиента нет в списке или он работает на отдельной машине Herdr, откройте терминал в папке проекта на этой машине. Используйте [`codex --no-daemon resume`](https://developers.openai.com/codex/cli/reference/#codex-resume), [`claude --resume`](https://code.claude.com/docs/en/cli-reference) или [`/resume` в AGY](https://antigravity.google/docs/cli/commands/resume/). Для поиска по всем папкам Codex добавьте `--all`.
+
 ## Контекст агента
 
 Откройте **Контекст** рядом с **Файлами** и **Изменениями** и выберите CLI. В разделе **Все файлы** Herdr показывает `AGENTS.md`, `AGENTS.override.md` и `SKILL.md` из проекта, родительских папок, личных каталогов и комплекта Herdr. В SSH-проекте **Профиль на сервере** и **Этот компьютер** показаны отдельно. Введите часть пути для поиска. Значок файла справа открывает предпросмотр.
@@ -216,6 +228,10 @@ Terminals, including Claude Code and other CLI agent tabs, use the bundled Casca
 Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Add agent** row. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
 
 Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** above the terminal. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
+
+After a reboot, a saved tab may open a shell. Select **History → This project** or **All chats** at the bottom left, find the conversation and click **Resume**. It opens by ID in a new tab in its original folder without sending the task again. **Workspaces** switches to an open project or reopens its folder. Reopen SSH projects and enable **Allow agent SSH access** before resuming.
+
+The chat list requires Node.js 22.15+ and reads local Codex, AGY, Claude Code and DeepSeek indexes on demand. The layout stores workspace names, paths, machine names and SSH project references in `shared.json`. Each client manages its own chat retention. Deleted chats, archived Codex sessions, terminal scrollback and running pipeline state are outside this list. On a separate Herdr machine, use `codex --no-daemon resume`, `claude --resume` or `/resume` inside AGY in that machine’s terminal.
 
 Open **Context** beside **Files** and **Changes** and choose a CLI. **All files** lists `AGENTS.md`, `AGENTS.override.md` and `SKILL.md` from the project, parent folders, personal directories and Herdr. SSH projects distinguish **Server profile** from **This computer**. Search by path and use the file icon to preview an instruction.
 

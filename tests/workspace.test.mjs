@@ -17,6 +17,7 @@ import "./files-open.test.mjs";
 import "./file-editor.test.mjs";
 import "./context-search.test.mjs";
 import "./voice.test.mjs";
+import "./history.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
@@ -1688,7 +1689,8 @@ if (process.platform === "win32") {
     assert.equal(layout.theme, "herdr-night-run");
     const theme = join("themes", layout.theme + ".json");
     assert.deepEqual(readFileSync(join(appHome, theme)), readFileSync(theme));
-    for (const file of ["voice.js", "voice-state.cjs", "voice-menu.js", "voice.svg", "night-run.svg", "night-route.svg",
+    for (const file of ["history.js", "history-reader.cjs", "project-history.js",
+      "voice.js", "voice-state.cjs", "voice-menu.js", "voice.svg", "night-run.svg", "night-route.svg",
       ...readdirSync(join(mod, "voice")).map(name => join("voice", name))]) {
       assert.deepEqual(readFileSync(join(appHome, mod, file)), readFileSync(join(mod, file)), file);
     }

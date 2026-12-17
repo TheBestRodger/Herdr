@@ -7,6 +7,7 @@ model=${3:-deepseek-flash[1m]}
 effort=${4:-}
 perm=${5:-}
 initial_prompt=${6:-}
+resume_id=${7:-}
 if [[ -z "$settings" ]]; then
     script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
     settings="$script_dir/deepseek-settings.json"
@@ -36,5 +37,6 @@ args=(--setting-sources user --settings "$settings" --model "$model" --name Deep
 if [[ -n "$effort" ]]; then args+=(--effort "$effort"); fi
 if [[ "$perm" == "full" ]]; then args+=(--dangerously-skip-permissions);
 elif [[ -n "$perm" && "$perm" != "default" ]]; then args+=(--permission-mode "$perm"); fi
+if [[ -n "$resume_id" ]]; then args+=(--resume "$resume_id"); fi
 if [[ -n "$initial_prompt" ]]; then args+=(-- "$initial_prompt"); fi
 exec claude "${args[@]}"

@@ -7,6 +7,11 @@
   },
   "palette": [
     {
+      "title": "Chat and workspace history / История чатов и рабочих областей",
+      "command": "herdr-ru-en.history",
+      "words": "resume restore sessions history chats projects история чаты проекты сессии восстановить"
+    },
+    {
       "title": "Codex voice / Озвучка Codex",
       "command": "herdr-ru-en.voice",
       "words": "audio sound voice summary alerts play звук голос сводка озвучка"

@@ -58,7 +58,7 @@ Install-File (Join-Path $modSource 'mod.json') $manifest
 foreach ($file in @(
     'deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg',
     'copy.svg', 'paste.svg', 'select-all.svg', 'night-run.svg', 'night-route.svg', 'voice.svg', 'voice-state.cjs',
-    'quota-reader.cjs', 'review-consensus.cjs', 'start-orchestration.ps1'
+    'quota-reader.cjs', 'history-reader.cjs', 'review-consensus.cjs', 'start-orchestration.ps1'
 )) {
     Install-File (Join-Path $modSource $file) (Join-Path $modTarget $file)
 }

@@ -6,6 +6,7 @@ param(
     [string]$Effort = '',
     [string]$PermissionMode = '',
     [switch]$SkipPermissions,
+    [ValidatePattern('^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$')][string]$ResumeId,
     [string]$InitialPrompt = ''
 )
 
@@ -74,6 +75,7 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($Effort)) { $cliArgs += @('--effort', $Effort) }
     if ($SkipPermissions) { $cliArgs += '--dangerously-skip-permissions' }
     elseif (-not [string]::IsNullOrWhiteSpace($PermissionMode)) { $cliArgs += @('--permission-mode', $PermissionMode) }
+    if ($ResumeId) { $cliArgs += @('--resume', $ResumeId) }
     Write-Host (Message "Открываю DeepSeek ($Model)…" "Opening DeepSeek ($Model)…")
     if ($InitialPrompt) {
         # Recheck the final client command after adding the settings path and flags.
