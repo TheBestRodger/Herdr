@@ -5,7 +5,7 @@ import { buildAgentArgs, getAgentOptions } from "./agent-options.js";
 import { localDeepSeekArgs } from "./launchers.js";
 import { tr } from "./language.js";
 import { findWorkspace, historyEntries, openWorkspace } from "./project-history.js";
-import { activeSpace, agentPresets, folderName, openProjectTab, sshProject } from "./projects.js";
+import { activeSpace, agentPresets, folderName, openProjectTab, sshAgentAccessGranted, sshProject } from "./projects.js";
 
 const page = 40;
 const client = id => agentPresets.find(agent => agent.id === id)?.name;
@@ -21,7 +21,7 @@ export function resumeChat({ agent, id, folder, project }) {
   const space = findWorkspace(project);
   if (project.target) {
     if (!space) throw new Error(tr("Open this SSH project from Workspaces first."));
-    if (!sshProject(space)?.allowAgentSsh) throw new Error(tr("Allow agent SSH access in this project."));
+    if (!sshAgentAccessGranted(sshProject(space))) throw new Error(tr("Allow agent SSH access in this project."));
   }
   let argv;
   if (agent === "codex") {

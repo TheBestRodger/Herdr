@@ -3,6 +3,7 @@ import { Button, h_flex, v_flex } from "gpui-base";
 import { closeOverlay, props, shared, setShared, theme } from "herdr";
 import { tr } from "./language.js";
 import { activeSpace, sshProject } from "./projects.js";
+import { launchMenuScope, openLaunchMenu } from "./launch-menu-entry.js";
 import { startAgent } from "./launchers.js";
 import { contextProject, selectedFiles } from "./context-files.js";
 import { openContextDialog } from "./context-panel.js";
@@ -273,6 +274,9 @@ export default class AgentOptionsPopup {
   init(options, cx) {
     this.agentId = CONFIGURABLE_AGENTS.has(options?.agent) ? options.agent : "agy";
     this.overlay = options?.overlay;
+    this.fromLaunch = options?.fromLaunch === true;
+    this.launchScope = this.fromLaunch ? options.launchScope : undefined;
+    this.launcher = this.fromLaunch && options.launcher?.id === this.agentId ? options.launcher : this.agentId;
     this.handle = cx.focus_handle();
     this.handle.focus();
   }
@@ -283,6 +287,11 @@ export default class AgentOptionsPopup {
 
   dismiss() {
     closeOverlay(this.overlay ?? props()?.overlay);
+  }
+
+  backToLaunch() {
+    this.dismiss();
+    openLaunchMenu();
   }
 
   render() {
@@ -354,7 +363,11 @@ export default class AgentOptionsPopup {
       })
       // Header
       .child(h_flex().h(38).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(div().font_semibold().text_size(13).child(`${schema.name} · ${tr("Options")}`))
+        .when(this.fromLaunch, el => el.child(
+          Button.new("opt-back-launch").tab_index(0).h(25).px(7).flex_none().rounded(6)
+            .text_size(11.5).text_color(t.accent).hover(style => style.bg(t.hover))
+            .accessibility_label(tr("Back to launch")).on_click(() => this.backToLaunch()).child("← " + tr("Back to launch"))))
+        .child(div().min_w(0).truncate().font_semibold().text_size(13).child(`${schema.name} · ${tr("Options")}`))
         .child(div().flex_1())
         .when(custom, el => el.child(
           div().id("opt-reset").px(7).py(2).rounded(5).text_size(11).text_color(t.muted).cursor_pointer()
@@ -389,7 +402,10 @@ export default class AgentOptionsPopup {
           .child(
             Button.new("opt-launch").tab_index(0).h(28).px(12).flex().items_center().rounded(6)
               .bg(t.solid).text_size(12).text_color(t.solid_foreground).font_medium().cursor_pointer()
-              .on_click((_e, cx) => startAgent(this.agentId, false, cx, () => this.dismiss()))
+              .on_click((_e, cx) => {
+                if (this.launchScope && launchMenuScope() !== this.launchScope) return this.backToLaunch();
+                startAgent(this.launcher, false, cx, () => this.dismiss());
+              })
               .child(`${tr("Launch")} ${schema.name}`)
           )));
   }

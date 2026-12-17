@@ -1,7 +1,7 @@
 import { appHome, setShared, shared, spaces, terminals, window } from "herdr";
 import { instructionPaths } from "./context-search.js";
 import { tr } from "./language.js";
-import { activeSpace, isHomeSession, sshProject } from "./projects.js";
+import { activeSpace, isHomeSession, sshAgentAccessGranted, sshProject } from "./projects.js";
 import { projectExec, projectRead, sshLocation } from "./ssh.js";
 
 export const roleSkills = {
@@ -55,7 +55,7 @@ export function checkLaunchProject(project, spaceId) {
   const space = spaces().find(entry => entry.id === spaceId);
   const current = space && contextProject(space);
   if (!current || projectKey(current) !== projectKey(project)) throw new Error(tr("The project is no longer open."));
-  if (project.target && !sshProject(space)?.allowAgentSsh) throw new Error(tr("Allow agent SSH access in this project."));
+  if (project.target && !sshAgentAccessGranted(sshProject(space))) throw new Error(tr("Allow agent SSH access in this project."));
 }
 
 export function instructionFile(path) {

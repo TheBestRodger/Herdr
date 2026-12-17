@@ -89,7 +89,7 @@
           "id": "sidebar-footer",
           "type": "block",
           "size": {
-            "px": 96
+            "px": 70
           },
           "content": {
             "mod": "herdr-ru-en",
@@ -118,16 +118,6 @@
             "props": {
               "part": "tabs"
             }
-          }
-        },
-        {
-          "id": "agent-launchers",
-          "type": "block",
-          "hidden": true,
-          "size": { "px": 36 },
-          "content": {
-            "mod": "herdr-ru-en",
-            "props": { "part": "launchers" }
           }
         },
         {
