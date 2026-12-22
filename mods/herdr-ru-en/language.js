@@ -310,6 +310,7 @@ const russian = {
   "Working": "В работе",
   "Waiting": "Ждут",
   "Ready": "Готовы",
+  "Inactive": "Простой",
   "Go to next agent": "Перейти к следующему агенту",
   "Idle": "Ожидание",
   "Pinned": "Закреплённые",

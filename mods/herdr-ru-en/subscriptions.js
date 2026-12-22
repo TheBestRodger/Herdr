@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, openOverlay, theme, window } from "herdr";
 import { language } from "./language.js";
+import { levelColor, meter, windowLeft } from "./infographics.js";
 import { agentPresets } from "./projects.js";
 
 const interval = 5 * 60 * 1000;
@@ -16,15 +17,6 @@ const statuses = {
 
 function ttlFor(value) {
   return value?.state === "missing" || value?.state === "api" ? backoffInterval : interval;
-}
-
-function minLeftPercent(result) {
-  if (!result || result.state !== "ok" || !Array.isArray(result.rows) || !result.rows.length) return null;
-  let min = Infinity;
-  for (const row of result.rows) {
-    if (Number.isFinite(row.left) && row.left < min) min = row.left;
-  }
-  return Number.isFinite(min) ? min : null;
 }
 
 function updatedAgo(at) {
@@ -74,10 +66,8 @@ function describe(result) {
     const prefix = group ? groupLabel(group) + " " : "";
     summaries.push(prefix + rows.map(row => [period(row), pct(row)].filter(Boolean).join(" ")).join(" / "));
     for (const row of rows) {
-      const time = row.reset > 0 ? new Date(row.reset * 1000) : null;
-      const reset = time && Number.isFinite(time.getTime()) ? translate(" · resets ", " · сброс ") +
-        time.toLocaleString(language() === "ru" ? "ru-RU" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
-      details.push([prefix.trim(), period(row), pct(row)].filter(Boolean).join(" ") + reset);
+      const reset = resetText(row);
+      details.push([prefix.trim(), period(row), pct(row)].filter(Boolean).join(" ") + (reset ? " · " + reset : ""));
     }
   }
   return { summary: summaries.join(" · "), details };
@@ -175,27 +165,43 @@ export class Subscriptions {
     });
   }
 
-  button(id, caption, hint, t, color) {
-    return div().id(id).px(3).rounded(3).min_w(0).truncate().cursor_pointer()
-      .when(Boolean(color), el => el.text_color(color))
+  button(id, caption, hint, t) {
+    return h_flex().id(id).px(4).h(20).gap(6).items_center().rounded(4).min_w(0).cursor_pointer()
       .hover(s => s.bg(t.hover)).tooltip(hint).accessibility_label(hint)
-      .on_click(() => openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 390, height: 345,
+      .on_click(() => openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 400, height: 380,
         props: { part: "status", quotaDetails: true, quotaData: this.data } })).child(caption);
+  }
+
+  // Name, a gauge of the scarcest window with a tick for the time still ahead, and its share.
+  chip(agent, value, t, wide) {
+    const rows = quotaRows(value);
+    if (rows.length) {
+      const row = rows.reduce((low, r) => (r.left < low.left ? r : low));
+      const color = levelColor(t, row.left);
+      return h_flex().min_w(0).gap(6).items_center()
+        .child(div().flex_none().text_color(t.muted).child(agent.name))
+        .child(meter(t, { value: row.left, width: wide ? 46 : 32, color, marker: windowLeft(row) }))
+        .child(div().flex_none().font_family("Cascadia Mono").text_size(11).text_color(row.left <= 25 ? color : t.foreground).child(pct(row)));
+    }
+    const { summary } = describe(value);
+    const ok = value?.state === "ok";
+    return h_flex().min_w(0).gap(6).items_center()
+      .child(div().flex_none().text_color(t.muted).child(agent.name))
+      .child(div().min_w(0).truncate().when(ok, el => el.font_family("Cascadia Mono").text_size(11).text_color(t.foreground))
+        .when(!ok, el => el.text_color(t.dim)).child(summary));
   }
 
   strip(t, width, remote) {
     this.syncFromCache();
     const title = remote ? translate("Local limits", "Лимиты ПК") : limitsTitle();
     if (width < 790) return this.button("all-quotas", translate("Limits", "Лимиты"), title, t);
-    return h_flex().flex_1().min_w(0).items_center().gap(width < 1100 ? 4 : 9).overflow_hidden()
+    return h_flex().flex_1().min_w(0).items_center().gap(width < 1100 ? 2 : 8).overflow_hidden()
       .child(div().flex_none().text_color(t.dim).child(remote ? title : translate("Left", "Осталось")))
       .children(agentPresets.map(agent => {
         const val = this.data[agent.id]?.value;
-        const { summary, details } = describe(val);
-        const minLeft = minLeftPercent(val);
-        const color = minLeft !== null ? (minLeft <= 10 ? t.ansi1 : minLeft <= 25 ? t.blocked : null) : null;
+        const { details } = describe(val);
         const hint = agent.name + " · " + title + "\n" + details.join("\n");
-        return this.button("quota-" + agent.id, agent.name + " " + summary, hint, t, color);
+        return this.button("quota-" + agent.id, this.chip(agent, val, t, width >= 1100), hint, t);
       }));
   }
 
@@ -203,7 +209,7 @@ export class Subscriptions {
     const t = theme();
     const latest = Math.max(0, ...agentPresets.map(agent => this.data[agent.id]?.at ?? 0));
     const ago = updatedAgo(latest);
-    return v_flex().id("quota-details").size_full().p(14).gap(8).bg(t.popover)
+    return v_flex().id("quota-details").size_full().p(14).gap(10).bg(t.popover)
       .text_size(12).text_color(t.foreground).overflow_y_scrollbar()
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().flex_1().min_w(0).font_semibold().truncate()
@@ -215,11 +221,60 @@ export class Subscriptions {
             .on_click((_e, cx) => this.refresh(cx, { force: true })))
           .tooltip(translate("Refresh limits", "Обновить лимиты"))
           .child(this.loading ? "…" : "↻")))
-      .when(Boolean(ago), el => el.child(div().text_size(10.5).text_color(t.dim).child(ago)))
-      .children(agentPresets.map(agent => {
-        const { details } = describe(this.data[agent.id]?.value);
-        return v_flex().flex_none().gap(2).child(div().font_semibold().child(agent.name))
-          .children(details.map(line => div().text_color(t.muted).child(line)));
+      .child(h_flex().flex_none().gap(12).items_center().text_size(10.5).text_color(t.dim)
+        .when(Boolean(ago), el => el.child(div().flex_1().min_w(0).truncate().child(ago)))
+        .child(h_flex().flex_none().gap(5).items_center()
+          .child(div().w(2).h(10).rounded(1).bg(t.foreground))
+          .child(translate("time left in the window", "остаток времени окна"))))
+      .children(agentPresets.map(agent => this.card(agent, this.data[agent.id]?.value, t)));
+  }
+
+  card(agent, value, t) {
+    const rows = quotaRows(value);
+    const head = h_flex().gap(8).items_center().child(div().flex_1().font_semibold().child(agent.name));
+    if (!rows.length) {
+      const { summary } = describe(value);
+      const balance = Boolean(value?.balances);
+      return v_flex().flex_none().gap(4).p(10).rounded(8).bg(t.surface)
+        .child(head.child(div().when(balance, el => el.font_family("Cascadia Mono"))
+          .text_color(balance ? t.done : t.dim).child(summary)));
+    }
+    return v_flex().flex_none().gap(7).p(10).rounded(8).bg(t.surface)
+      .child(head)
+      .children(rows.map(row => {
+        const color = levelColor(t, row.left);
+        const ahead = windowLeft(row);
+        // Spending faster than the window passes: what's left ends before the reset.
+        const fast = ahead !== null && row.left + 10 < ahead;
+        return v_flex().gap(3)
+          .child(h_flex().gap(8).items_center().text_size(11)
+            .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child([row.prefix, period(row)].filter(Boolean).join(" ")))
+            .when(Boolean(resetText(row)), el => el.child(div().flex_none().text_color(t.dim).child(resetText(row))))
+            .child(div().w(38).flex_none().text_right().font_family("Cascadia Mono").text_color(color).child(pct(row))))
+          .child(meter(t, { value: row.left, width: 336, height: 6, color, marker: ahead }))
+          .when(fast, el => el.child(div().text_size(10.5).text_color(t.blocked)
+            .child(translate("Spending faster than the window resets", "Расход быстрее, чем идёт окно"))));
       }));
   }
+}
+
+// The app's JS engine ignores toLocaleString's locale and options, so the date is put together here.
+const MONTHS = {
+  en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  ru: ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"],
+};
+
+function resetText(row) {
+  const time = row.reset > 0 ? new Date(row.reset * 1000) : null;
+  if (!time || !Number.isFinite(time.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  const month = MONTHS[language() === "ru" ? "ru" : "en"][time.getMonth()];
+  return translate("resets ", "сброс ") + `${time.getDate()} ${month}, ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
+
+function quotaRows(result) {
+  if (!result || result.state !== "ok" || !Array.isArray(result.rows)) return [];
+  return result.rows.filter(row => Number.isFinite(row.left))
+    .map(row => ({ ...row, prefix: row.group ? groupLabel(row.group) : "" }))
+    .sort((a, b) => a.prefix.localeCompare(b.prefix) || a.minutes - b.minutes);
 }

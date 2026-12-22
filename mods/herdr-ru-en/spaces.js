@@ -1,9 +1,10 @@
 // Derived from Herdr App 0.1.18, defaults/mods/spaces/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
-import { chooseProject, projectName, sshProject, sshProjects } from "./projects.js";
+import { chooseProject, projectName, sshProject, sshProjects, unreportedAgentTabs } from "./projects.js";
 import { chooseServer } from "./servers.js";
 import { projectExec as exec, sshExec, sshHost, sshLocation } from "./ssh.js";
-import { tr, language } from "./language.js";
+import { tr, language, counted } from "./language.js";
+import { pips, tally } from "./infographics.js";
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Click to
@@ -11,7 +12,7 @@ import { tr, language } from "./language.js";
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
+import { spaces, machines, panes, agents, run, openOverlay, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -114,6 +115,7 @@ export default class Spaces {
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
+    this.crew = new Map(); // space -> its agents' statuses, unreported agent tabs as idle
     try {
       this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
       if (!this.reconnecting || typeof this.reconnecting !== "object" || Array.isArray(this.reconnecting)) this.reconnecting = {};
@@ -575,9 +577,20 @@ export default class Spaces {
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(name))
           .child(g ? this.gitTail(g, tree, name, t) : div().flex_1())
-          .when(this.night && w.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-          .when(this.night && (w.status === "blocked" || w.status === "done"), el => el.child(div().size(7).flex_none().rounded_full().bg(t[w.status]))),
+          .when(this.crew.has(w.id), el => el.child(this.crewPips(w.id, t)))
+          .when(!this.crew.has(w.id) && this.night && w.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+          .when(!this.crew.has(w.id) && this.night && (w.status === "blocked" || w.status === "done"), el => el.child(div().size(7).flex_none().rounded_full().bg(t[w.status]))),
       );
+  }
+
+  // One dot per agent in the space; the tooltip spells out the counts.
+  crewPips(id, t) {
+    const statuses = this.crew.get(id);
+    const counts = tally(statuses);
+    const names = { blocked: "Waiting", working: "Working", done: "Ready", idle: "Inactive" };
+    const hint = [counted(statuses.length, "agent", "agents", "агент", "агента", "агентов"),
+      ...Object.entries(names).filter(([status]) => counts[status]).map(([status, label]) => `${tr(label)} ${counts[status]}`)].join(" · ");
+    return div().id(`crew-${id}`).flex_none().tooltip(hint).child(pips(t, statuses, 4));
   }
 
   compact({ w, i }, t) {
@@ -613,6 +626,13 @@ export default class Spaces {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
+    this.crew = new Map();
+    const reported = agents();
+    for (const p of sp) {
+      const mine = reported.filter(a => a.space === p.id);
+      const statuses = [...mine.map(a => a.status), ...unreportedAgentTabs(p, mine).map(() => "idle")];
+      if (statuses.length) this.crew.set(p.id, statuses);
+    }
     const list = this.grouped(t, collapsed);
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;

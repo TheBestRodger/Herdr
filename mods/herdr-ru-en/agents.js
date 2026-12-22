@@ -4,9 +4,10 @@ import { tr, language } from "./language.js";
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { div, image, svg } from "gpui-kit";
-import { Button, v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, settings } from "herdr";
 import { deepSeekColor, deepSeekIconPath, isDeepSeek, projectName, unreportedAgentTabs } from "./projects.js";
+import { STATUS_ORDER, statusBar, tally } from "./infographics.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -20,27 +21,32 @@ function find(node, id) {
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 
-// Count the project's reporting panes, even when their group is folded.
-// Picking a count steps through the matching panes in the current project.
-function activity(t, reports) {
-  const states = [["working", "Working"], ["blocked", "Waiting"], ["done", "Ready"]];
-  return h_flex().flex_none().px(12).pt(4).pb(7).gap(6)
-    .children(states.map(([status, title]) => {
-      const matches = reports.filter(a => a.status === status);
+// The project's agents as one bar split by state, with a count under each part.
+// Agents that report no state (unreported tabs) count as inactive, so the total
+// matches the status row. Picking a count steps through the matching agents.
+function activity(t, reports, unreported) {
+  const titles = { blocked: "Waiting", working: "Working", done: "Ready", idle: "Inactive" };
+  const counts = tally([...reports.map(a => a.status), ...unreported.map(() => "idle")]);
+  return v_flex().flex_none().px(12).pt(2).pb(8).gap(6)
+    .child(statusBar(t, counts))
+    .child(h_flex().gap(4).children(STATUS_ORDER.map(status => {
+      const matches = reports.filter(a => (a.status in counts ? a.status : "idle") === status);
       const next = matches[matches.findIndex(a => a.focused) + 1] ?? matches[0];
-      const label = tr(title) + " · " + matches.length;
-      const color = t[status];
-      const cell = next
-        ? Button.new("activity-" + status).tab_index(0).cursor_pointer().accessibility_label(label)
-          .tooltip(label + " · " + tr("Go to next agent")).on_click(() => run("pane.focus", { pane: next.pane }))
-          .hover(s => s.bg(t.hover))
-        : div();
-      return cell.flex_1().min_w(0).flex().flex_col().h(52).items_start().justify_start().rounded(6).bg(t.surface).overflow_hidden()
-        .child(div().w_full().h(2).flex_none().bg(next ? color : color + "55"))
-        .child(h_flex().px(8).h(27).flex_none().items_center().font_family("Cascadia Mono").text_size(16).font_semibold()
-          .text_color(next ? color : t.dim).child(String(matches.length).padStart(2, "0")))
-        .child(div().px(8).truncate().text_size(10.5).text_color(t.muted).child(tr(title)));
-    }));
+      const tab = !next && status === "idle" ? unreported[0] : null;
+      const count = counts[status];
+      const label = tr(titles[status]) + " · " + count;
+      const color = status === "idle" ? t.muted : t[status];
+      const cell = v_flex().when(Boolean(next || tab), el => el.id("activity-" + status).cursor_pointer()
+        .tooltip(label + " · " + tr("Go to next agent"))
+        .on_click(() => next ? run("pane.focus", { pane: next.pane }) : run("tab.select", { id: tab.id }))
+        .hover(s => s.bg(t.hover)));
+      return cell.flex_1().min_w(0).items_start().px(4).py(2).rounded(5)
+        .child(h_flex().gap(5).items_center()
+          .child(div().size(6).flex_none().rounded(3).when(status === "idle", el => el.border(1).border_color(count ? t.muted : t.border))
+            .when(status !== "idle", el => el.bg(count ? color : t.border)))
+          .child(div().font_family("Cascadia Mono").text_size(15).font_semibold().text_color(count ? color : t.dim).child(String(count))))
+        .child(div().w_full().truncate().text_size(10.5).text_color(count ? t.muted : t.dim).child(tr(titles[status])));
+    })));
 }
 
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
@@ -267,7 +273,7 @@ export default class Agents {
     const space = spaces().find(s => s.active);
     const reports = allAgents.filter(a => a.space === space?.id);
     const unreported = unreportedAgentTabs(space, reports);
-    const dashboard = settings().theme === "herdr-night-run" && (find(layout(), "sidebar")?.size?.px ?? 268) >= 240;
+    const dashboard = (find(layout(), "sidebar")?.size?.px ?? 268) >= 200;
     const childrenByParent = new Map();
     for (const term of all) {
       if (term.state !== "live" || !term.parent) continue;
@@ -495,7 +501,10 @@ export default class Agents {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child(tr("Project agents")))
+            .child(h_flex().gap(6).items_center()
+              .child(div().text_size(11.5).font_medium().text_color(t.dim).child(tr("Project agents")))
+              .when(reports.length + unreported.length > 0, el => el.child(div().px(5).rounded(4).bg(t.surface)
+                .font_family("Cascadia Mono").text_size(10.5).text_color(t.muted).child(String(reports.length + unreported.length)))))
             .child(
               div()
                 .id("ag-sort")
@@ -508,7 +517,7 @@ export default class Agents {
             ),
         ),
       )
-      .when(dashboard && !this.short, el => el.child(activity(t, reports)))
+      .when(dashboard && !this.short, el => el.child(activity(t, reports, unreported)))
       .when(rows.length === 0 && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child(tr("Choose an agent above the terminal to open its tab."))),
       )

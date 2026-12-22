@@ -4,6 +4,7 @@ import { tr, counted, language } from "./language.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { projectLocation as location } from "./projects.js";
+import { diffstat } from "./infographics.js";
 import { watchFolder, theme, settings, window, props } from "herdr";
 import { pathBatches, projectExec as exec, projectRead as readTextFile, sshExec, sshHost } from "./ssh.js";
 import {
@@ -1083,7 +1084,8 @@ export default class Changes {
           .child(div().min_w(0).truncate().child(renamed ? `${f.oldPath.split("/").pop()} → ${name}` : name))
           .when(Boolean(dir), e => e.child(div().min_w(0).text_size(11).text_color(t.dim).truncate().child(dir))))
         .when(f.add > 0, e => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
-        .when(f.del > 0, e => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${f.del}`))))
+        .when(f.del > 0, e => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
+        .when(f.add > 0 || f.del > 0, e => e.child(diffstat(t, f.add || 0, f.del || 0))))
       .when(Boolean(group), e => e.child(this.indexButton(t, group, f.path, editable)));
   }
 
@@ -1091,11 +1093,18 @@ export default class Changes {
     return ["staged", "unstaged"].flatMap(group => {
       const { count, files } = this.worktree[group];
       if (!count) return [];
+      // A list cut at FILE_LIMIT would understate the total.
+      const whole = files.length === count;
+      const add = whole ? files.reduce((sum, f) => sum + (f.add > 0 ? f.add : 0), 0) : 0;
+      const del = whole ? files.reduce((sum, f) => sum + (f.del > 0 ? f.del : 0), 0) : 0;
       return [
         h_flex().h(28).flex_none().px(8).gap(6).items_center().text_color(t.muted).text_size(11)
           .child(div().font_medium().child(tr(group === "staged" ? "Staged changes" : "Unstaged changes")))
           .child(div().text_color(t.dim).child(String(count)))
-          .child(div().flex_1()).child(this.indexButton(t, group, null, editable)),
+          .child(div().flex_1())
+          .when(add > 0, e => e.child(div().flex_none().text_color(t.ansi2).child(`+${add}`)))
+          .when(del > 0, e => e.child(div().flex_none().text_color(t.ansi1).child(`−${del}`)))
+          .child(this.indexButton(t, group, null, editable)),
         ...files.map(file => this.renderFileRow(file, t, group, editable)),
       ];
     });
