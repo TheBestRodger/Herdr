@@ -26,6 +26,12 @@ export function counted(n, one, many, singular, paucal, plural) {
 }
 
 const russian = {
+  "Line totals unavailable": "Нет данных по строкам",
+  "Total": "Всего",
+  "Partial total": "Учтено",
+  "Some file counts are unavailable.": "Не для всех файлов удалось посчитать строки.",
+  "Line changes since HEAD, including new text files.": "Изменения строк с последнего коммита, включая новые текстовые файлы.",
+  "Lines added and removed in this commit.": "Добавлено и удалено строк в этом коммите.",
   "Folders you open will appear here.": "Здесь появятся папки, которые вы откроете.",
   "No saved servers": "Нет сохранённых серверов",
   "Type user@host above to connect via SSH.": "Для подключения по SSH введите user@host в строке поиска.",

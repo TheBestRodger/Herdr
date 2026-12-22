@@ -7,9 +7,9 @@ const { default: Tabs, PanelMenu } = await import("../mods/herdr-ru-en/tabs.js")
 const { default: Welcome } = await import("../mods/herdr-ru-en/welcome.js");
 const { default: Agents, activityGroups } = await import("../mods/herdr-ru-en/agents.js");
 const { default: Spaces, markInk } = await import("../mods/herdr-ru-en/spaces.js");
-const { default: Status } = await import("../mods/herdr-ru-en/workspace-status.js");
+const { default: Status, statusLayout } = await import("../mods/herdr-ru-en/workspace-status.js");
 const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
-const { diffScale, diffTotals, diffWidths, levelColor, windowLeft } = await import("../mods/herdr-ru-en/infographics.js");
+const { diffScale, diffTotals, diffWidths, levelColor, windowLeft, projectActivity } = await import("../mods/herdr-ru-en/infographics.js");
 const { quotaSummary, Subscriptions } = await import("../mods/herdr-ru-en/subscriptions.js");
 const { findBlock, toggleSidebar } = await import("../mods/herdr-ru-en/workspace-ui.js");
 const { selectLanguage, language, tr } = await import("../mods/herdr-ru-en/language.js");
@@ -430,4 +430,55 @@ test("opening a project shows its name immediately even before Git answers", t =
   host.spaces = [space];
   assert.ok(renderText(projects, cx).includes(space.name));
   projects.close();
+});
+
+test("each project has its own dots, working fraction and overflow, including the selected project", t => {
+  const { space, cx, sidebar } = fixture(t);
+  const another = { ...space, id: "q", active: false, name: "Other", tabs: [] };
+  space.tabs.push({ id: "pending", name: "Claude", named: true });
+  host.spaces = [space, another];
+  host.agentList = ["working", "done", "blocked", "working", "idle"].map((status, i) =>
+    ({ tab: "t" + (i + 1), status, space: space.id }));
+  host.agentList.push({ space: "q", status: "working", tab: "a" });
+  const panel = new Spaces();
+  panel.init({}, cx);
+  const text = renderText(panel, cx);
+  assert.ok(text.includes("2/6") && text.includes("1/1") && text.includes("+2"));
+  assert.deepEqual(panel.activity.get("p").counts, { working: 2, done: 1, blocked: 1, idle: 1, unknown: 1 });
+  assert.equal(panel.activity.get("p").state, "blocked");
+  assert.ok(panel.projectHint(space, space.name).includes("6 агентов"));
+  selectLanguage("en");
+  sidebar.size.px = 48;
+  assert.ok(!renderText(panel, cx).includes("2/6"));
+  assert.ok(panel.projectHint(space, space.name).includes("Working 2"));
+  assert.ok(panel.projectHint(space, space.name).includes("No status 1"));
+  assert.equal(projectActivity(another, []), null);
+  panel.close();
+});
+
+test("footer uses the whole window and shows working and total counts only for the active project", t => {
+  const { space, cx } = fixture(t);
+  const quotaData = Object.fromEntries(["codex", "agy", "deepseek", "claude"]
+    .map(id => [id, { at: Date.now(), value: { state: "unknown" } }]));
+  host.agentList = [
+    { tab: "t1", status: "working", space: space.id }, { tab: "t2", status: "idle", space: space.id },
+    { tab: "t3", status: "blocked", space: "elsewhere" },
+  ];
+  const bar = new Status();
+  bar.init({ quotaData }, cx);
+  bar.width = 1360;
+  let text = renderText(bar, cx);
+  assert.ok(text.includes("2 агента") && text.includes("В работе") && text.includes("1"));
+  space.branch = "feature/" + "a".repeat(90);
+  selectLanguage("en");
+  bar.width = 940;
+  text = renderText(bar, cx);
+  assert.ok(text.includes("1/2") && text.includes("Working") && text.includes("Limits"));
+  for (const width of [250, 400, 600, 893, 1360, 2560]) {
+    const { padding, gap, side } = statusLayout(width);
+    const start = padding + side + gap;
+    const available = width - 2 * start;
+    assert.ok(available >= 108, "room for the limits popup");
+    assert.equal(start + available / 2, width / 2);
+  }
 });

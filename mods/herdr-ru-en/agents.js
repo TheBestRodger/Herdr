@@ -10,7 +10,7 @@ import { deepSeekColor, deepSeekIconPath, isDeepSeek, projectName, unreportedAge
 import { leadPanes, agentTitle } from "./tab-labels.js";
 import { findBlock, iconButton, isRail, sectionTitle, sidebarWidth, toggleSidebar } from "./workspace-ui.js";
 import { openLaunchMenu } from "./launch-menu-entry.js";
-import { STATUS_ORDER, statusBar, statusLabel, statusMark, statusOf } from "./infographics.js";
+import { STATUS_ORDER, agentDot, statusBar, statusLabel, statusMark, statusOf } from "./infographics.js";
 
 // A named launcher can be waiting at a login prompt. Keep it separate from
 // clients that explicitly reported "idle", including when cycling through them.
@@ -41,7 +41,8 @@ function activity(t, groups, width) {
       .tooltip(label).accessibility_label(label).hover(s => s.bg(t.hover))
       .on_click(() => focusAgent(next.tab ? { tab: next.tab } : { pane: next.pane }))
       .flex_col().items_center().py(4).rounded(6).gap(1)
-      .child(div().text_size(16).font_family("Cascadia Mono").font_semibold().text_color(color).child(String(count)))
+      .child(h_flex().gap(5).items_center().child(agentDot(t, state))
+        .child(div().text_size(16).font_family("Cascadia Mono").font_semibold().text_color(color).child(String(count))))
       .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(statusLabel(state, true)));
   };
   const perRow = compact ? Math.ceil(groups.length / 2) : groups.length;

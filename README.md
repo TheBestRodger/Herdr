@@ -12,9 +12,11 @@
 
 В **Night Run** вы найдёте агентов под списком проектов. Если агенту нужен ответ, рядом с ним появится янтарный восклицательный знак. Голубое кольцо означает работу, зелёная галочка — завершение, серый кружок — ожидание новой задачи. **Нет статуса** означает, что клиент ещё не прислал состояние.
 
+Справа от каждого проекта видны точки агентов. Дробь показывает, сколько из них работает сейчас. Например, **2/5** означает, что двое из пяти в работе. Для групп больше четырёх рядом с точками указан остаток. Наведите указатель, чтобы увидеть все состояния.
+
 У трёх и более агентов с разными состояниями появляется сводка. Длина сегмента показывает долю агентов в этом состоянии. Наведите указатель, чтобы увидеть процент. Нажмите на число для перехода к агенту, повторите для следующего. В узком или низком окне остаётся список. Меню у заголовка **Агенты** переключает сортировку по приоритету и по вкладкам.
 
-Внизу **Лимиты** показывают наименьший доступный остаток для каждого клиента. При нехватке места первыми видны самые низкие проценты. Нажмите **Лимиты**, чтобы увидеть все периоды, время сброса, баланс или причину отсутствия данных. В подробной сводке длина полосы показывает остаток лимита, вертикальная черта — долю времени до сброса.
+Строка состояния идёт по всей ширине окна под **Историей** и **Настройками**. Слева видно число агентов текущего проекта, в центре **Лимиты** показывают наименьший доступный остаток для каждого клиента. При нехватке места первыми видны самые низкие проценты. Нажмите **Лимиты**, чтобы увидеть все периоды, время сброса, баланс или причину отсутствия данных. В подробной сводке длина полосы показывает остаток лимита, вертикальная черта — долю времени до сброса.
 
 В **Settings → Look** можно выбрать **Light → paper** или **Dark → herdr-night-run**. Herdr запоминает темы отдельно. [Посмотреть светлый макет с английскими подписями](layouts/previews/workspace-light.png).
 
@@ -108,7 +110,9 @@
 
 Нажмите **+** у файла, чтобы перенести его в раздел **К коммиту**, или **−**, чтобы убрать. Кнопки **+ Все** и **− Все** работают со всей группой. Введите сообщение и нажмите **Создать коммит**. В коммит войдут только подготовленные изменения. Черновик сообщения хранится отдельно для каждого проекта в памяти сеанса.
 
-Числа **+** и **−** показывают количество добавленных и удалённых строк. Полосы сравнивают объём правок с самым большим изменением в списке. Итог по группе появляется, когда известны данные по всем файлам. На узкой панели остаются числа.
+Строка **Всего** показывает число файлов и итоговые **+** и **−** относительно последнего коммита, включая новые текстовые файлы. Двоичные файлы входят в число файлов. У групп **К коммиту** и **Вне коммита** свои суммы. Если вы дважды правили одну строку, до и после добавления файла в индекс, общий итог учитывает окончательный вариант. Если часть строк не удалось посчитать, вместо «Всего» появится «Учтено».
+
+В открытом коммите видны его собственные суммы. Полосы сравнивают объём правок с самым большим изменением в списке. На узкой панели остаются числа.
 
 Нажмите имя файла, чтобы развернуть сравнение. Стрелки справа переключают файлы одной группы, значок списка и `Esc` возвращают к изменениям. **Граф коммитов** можно свернуть. Ветка в заголовке меняет рабочую ветку, а выбор ветки у графа меняет только просматриваемую историю.
 
@@ -223,7 +227,7 @@ Herdr автоматически подбирает навык по роли. М
 
 ## English
 
-**Night Run** marks agents that need input with an amber exclamation point, working agents with a blue spinner, and finished agents with a mint check. A ring means idle. **No status** means the client has yet to report. When three or more agents have different states, click a counter to cycle through matching agents. **Limits** opens all local quotas, balances and reset times. [See the light workspace](layouts/previews/workspace-light.png). Choose **Settings → Look → Light → paper** for a light workspace or **Dark → herdr-night-run** to return.
+**Night Run** marks agents that need input with an amber exclamation point, working agents with a blue spinner, and finished agents with a mint check. A ring means idle. **No status** means the client has yet to report. When three or more agents have different states, click a counter to cycle through matching agents. Dots beside each project represent its agents. **2/5** means two of five agents are working. The full-width status bar sits below **History** and **Settings**. **Limits** in the center opens all local quotas, balances and reset times. [See the light workspace](layouts/previews/workspace-light.png). Choose **Settings → Look → Light → paper** for a light workspace or **Dark → herdr-night-run** to return.
 
 The layout uses Geist for controls and the bundled Cascadia Mono font for terminals and source code. You can adjust the text size in Herdr settings.
 
@@ -255,7 +259,7 @@ New **Codex** terminals default to **GPT-6.3 Astra** with `max` reasoning effort
 
 New **Codex** tabs, including orchestration roles, request the model’s maximum context window. GPT-6.3 Astra supports **872,000 tokens**. **Load CLI models** refreshes the limits from `max_context_window` in the cache. The Codex status line shows the percentage remaining and the window size. Run `/status` to see the number of tokens in use. Herdr passes these settings at launch and leaves your shared `config.toml` unchanged.
 
-**Changes** shows the Git index and working tree separately. Click **+** to stage files and **−** to unstage them. The bars compare added and deleted lines across files. Open a file to compare revisions, use the arrows to move between files in its group, and press `Esc` to return. You can collapse the graph to make room. On small screens the selected side panel can fill the work area. Click the tab to return.
+**Changes** shows the Git index and working tree separately. Click **+** to stage files and **−** to unstage them. **Total** counts lines relative to the last commit, including new text files. The staged and unstaged groups show their own totals. A partially staged file contributes only its final changes to the overall total. The bars compare added and deleted lines across files. Open a file to compare revisions, use the arrows to move between files in its group, and press `Esc` to return. You can collapse the graph to make room. On small screens the selected side panel can fill the work area. Click the tab to return.
 
 ### Agent orchestration
 

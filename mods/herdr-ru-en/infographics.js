@@ -1,7 +1,8 @@
 // Small native charts shared by the sidebar, the status row and the Changes panel.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { tr } from "./language.js";
+import { counted, tr } from "./language.js";
+import { unreportedAgentTabs } from "./projects.js";
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
@@ -18,6 +19,40 @@ export function statusOf(value) {
 
 export function statusLabel(value, short = false) {
   return tr((short ? shortNames : names)[statusOf(value)]);
+}
+
+// Reports are scoped by the caller so rendering the project list needs only
+// one pass over the host snapshot. Named launchers without a report are real
+// sessions, but never count as working.
+export function projectActivity(space, reports) {
+  const states = reports.map(agent => statusOf(agent.status));
+  for (const _tab of unreportedAgentTabs(space, reports)) states.push("unknown");
+  const total = states.length;
+  if (!total) return null;
+  const counts = Object.fromEntries(STATUS_ORDER.map(state => [state, 0]));
+  for (const state of states) counts[state]++;
+  const label = counted(total, "agent", "agents", "агент", "агента", "агентов");
+  const hint = [label, ...Object.keys(counts).filter(key => counts[key] || key === "working")
+    .map(key => statusLabel(key) + " " + counts[key])].join(" · ");
+  return { counts, total, label, hint, state: STATUS_ORDER.find(key => counts[key]) };
+}
+
+export function agentDot(t, state, size = 6) {
+  const dot = div().size(size).flex_none().rounded_full();
+  if (state === "idle") return dot.border(1).border_color(t.idle ?? t.dim);
+  if (state === "unknown") return dot.bg(t.input);
+  if (state === "working") return dot.bg(t.working).loop("opacity", { from: 0.4, to: 1, period: 1400 });
+  return dot.bg(t[state]);
+}
+
+export function pips(t, activity, { limit = 4, rail = false } = {}) {
+  const dots = [];
+  for (const [state, count] of Object.entries(activity.counts)) {
+    for (let i = 0; i < count && dots.length < limit; i++) dots.push(agentDot(t, state, rail ? 5 : 6));
+  }
+  return h_flex().flex_none().gap(rail ? 2 : 3).items_center().children(dots)
+    .when(!rail && activity.total > dots.length, el => el.child(
+      div().text_size(10.5).text_color(t.muted).child("+" + (activity.total - dots.length))));
 }
 
 export function statusMark(t, value) {
@@ -63,17 +98,18 @@ export function statusBar(t, groups, total) {
     }));
 }
 
-// Git counts are per index/worktree group. Do not label partial statistics
-// (untracked files, binary entries, truncated lists) as totals for that group.
+// Aggregate text lines in a complete group. Binary changes have no line count.
 export function diffTotals({ count, files }) {
   if (!count || files.length !== count) return null;
-  let add = 0, del = 0;
+  let add = 0, del = 0, textFiles = 0;
   for (const file of files) {
-    if (file.binary || !Number.isFinite(file.add) || !Number.isFinite(file.del)) return null;
+    if (file.binary) continue;
+    textFiles++;
+    if (!Number.isFinite(file.add) || !Number.isFinite(file.del)) return null;
     add += file.add;
     del += file.del;
   }
-  return { add, del };
+  return textFiles ? { add, del } : null;
 }
 
 export function diffScale(files) {

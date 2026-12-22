@@ -4,7 +4,7 @@ import { chooseProject, projectName, sshProject, sshProjects, folderName } from 
 import { chooseServer } from "./servers.js";
 import { projectExec as exec, sshExec, sshHost, sshLocation } from "./ssh.js";
 import { tr, language } from "./language.js";
-import { STATUS_ORDER, statusLabel, statusMark, statusOf } from "./infographics.js";
+import { agentDot, pips, projectActivity } from "./infographics.js";
 import { icon, iconButton, isRail, sectionTitle, sidebarWidth } from "./workspace-ui.js";
 import { historyEntries, openWorkspace } from "./project-history.js";
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
@@ -515,6 +515,7 @@ export default class Spaces {
     const on = w.active;
     const name = projectName(w);
     const origin = this.origins.get(w.id);
+    const activity = this.activity.get(w.id);
     const fromIndex = this.dragIndex;
     const color = this.colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
@@ -571,8 +572,9 @@ export default class Spaces {
               .when(on, el => el.font_medium()).child(name))
             .when(Boolean(origin), el => el.child(div().min_w(0).truncate().text_ellipsis_middle().text_size(11)
               .text_color(t.dim).child(origin))))
-          .when(!origin, el => el.child(g && this.width >= 220 ? this.gitTail(g, tree, name, t) : div().flex_1()))
-          .when(!on && this.activity.has(w.id), el => el.child(this.projectStatus(w, t))),
+          .when(!origin, el => el.child(g && this.width >= (activity ? 276 : 220) ? this.gitTail(g, tree, name, t) : div().flex_1()))
+          .when(Boolean(activity), el => el.child(this.projectStatus(w.id, activity, t)))
+          .when(!activity && w.status && w.status !== "idle", el => el.child(agentDot(t, w.status))),
       );
   }
 
@@ -580,20 +582,23 @@ export default class Spaces {
     return [this.origins.get(w.id) || sshProject(w)?.folder || w.folder || name, this.activity.get(w.id)?.hint].filter(Boolean).join("\n");
   }
 
-  projectStatus(w, t) {
-    const { state, count, hint } = this.activity.get(w.id);
-    return h_flex().id("crew-" + w.id).flex_none().gap(4).items_center().tooltip(hint)
-      .child(statusMark(t, state))
-      .when(count > 1, el => el.child(div().text_size(11).font_medium().text_color(t[state]).child(String(count))));
+  projectStatus(id, activity, t) {
+    const { counts, total, hint } = activity;
+    return h_flex().id("crew-" + id).flex_none().gap(7).items_center()
+      .tooltip(hint).accessibility_label(hint)
+      .child(pips(t, activity))
+      .when(this.width >= 208, el => el.child(div().font_family("Cascadia Mono").text_size(11)
+        .text_color(counts.working ? t.working : t.muted).child(counts.working + "/" + total)));
   }
 
-  compact({ w, i }, t) {
-    return railCell(h_flex()
+  compact({ w }, t) {
+    const activity = this.activity.get(w.id);
+    return railCell(v_flex()
       .id(`space-${w.id}`)
       .tooltip(this.projectHint(w, projectName(w))).cursor_pointer()
       .relative()
       .w(RAIL_CELL)
-      .h(30)
+      .h(32).gap(2)
       .rounded(6)
       .justify_center()
       .items_center()
@@ -601,8 +606,8 @@ export default class Spaces {
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .child(div().font_semibold().text_color(w.active ? t.foreground : t.muted).child(spaceAvatar(projectName(w))))
-      .when(this.activity.has(w.id), el => el.child(div().absolute().top(2).right(1).size(6).rounded(3)
-        .bg(t[this.activity.get(w.id).state]))));
+      .when(Boolean(activity), el => el.child(pips(t, activity, { rail: true })))
+      .when(!activity && w.status && w.status !== "idle", el => el.child(agentDot(t, w.status, 5))));
   }
 
   saved(t) {
@@ -655,21 +660,12 @@ export default class Spaces {
       this.origins.set(project.id, [ssh?.target || project.machine, ssh?.folder || project.folder].filter(Boolean).join(" · "));
     }
     this.dragIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
-    // Other projects surface only their most urgent state. The active project
-    // has its own detailed list below. Index reports once for all spaces.
-    const counts = new Map();
-    for (const agent of agents()) {
-      if (!counts.has(agent.space)) counts.set(agent.space, {});
-      const group = counts.get(agent.space), state = statusOf(agent.status);
-      group[state] = (group[state] ?? 0) + 1;
-    }
+    const reports = new Map(sp.map(project => [project.id, []]));
+    for (const agent of agents()) reports.get(agent.space)?.push(agent);
     this.activity = new Map();
     for (const project of sp) {
-      const byStatus = counts.get(project.id) ?? {};
-      const state = STATUS_ORDER.find(s => s !== "idle" && s !== "unknown" && (byStatus[s] || s === project.status));
-      if (!state) continue;
-      const count = byStatus[state] || 1;
-      this.activity.set(project.id, { state, count, hint: statusLabel(state) + " · " + count });
+      const activity = projectActivity(project, reports.get(project.id));
+      if (activity) this.activity.set(project.id, activity);
     }
     const list = this.grouped(t, collapsed, sp);
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.

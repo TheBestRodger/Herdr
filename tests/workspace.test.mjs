@@ -583,6 +583,105 @@ test("late machine searches cannot overwrite newer results or follow the user in
   panel.close();
 });
 
+for (const connection of ["local", "SSH"]) {
+  test("Changes totals count new text, ignore binary lines and avoid double-counting staged paths (" + connection + ")", async t => {
+    const root = project(t), cx = taskContext();
+    await git(root, "init", "-q");
+    const file = join(root, "both.txt");
+    writeFileSync(file, "first\nsecond\n");
+    await git(root, "add", ".");
+    await git(root, "commit", "-qm", "base");
+    writeFileSync(file, "first\nintermediate\n");
+    await git(root, "add", "both.txt");
+    writeFileSync(file, "first\nfinal\nextra\n");
+    writeFileSync(join(root, "-new's [1].txt"), "one\n\nlast");
+    writeFileSync(join(root, "zero.dat"), "");
+    writeFileSync(join(root, "image.dat"), Buffer.from([0, 1, 2, 10]));
+    if (connection === "SSH") {
+      host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target: "test-host", folder: root.replaceAll("\\", "/") }]);
+      host.execSsh = args => exec("git", ["-c", "alias.herdr-test-ssh=!" + args.at(-1), "herdr-test-ssh"], { cwd: root });
+      t.after(() => { delete host.execSsh; });
+    }
+    const before = await git(root, "status", "--porcelain=v1", "-z");
+    const panel = await changes(cx);
+    t.after(() => panel.close());
+    assert.equal(panel.worktree.count, 4);
+    assert.deepEqual(panel.worktree.staged.totals, { add: 1, del: 1 });
+    assert.deepEqual(panel.worktree.unstaged.totals, { add: 5, del: 1 });
+    assert.deepEqual(panel.worktree.totals, { add: 5, del: 1 });
+    assert.equal(panel.worktree.partial, false);
+    assert.equal(await git(root, "status", "--porcelain=v1", "-z"), before);
+    renderHandlers(panel, cx, "on_size_change").get("changes")({ width: 280, height: 600 }, cx);
+    let text = renderText(panel, cx);
+    assert.ok(text.includes("Всего") && text.includes("4 файла"));
+    assert.equal(text.filter(item => item === "+5").length, 2, "both the group and the overall total stay visible");
+    selectLanguage("en");
+    text = renderText(panel, cx);
+    assert.ok(text.includes("Total") && text.includes("4 files") && text.includes("−1"));
+    panel.selectRow(panel.headHash, cx);
+    await cx.drain();
+    const commit = renderText(panel, cx);
+    assert.ok(commit.includes("Total") && commit.includes("+2") && commit.includes("−0"));
+  });
+}
+
+test("line totals cover the complete Git output even when the file list is capped", async t => {
+  const root = project(t), cx = taskContext();
+  await git(root, "init", "-q");
+  const count = 1003;
+  const previous = host.execOnMachine;
+  t.after(() => { host.execOnMachine = previous; });
+  host.space.machine = "builder";
+  host.execOnMachine = (_on, program, args) => {
+    if (args.includes("--porcelain=v1")) {
+      return { code: 0, stdout: Array.from({ length: count }, (_, i) => "A  file" + i + "\0").join("") };
+    }
+    if (args.includes("--numstat")) {
+      return { code: 0, stdout: Array.from({ length: count }, (_, i) => "2\t0\tfile" + i + "\0").join("") };
+    }
+    return exec(program, args, { cwd: root });
+  };
+  const panel = await changes(cx);
+  t.after(() => panel.close());
+  assert.equal(panel.worktree.staged.files.length, 1000);
+  assert.equal(panel.worktree.count, count);
+  assert.deepEqual(panel.worktree.staged.totals, { add: 2006, del: 0 });
+  assert.deepEqual(panel.worktree.totals, { add: 2006, del: 0 });
+});
+
+test("a missing untracked count preserves Git controls and labels known lines as partial", async t => {
+  const root = project(t), cx = taskContext();
+  await git(root, "init", "-q");
+  writeFileSync(join(root, "staged.txt"), "a\nb\n");
+  await git(root, "add", ".");
+  writeFileSync(join(root, "new.txt"), "new\n");
+  const previous = host.execOnMachine;
+  t.after(() => { host.execOnMachine = previous; });
+  host.space.machine = "builder";
+  host.execOnMachine = (_on, program, args) => args.includes("grep")
+    ? { code: 128, stdout: "", stderr: "unavailable" } : exec(program, args, { cwd: root });
+  const panel = await changes(cx);
+  t.after(() => panel.close());
+  assert.equal(panel.worktree.partial, true);
+  assert.deepEqual(panel.worktree.totals, { add: 2, del: 0 });
+  assert.ok(renderText(panel, cx).includes("Учтено"));
+  assert.ok(renderButtons(panel, cx).has("index-unstaged-new.txt"));
+});
+
+test("before the first commit the net total counts the current file only once", async t => {
+  const root = project(t), cx = taskContext();
+  await git(root, "init", "-q");
+  writeFileSync(join(root, "new.txt"), "a\nb\nc\n");
+  await git(root, "add", ".");
+  writeFileSync(join(root, "new.txt"), "a\n");
+  writeFileSync(join(root, "ещё.txt"), "раз\nдва");
+  const panel = await changes(cx);
+  t.after(() => panel.close());
+  assert.deepEqual(panel.worktree.staged.totals, { add: 3, del: 0 });
+  assert.deepEqual(panel.worktree.unstaged.totals, { add: 2, del: 2 });
+  assert.deepEqual(panel.worktree.totals, { add: 3, del: 0 });
+});
+
 test("working diff navigation retains its group, exposes signs, and gives the graph its previous height on exit", async t => {
   const root = project(t), cx = taskContext();
   await git(root, "init", "-q");

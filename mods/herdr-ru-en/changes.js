@@ -144,15 +144,23 @@ async function readSyncState(git, branch, headHash) {
   return ahead ? "outgoing" : "synced";
 }
 
-function applyNumstat(result, { files }) {
-  const stats = new Map();
+// Collect the whole Git result before applying the UI limit to individual rows.
+// Binary files have no text line count and do not obscure the other changes.
+function applyNumstat(result, group) {
+  const stats = new Map(), totals = { add: 0, del: 0 };
   for (const entry of result.split("\0")) {
     const [a, d, ...parts] = entry.split("\t");
-    if (parts.length) stats.set(parts.join("\t"), { add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
+    if (!parts.length) continue;
+    const add = Number(a) || 0, del = Number(d) || 0;
+    totals.add += add;
+    totals.del += del;
+    if (group) stats.set(parts.join("\t"), { add, del, binary: a === "-" || d === "-" });
   }
-  for (const file of files) {
-    if (!file.fresh) Object.assign(file, stats.get(file.path));
+  if (group) {
+    group.totals = totals;
+    for (const file of group.files) if (!file.fresh) Object.assign(file, stats.get(file.path));
   }
+  return totals;
 }
 
 const SSH_BATCH_SEP = "\0\x1eHERDR-GIT-SEP\x1e\0";
@@ -173,8 +181,8 @@ const SSH_REPO_META_SCRIPT = [
 ].join("\n");
 
 async function readSshRepoMeta(target, root, worktree) {
-  const wantStaged = worktree.staged.files.some(file => !file.fresh) ? "1" : "0";
-  const wantUnstaged = worktree.unstaged.files.some(file => !file.fresh) ? "1" : "0";
+  const wantStaged = worktree.staged.count ? "1" : "0";
+  const wantUnstaged = worktree.unstaged.count ? "1" : "0";
   const res = await sshExec(target, ["sh", "-c", SSH_REPO_META_SCRIPT, "sh", wantStaged, wantUnstaged], { cwd: root });
   const parts = output(res).split(SSH_BATCH_SEP);
   if (parts.length !== 6) throw new Error("Invalid SSH repository response");
@@ -195,10 +203,11 @@ async function readSshRepoMeta(target, root, worktree) {
   return { branchRef, headHash, branches, upstream, remotes };
 }
 
-const emptyWorktree = () => ({ count: 0, limited: false, staged: { count: 0, files: [] }, unstaged: { count: 0, files: [] } });
+const emptyGroup = () => ({ count: 0, files: [], totals: { add: 0, del: 0 } });
+const emptyWorktree = () => ({ count: 0, limited: false, staged: emptyGroup(), unstaged: emptyGroup() });
 
 function parseWorktree(status) {
-  const worktree = emptyWorktree(), paths = new Set();
+  const worktree = emptyWorktree(), paths = new Set(), untracked = [];
   function add(group, path, status, fresh = false) {
     group.count++;
     if (group.files.length < FILE_LIMIT) group.files.push({ path, status: status === "?" ? "A" : status, fresh });
@@ -208,18 +217,75 @@ function parseWorktree(status) {
     const [index, work] = entry, path = entry.slice(3);
     paths.add(path);
     const fresh = index === "?";
+    if (fresh && !path.endsWith("/")) untracked.push(path);
     const conflict = index === "U" || work === "U" || index === work && (index === "A" || index === "D");
     if (!fresh && !conflict && index !== " ") add(worktree.staged, path, index);
     if (work !== " " || conflict) add(worktree.unstaged, path, conflict ? "U" : work, fresh);
   }
   worktree.count = paths.size;
   worktree.limited = worktree.staged.count > FILE_LIMIT || worktree.unstaged.count > FILE_LIMIT;
-  return worktree;
+  return { worktree, paths, untracked };
 }
 
-async function populateFileStats(git, { files }, staged) {
-  if (!files.some(file => !file.fresh)) return;
-  applyNumstat(output(await git(["diff", ...(staged ? ["--cached"] : []), "--numstat", "-z", "--no-renames"])), { files });
+async function populateFileStats(git, group, staged) {
+  if (!group.count) return;
+  applyNumstat(output(await git(["diff", ...(staged ? ["--cached"] : []), "--numstat", "-z", "--no-renames"])), group);
+}
+
+// git diff omits untracked files. Count lines at the source without reading
+// their contents into the app, following symlinks or changing the index.
+// -I skips binaries, ^ matches blank lines and the final unterminated line.
+async function countNewLines(git, paths, current) {
+  const counts = new Map();
+  let total = 0, partial = false;
+  for (const batch of pathBatches(paths)) {
+    if (!current()) break;
+    try {
+      const result = await git(["--literal-pathspecs", "grep", "--untracked", "-I", "--no-textconv",
+        "--no-color", "--full-name", "-z", "-c", "-e", "^", "--", ...batch]);
+      if (result.code !== 0 && result.code !== 1) { partial = true; continue; }
+      if (result.stderr?.trim()) partial = true;
+      for (const [, path, count] of result.stdout.matchAll(/([^\0]+)\0(\d+)\r?\n/g)) {
+        counts.set(path, Number(count));
+        total += Number(count);
+      }
+    } catch { partial = true; }
+  }
+  return { counts, total, partial };
+}
+
+async function populateTotals(git, { worktree, paths, untracked }, head, current) {
+  const { staged, unstaged } = worktree;
+  const overlap = staged.count + unstaged.count > worktree.count;
+  // Before the initial commit the entire surviving file is an addition.
+  const fromEmpty = overlap && !head;
+  const extra = await countNewLines(git, fromEmpty ? [...paths].filter(path => !path.endsWith("/")) : untracked, current);
+  if (!current()) return;
+  for (const file of unstaged.files) {
+    if (file.fresh && extra.counts.has(file.path)) {
+      file.add = extra.counts.get(file.path);
+      file.del = 0;
+    }
+  }
+  const fresh = fromEmpty ? untracked.reduce((n, path) => n + (extra.counts.get(path) ?? 0), 0) : extra.total;
+  unstaged.totals.add += fresh;
+  unstaged.partial = extra.partial;
+  worktree.partial = extra.partial;
+  if (fromEmpty) {
+    worktree.totals = { add: extra.total, del: 0 };
+  } else if (overlap) {
+    // A partially staged file may have the same lines edited twice. Compare
+    // the final state to HEAD once rather than adding both intermediate diffs.
+    try {
+      const all = applyNumstat(output(await git(["diff", "--numstat", "-z", "--no-renames", head, "--"])));
+      worktree.totals = { add: all.add + fresh, del: all.del };
+    } catch {
+      // A failed supplementary read must not disable staging or committing.
+      worktree.totals = null;
+    }
+  } else {
+    worktree.totals = { add: staged.totals.add + unstaged.totals.add, del: staged.totals.del + unstaged.totals.del };
+  }
 }
 
 const historyArgs = (args, skip = 0) => ["log", "--topo-order", "--decorate=full", `--skip=${skip}`, "-n", String(PAGE_SIZE), `--format=${LOG_FORMAT}`, ...args, "--"];
@@ -493,7 +559,8 @@ export default class Changes {
         if (status.code !== 0) throw new Error(status.stderr);
         if (request.urgent && request.after > started) context.catchUp = true;
 
-        const worktree = parseWorktree(status.stdout);
+        const parsed = parseWorktree(status.stdout);
+        const { worktree } = parsed;
         const sshTargetName = sshHost(on);
         let branchRef, headHash, branches, upstream, remotes;
         if (sshTargetName) {
@@ -511,6 +578,8 @@ export default class Changes {
           remotes = branchRef && !upstream ? await gitRemotes(git) : [];
           if (!this.current(context)) return;
         }
+        await populateTotals(git, parsed, headHash, () => this.current(context));
+        if (!this.current(context)) return;
         const hasHead = Boolean(headHash);
 
         const rootChanged = root !== this.root;
@@ -621,7 +690,8 @@ export default class Changes {
           if (!this.current(context)) return;
           if (r.code !== 0) throw new Error(r.stderr || r.stdout || "git diff-tree failed");
           const parsed = parseCommitFiles(r.stdout);
-          this.commitFilesCache.set(id, { files: parsed.slice(0, 1000), limited: parsed.length > 1000 });
+          this.commitFilesCache.set(id, { files: parsed.slice(0, FILE_LIMIT), limited: parsed.length > FILE_LIMIT,
+            count: parsed.length, totals: diffTotals({ count: parsed.length, files: parsed }) ?? { add: 0, del: 0 } });
         } catch (e) {
           if (this.current(context) && this.selected === id) this.note = { label: "Cannot load commit files", detail: String(e) };
         } finally {
@@ -1059,10 +1129,24 @@ export default class Changes {
       .when(path == null, el => el.child(div().text_size(11.5).font_medium().child(tr("All"))));
   }
 
-  stats(t, file) {
-    return h_flex().flex_none().gap(6).items_center().text_size(11.5).font_family("Cascadia Mono")
-      .when(file.add > 0, e => e.child(div().text_color(t.ansi2).child(`+${file.add}`)))
-      .when(file.del > 0, e => e.child(div().text_color(t.ansi1).child(`−${file.del}`)));
+  stats(t, file, showZeros = false) {
+    return h_flex().flex_none().gap(7).items_center().text_size(showZeros ? 12.5 : 11.5).font_family("Cascadia Mono")
+      .when(showZeros, el => el.font_semibold())
+      .when(showZeros || file.add > 0, e => e.child(div().text_color(file.add ? t.ansi2 : t.dim).child(`+${file.add}`)))
+      .when(showZeros || file.del > 0, e => e.child(div().text_color(file.del ? t.ansi1 : t.dim).child(`−${file.del}`)));
+  }
+
+  totalRow(t, group, count, working) {
+    const totals = group.totals ?? (working ? null : diffTotals({ count, files: group.files }));
+    const label = tr(group.partial ? "Partial total" : "Total");
+    const hint = tr(!totals ? "Line totals unavailable" : group.partial ? "Some file counts are unavailable." : working
+      ? "Line changes since HEAD, including new text files." : "Lines added and removed in this commit.");
+    return h_flex().id("changes-total").flex_none().h(31).px(13).gap(8).items_center()
+      .tooltip(hint).bg(t.surface).text_size(12).border_b(1).border_color(t.border)
+      .child(div().min_w(0).truncate().font_medium().child(label))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
+        .child(counted(count, "file", "files", "файл", "файла", "файлов")))
+      .child(totals ? this.stats(t, totals, true) : div().min_w(0).truncate().text_color(t.dim).child(hint));
   }
 
   renderFileRow(f, t, group, editable, scale) {
@@ -1102,13 +1186,15 @@ export default class Changes {
     return ["staged", "unstaged"].flatMap(group => {
       const { count, files } = this.worktree[group];
       if (!count) return [];
-      const totals = diffTotals(this.worktree[group]);
+      const totals = this.worktree[group].totals ?? diffTotals(this.worktree[group]);
       return [
         h_flex().h(32).flex_none().px(8).gap(7).items_center().text_color(t.muted).text_size(12)
           .child(div().font_semibold().min_w(0).truncate().child(tr(group === "staged" ? "Staged changes" : "Unstaged changes")))
           .child(div().text_color(t.dim).child(String(count)))
           .child(div().flex_1())
-          .when(Boolean(totals && !this.compact), e => e.child(this.stats(t, totals)))
+          .when(Boolean(totals), e => e.child(this.stats(t, totals)))
+          .when(Boolean(this.worktree[group].partial), e => e.child(div().text_color(t.dim)
+            .tooltip(tr("Some file counts are unavailable.")).child("*")))
           .child(this.indexButton(t, group, null, editable)),
         ...files.map(file => this.renderFileRow(file, t, group, editable, scale)),
       ];
@@ -1265,7 +1351,7 @@ export default class Changes {
     const activeCommit = this.activeCommit();
     const working = this.selected === UNCOMMITTED_ID;
     const commitFiles = this.commitFilesCache.get(this.selected);
-    const fileCount = working ? this.worktree.count : commitFiles?.files.length ?? 0;
+    const fileCount = working ? this.worktree.count : commitFiles?.count ?? commitFiles?.files.length ?? 0;
     const limited = working ? this.worktree.limited : commitFiles?.limited;
     const showDiff = Boolean(this.open);
     const diffId = showDiff ? "changes-diff-" + this.selected + "-" + this.open.group + "-" + this.open.path : null;
@@ -1289,7 +1375,7 @@ export default class Changes {
       .when(!bare, el => el.rounded(8).bg(t.background).border_1().border_color(t.border))
       .on_size_change((size, cx) => {
         const compact = size.width / settings().zoom < 320;
-        const short = size.height / settings().zoom < 465;
+        const short = size.height / settings().zoom < 496;
         if (this.compact !== compact || this.short !== short) {
           this.compact = compact;
           this.short = short;
@@ -1306,8 +1392,6 @@ export default class Changes {
       })
       .child(panelHeader(t, bare)
         .child(div().font_semibold().flex_none().child(tr("Changes")))
-        .when(working && fileCount > 0 && !this.compact, el => el.child(
-          div().ml(2).text_size(11.5).text_color(t.dim).child(String(fileCount))))
         .child(div().flex_1())
         .when(Boolean(this.root), el => el.child(
           this.branchTrigger(t, "switch", switching ? tr("Switching branches…") : branch,
@@ -1316,6 +1400,8 @@ export default class Changes {
         .child(iconButton(t, "changes-refresh", tr("Refresh"), "↻", (_e, cx) => this.refresh(cx, true)))
         .when(!bare, el => el.child(closePanel(t))))
       .when(this.prompt?.action === "switch", el => el.child(this.renderBranchPicker(t, "switch", available)))
+      .when(Boolean(this.root && fileCount > 0), el => el.child(
+        this.totalRow(t, working ? this.worktree : commitFiles, fileCount, working)))
       .when(Boolean(this.root && showComposer), el => el.child(this.renderControls(t, available)))
       .when(this.error === "Not a git repository", el => el.child(
         v_flex().p(16).gap(8).text_color(t.muted).child(icon("git-branch", 20))
@@ -1336,9 +1422,7 @@ export default class Changes {
                 (_e, cx) => this.selectRow(UNCOMMITTED_ID, cx)))
               .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium()
                 .tooltip(activeCommit ? activeCommit.shortHash + " · " + activeCommit.subject : tr("Changed files"))
-                .child(activeCommit?.subject || activeCommit?.shortHash || tr("Changed files")))
-              .when(fileCount > 0, bar => bar.child(div().text_size(11).text_color(t.muted).flex_none()
-                .child(counted(fileCount, "file", "files", "файл", "файла", "файлов"))))))
+                .child(activeCommit?.subject || activeCommit?.shortHash || tr("Changed files")))))
             .child(div().flex_1().min_h(0).relative()
               .when(working || !fileCount, e => e
                 .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(5)
