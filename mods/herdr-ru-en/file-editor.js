@@ -1,9 +1,10 @@
-import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, Editor, EditorState } from "gpui-base";
-import { settings, theme, window } from "herdr";
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { layout, settings, theme, window } from "herdr";
 import { tr } from "./language.js";
+import { fileHeading, findBlock, icon } from "./workspace-ui.js";
 import { FindInFile } from "./file-search.js";
-import { sourceOptions } from "./source-view.js";
+import { sourceEditor, sourceState, syncSyntax } from "./source-view.js";
 import { loadDocument, recoverDocument, saveDocument } from "./file-document.js";
 import { attachEditor, bindEditor, checkOwner, detachEditor, finishClose, markDocumentSaved, markEdited, ownsDocument, requestClose } from "./editor-tabs.js";
 
@@ -70,20 +71,20 @@ export default class FileEditor {
 
   install(document, text, range) {
     const indent = /^[ \t]+(?=\S)/m.exec(text)?.[0];
-    const code = EditorState.new({ ...sourceOptions(this.place.path, theme()), value: text,
-      line_numbers: true, folding: true, readonly: document.readOnly, soft_wrap: this.wrap,
-      tab_size: indent?.length === 4 ? 4 : 2, hard_tabs: indent?.startsWith("\t") ?? false });
+    const code = sourceState(this.place.path, {
+      value: text, line_numbers: true, folding: true, readonly: document.readOnly, soft_wrap: this.wrap,
+      tab_size: indent?.length === 4 ? 4 : 2, hard_tabs: indent?.startsWith("\t") ?? false,
+    }, (state, cx) => {
+      if (this.closed || state !== this.code) return;
+      this.closeFind();
+      this.restored = this.copied = false;
+      markEdited(this.entry, state.value() !== this.document.text);
+      cx.notify();
+    });
     this.closeFind();
     this.code?.release();
     this.document = document;
     this.code = code;
-    code.on("change", (_e, cx) => {
-      if (this.closed || code !== this.code) return;
-      this.closeFind();
-      this.restored = this.copied = false;
-      markEdited(this.entry, code.value() !== this.document.text);
-      cx.notify();
-    });
     this.select(range);
     markEdited(this.entry, text !== document.text);
   }
@@ -184,33 +185,25 @@ export default class FileEditor {
   }
 
   toolbar(t) {
-    const { path, on, cwd } = this.place;
     const busy = this.loading || this.entry.saving;
     const shortcut = window()?.platform === "macos" ? "⌘" : "Ctrl+";
     const saveLabel = tr("Save") + " (" + shortcut + "S)";
-    const parts = path.split("/"), name = parts.pop();
     const enabled = this.entry.dirty && !busy;
-    return h_flex().h(42).flex_none().px(10).gap(4).items_center().border_b(1).border_color(t.border)
-      .when(!this.compact, el => el.child(svg("mods/workspace-chrome/file-text.svg").size(15).flex_none().text_color(t.accent)))
-      .child(h_flex().id("editor-path").flex_1().min_w(0).gap(5).items_center().overflow_hidden()
-        .tooltip((on ? on + " · " : "") + cwd + "/" + path)
-        .when(!this.compact && parts.length > 0, el => el.child(div().min_w(0).truncate().text_color(t.dim).child(parts.join("/") + "/")))
-        .child(div().min_w(0).font_semibold().truncate().child(name)))
-      .when(Boolean(this.code), el => el
-        .child(control(t, "find", tr("Find in file") + " (" + shortcut + "F)", svg("mods/workspace-chrome/search.svg").size(15),
-          cx => this.openFind(cx), Boolean(this.find)))
-        .child(control(t, "wrap", tr("Word wrap"), "↩", cx => {
-          this.wrap = !this.wrap;
-          this.code.set_soft_wrap(this.wrap);
-          this.code.focus();
-          cx.notify();
-        }, this.wrap))
-        .child(control(t, "reload", tr("Reload from disk"), "↻", busy || this.entry.close ? null : cx => this.reload(cx)))
-        .when(!this.document?.readOnly, el => el
-          .child(div().w(1).h(15).flex_none().bg(t.border))
-          .child(control(t, "save", saveLabel, this.compact ? "✓" : tr(this.entry.saving ? "Saving…" : "Save"),
-            enabled ? cx => this.save(cx) : null, enabled)
-            .when(!this.compact && !this.entry.saving && enabled, button => button.child(div().text_size(10).child(shortcut + "S"))))));
+    return h_flex().flex_none().gap(3).items_center()
+      .child(control(t, "find", tr("Find in file") + " (" + shortcut + "F)", icon("search"),
+        cx => this.openFind(cx), Boolean(this.find)))
+      .child(control(t, "wrap", tr("Word wrap"), "↩", cx => {
+        this.wrap = !this.wrap;
+        this.code.set_soft_wrap(this.wrap);
+        this.code.focus();
+        cx.notify();
+      }, this.wrap))
+      .child(control(t, "reload", tr("Reload from disk"), "↻", busy || this.entry.close ? null : cx => this.reload(cx)))
+      .when(!this.document?.readOnly, el => el
+        .child(div().w(1).h(15).flex_none().bg(t.border))
+        .child(control(t, "save", saveLabel, this.compact ? "✓" : tr(this.entry.saving ? "Saving…" : "Save"),
+          enabled ? cx => this.save(cx) : null, enabled)
+          .when(!this.compact && !this.entry.saving && enabled, button => button.child(div().text_size(10).child(shortcut + "S")))));
   }
 
   confirmation(t) {
@@ -232,18 +225,26 @@ export default class FileEditor {
     const mode = this.entry.saving ? "Saving…" : readOnly ? "Remote files are read-only"
       : this.restored ? "Draft restored" : this.entry.dirty ? "Unsaved changes" : "Saved";
     const color = this.entry.dirty ? t.blocked : readOnly ? t.muted : t.done;
-    return h_flex().h(28).px(12).gap(10).flex_none().items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.dim)
+    const ending = eol === "\r\n" ? "CRLF" : eol === "\r" ? "CR" : "LF";
+    const format = [this.place.path.match(/\.([^./]+)$/)?.[1].toUpperCase() ?? "TXT", bom ? "UTF-8 BOM" : "UTF-8", ending].join("  ");
+    return h_flex().h(36).pl(12).pr(6).gap(8).flex_none().items_center()
+      .border_t(1).border_color(t.border).text_size(11.5).text_color(t.dim)
       .child(div().size(6).flex_none().rounded(3).bg(color))
-      .child(div().id("editor-status").flex_1().min_w(0).truncate().text_color(color).tooltip(tr(mode))
+      .child(div().id("editor-status").min_w(0).truncate().text_color(color).tooltip(tr(mode) + " · " + format)
         .child(tr(readOnly && this.compact ? "Read-only" : mode)))
-      .when(!this.compact, el => el.child(div().max_w(90).truncate().child(this.place.path.match(/\.([^./]+)$/)?.[1].toUpperCase() ?? "TXT")))
-      .child(bom ? "UTF-8 BOM" : "UTF-8")
-      .child(eol === "\r\n" ? "CRLF" : eol === "\r" ? "CR" : "LF");
+      .when(!this.compact, el => el.child(div().min_w(0).truncate().text_color(t.dim).child(format)))
+      .child(div().flex_1()).child(this.toolbar(t));
   }
 
   render(cx) {
     const t = theme(), font = settings();
+    syncSyntax(this, cx, t);
     const entry = this.entry;
+    // The usual layout already has the path in the pane header. Keep it
+    // inside the editor in other layouts or when the header is hover-only.
+    const header = findBlock(layout(), "main")?.content?.pane?.header;
+    const framed = header?.content?.mod === "herdr-ru-en" &&
+      header.content.props?.part === "pane" && header.reveal !== "hover";
     // Herdr redraws when it publishes a new project/tab snapshot. Reconnect then,
     // without polling or replacing the current text and selection.
     if ((!entry.tab || this.waitingForOwner) && !this.binding) {
@@ -269,7 +270,7 @@ export default class FileEditor {
     return v_flex().id("file-editor").size_full().min_w(0).min_h(0).overflow_hidden()
       .bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus)
       .on_size_change((size, cx) => {
-        const compact = size.width / font.zoom < 400;
+        const compact = size.width / font.zoom < 448;
         if (this.compact !== compact) { this.compact = compact; cx.notify(); }
       })
       .key_context(this.find ? "HerdrSourceEditor HerdrSourceFind" : "HerdrSourceEditor")
@@ -288,7 +289,8 @@ export default class FileEditor {
         else return;
         cx.stop_propagation();
       })
-      .child(this.toolbar(t))
+      .when(!framed, el => el.child(h_flex().h(34).flex_none().px(10).items_center().border_b(1).border_color(t.border)
+        .child(fileHeading(t, this.place))))
       .when(Boolean(this.error), el => el.child(v_flex().px(10).py(7).gap(4).flex_none()
         .child(div().text_color(t.blocked).whitespace_normal()
           .child(this.conflict ? tr("File changed on disk") + ". " + tr("Your edits are still in this tab.") : this.error))
@@ -304,7 +306,7 @@ export default class FileEditor {
       .when(this.loading, el => el.child(div().px(12).py(6).text_color(t.dim).child(tr("Loading file…"))))
       .when(Boolean(this.find), el => el.child(this.find.render(t)))
       .when(Boolean(this.code), el => el
-        .child(Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0))
+        .child(sourceEditor(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0))
         .child(this.status(t)));
   }
 }

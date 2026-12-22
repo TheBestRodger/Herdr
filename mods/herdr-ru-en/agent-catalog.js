@@ -20,8 +20,13 @@ export function agentLaunchCatalog(discovered, { machine, failed = false } = {})
       if (!installed.has(agent.id)) installed.set(agent.id, agent);
     }
   }
+  // Keep the four local digit shortcuts stable while discovery is running.
+  const launchable = machine ? [...installed.values()] : [
+    ...agentPresets.map(agent => installed.get(agent.id)),
+    ...[...installed].filter(([id]) => !agentPresets.some(agent => agent.id === id)).map(([, agent]) => agent),
+  ];
   return {
-    launchable: [...installed.values()],
-    unavailable: failed ? [] : [...missing].filter(([id]) => !installed.has(id)).slice(0, 2).map(([, agent]) => agent),
+    launchable,
+    unavailable: failed ? [] : [...missing].filter(([id]) => !installed.has(id)).map(([, agent]) => agent),
   };
 }

@@ -1,29 +1,24 @@
-import { appHome, checking, exec, knownAgents, nextCommand, notify, openOverlay, readTextFile, window } from "herdr";
+import { appHome, exec, knownAgents, notify, openOverlay, readTextFile, window } from "herdr";
 import { checkLaunchProject, contextProject, contextPrompt, contextSelection, newContextRun, recordContext, resolveContext } from "./context-files.js";
-import { openFileSearch } from "./file-search.js";
-import { openHistory } from "./project-history.js";
 import { language, tr } from "./language.js";
-import { chooseServer } from "./servers.js";
 import {
-  agentPresets, chooseProject, inProject, openAgentTab,
+  agentPresets, inProject, openAgentTab,
   requireSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
-import { openOrchestration } from "./orchestration.js";
 import { agentLaunchId } from "./agent-catalog.js";
-import { openCopyView } from "./terminal-copy.js";
 import {
   CONFIGURABLE_AGENTS,
   buildAgentArgs,
   getAgentOptions,
-} from "./agent-options.js";
+} from "./agent-settings.js";
 
 export function openOptions(agentId, source = {}) {
   openOverlay({
     mod: "herdr-ru-en",
     kind: "popup",
-    width: 400,
-    height: 500,
+    width: 440,
+    height: 530,
     props: { ...source, part: "agentOptions", agent: agentId },
   });
 }
@@ -130,19 +125,4 @@ export function startAgent(agentOrId, replaceKey, cx, dismiss) {
       notify({ title: agent.name, body: String(error) });
     }
   }, dismiss);
-}
-
-export function watchWorkspaceCommands(cx) {
-  if (!cx?.spawn || checking()) return;
-  cx.spawn(async task => {
-    for (;;) {
-      const command = await nextCommand();
-      if (command === "open-project") chooseProject(task);
-      if (command === "history") openHistory();
-      if (command === "search-files") openFileSearch();
-      if (command === "choose-server") chooseServer();
-      if (command === "orchestration") openOrchestration(task);
-      if (command === "copy-view") openCopyView();
-    }
-  });
 }

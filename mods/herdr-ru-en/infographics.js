@@ -1,17 +1,33 @@
 // Small native charts shared by the sidebar, the status row and the Changes panel.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { tr } from "./language.js";
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
-// Lower is more urgent: blocked first, as everywhere else in the layout.
-export const STATUS_ORDER = ["blocked", "working", "done", "idle"];
+// Match the order of the priority list. A client that hasn't reported yet
+// must never look idle (ready to accept a message).
+export const STATUS_ORDER = ["blocked", "done", "working", "idle", "unknown"];
+const names = { blocked: "Needs input", done: "Done", working: "Working", idle: "Idle", unknown: "No status" };
+const shortNames = { blocked: "Waiting", done: "Ready", working: "Working", idle: "Inactive", unknown: "No status" };
 
-// Counts per status; anything unknown or unreported counts as idle.
-export function tally(statuses) {
-  const counts = { blocked: 0, working: 0, done: 0, idle: 0 };
-  for (const status of statuses) counts[Object.hasOwn(counts, status) ? status : "idle"]++;
-  return counts;
+export function statusOf(value) {
+  if (value === "error") return "blocked";
+  return STATUS_ORDER.includes(value) ? value : "unknown";
+}
+
+export function statusLabel(value, short = false) {
+  return tr((short ? shortNames : names)[statusOf(value)]);
+}
+
+export function statusMark(t, value) {
+  const status = statusOf(value);
+  if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(13).flex_none().text_color(t.working).spin(1000);
+  if (status === "done") return svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.done);
+  if (status === "idle") return div().size(8).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle);
+  if (status === "unknown") return div().w(14).text_center().text_color(t.dim).child("–");
+  return h_flex().flex_none().size(15).items_center().justify_center().rounded(4)
+    .bg(t.blocked + "26").text_color(t.blocked).text_size(11).font_bold().child("!");
 }
 
 // Remaining share of a quota: plenty, low or nearly gone.
@@ -27,55 +43,57 @@ export function windowLeft(row, now = Date.now()) {
   return Number.isFinite(ahead) ? clamp(ahead * 100, 0, 100) : null;
 }
 
-// A fixed-width bar filled to `value` percent. `marker` (percent) draws a tick
-// over it, e.g. how much of the quota window is still ahead.
-export function meter(t, { value, width = 44, height = 4, color, marker = null, track = null }) {
-  const fill = Math.round(width * clamp(Number(value) || 0, 0, 100) / 100);
-  return div().relative().flex_none().w(width).h(height).rounded(height / 2).bg(track ?? t.border)
-    .child(div().absolute().left(0).top(0).h(height).w(fill).rounded(height / 2).bg(color ?? t.accent).transition("width", 300))
+// Both the fill and the optional time marker use the same linear 0–100 scale.
+export function meter(t, { value, width = "100%", height = 5, color, marker = null }) {
+  const fill = clamp(value, 0, 100);
+  return div().relative().flex_none().w(width).h(height).rounded(height / 2).bg(t.border)
+    .when(fill > 0, el => el.child(div().absolute().left(0).top(0).h(height).w(fill + "%")
+      .rounded(height / 2).bg(color ?? t.accent)))
     .when(Number.isFinite(marker), el => el.child(div().absolute()
-      .left(clamp(Math.round(width * marker / 100) - 1, 0, width - 2)).top(-2).w(2).h(height + 4).rounded(1).bg(t.foreground)));
+      .left(clamp(marker, 0, 100) + "%").ml(-1).top(-2).w(2).h(height + 4).rounded(1).bg(t.foreground)));
 }
 
 // One bar split by status, in proportion to how many agents are in each.
-export function statusBar(t, counts, { height = 6 } = {}) {
-  const parts = STATUS_ORDER.filter(status => counts[status] > 0);
-  if (!parts.length) return div().w_full().h(height).flex_none().rounded(height / 2).bg(t.border);
-  return h_flex().w_full().h(height).flex_none().gap(2).rounded(height / 2).overflow_hidden()
-    .children(parts.map(status => div().h_full().flex_basis(0).flex_grow(counts[status]).min_w(4)
-      .bg(status === "idle" ? t.input : t[status])));
+export function statusBar(t, groups, total) {
+  return h_flex().w_full().h(5).flex_none().gap(2).rounded(3).overflow_hidden()
+    .children(groups.map(({ state, count }) => {
+      const label = [statusLabel(state), count + "/" + total, Math.round(100 * count / total) + "%"].join(" · ");
+      return div().id("status-share-" + state).h_full().flex_basis(0).flex_grow(count).min_w(1)
+        .tooltip(label).accessibility_label(label).bg(state === "unknown" ? t.input : t[state]);
+    }));
 }
 
-// GitHub-style blocks: how big a change is, and how much of it was added.
-export function diffBlocks(add, del) {
-  const total = Math.max(0, add) + Math.max(0, del);
-  if (!total) return { add: 0, del: 0, empty: 5 };
-  const filled = clamp(Math.ceil(Math.log2(total + 1) / 2), 1, 5);
-  const added = Math.round(filled * Math.max(0, add) / total);
-  return { add: added, del: filled - added, empty: 5 - filled };
+// Git counts are per index/worktree group. Do not label partial statistics
+// (untracked files, binary entries, truncated lists) as totals for that group.
+export function diffTotals({ count, files }) {
+  if (!count || files.length !== count) return null;
+  let add = 0, del = 0;
+  for (const file of files) {
+    if (file.binary || !Number.isFinite(file.add) || !Number.isFinite(file.del)) return null;
+    add += file.add;
+    del += file.del;
+  }
+  return { add, del };
 }
 
-export function diffstat(t, add, del) {
-  const blocks = diffBlocks(add, del);
-  const cell = color => div().size(6).flex_none().rounded(1.5).bg(color);
-  return h_flex().flex_none().gap(1.5).items_center()
-    .children([
-      ...Array.from({ length: blocks.add }, () => cell(t.ansi2)),
-      ...Array.from({ length: blocks.del }, () => cell(t.ansi1)),
-      ...Array.from({ length: blocks.empty }, () => cell(t.border)),
-    ]);
+export function diffScale(files) {
+  return files.reduce((max, file) => Math.max(max, (file.add || 0) + (file.del || 0)), 1);
 }
 
-// One dot per agent, most urgent first; working ones breathe, idle ones are rings.
-export function pips(t, statuses, max = 5) {
-  const sorted = [...statuses].sort((a, b) => STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b));
-  const shown = sorted.slice(0, max), more = sorted.length - shown.length;
-  return h_flex().flex_none().gap(3).items_center()
-    .children(shown.map(status => {
-      const dot = div().size(6).flex_none().rounded(3);
-      if (status === "working") return dot.bg(t.working).loop("opacity", { from: 0.35, to: 1, period: 1400 });
-      if (status === "blocked" || status === "done") return dot.bg(t[status]);
-      return dot.border(1).border_color(t.idle ?? t.dim);
-    }))
-    .when(more > 0, el => el.child(div().text_size(10).text_color(t.dim).child(`+${more}`)));
+// All visible files share a scale. Keep a minimum two pixels of each nonzero
+// sign so that even a small deletion in a large addition remains visible.
+export function diffWidths(add, del, max, width = 46) {
+  const minimum = n => n > 0 ? 2 : 0;
+  const total = add + del;
+  if (!total) return { add: 0, del: 0 };
+  const extent = clamp(Math.round(width * total / Math.max(max, total)), minimum(add) + minimum(del), width);
+  const added = clamp(Math.round(extent * add / total), minimum(add), extent - minimum(del));
+  return { add: added, del: extent - added };
+}
+
+export function diffstat(t, file, scale) {
+  const widths = diffWidths(file.add || 0, file.del || 0, scale);
+  return h_flex().flex_none().w(46).h(6).rounded(2).bg(t.border).overflow_hidden()
+    .when(widths.add > 0, el => el.child(div().h_full().w(widths.add).bg(t.ansi2)))
+    .when(widths.del > 0, el => el.child(div().h_full().w(widths.del).bg(t.ansi1)));
 }

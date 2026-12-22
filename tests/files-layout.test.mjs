@@ -13,10 +13,16 @@ test("Files shares a visible horizontal resize boundary with the active tab", ()
   assert.equal(body.divider.hover, "accent");
   assert.equal(body.divider.active, "accent");
 
-  const [main, panel] = body.children;
+  const [stage, panel] = body.children;
+  assert.equal(stage.type, "stack");
+  const main = stage.children.find(node => node.id === stage.active);
+  assert.equal(main.id, "main");
+  assert.equal(stage.children.find(node => node.id === "welcome").content.props.part, "welcome");
   assert.equal(main.content.tab, "active");
-  assert.ok(main.min >= 240, "keep the active tab usable when expanding Files");
-  assert.ok(panel.min < panel.size.px && panel.size.px < panel.max);
+  assert.ok(stage.min >= 240, "keep the active tab usable when expanding Files");
+  assert.ok(panel.min >= 280 && panel.min < panel.max);
+  assert.ok(panel.size.weight > 0 && stage.size.weight > panel.size.weight,
+    "both panes share the available width instead of clipping the right edge");
   const stack = panel.children.find(node => node.id === "panel-body");
   assert.equal(stack.type, "stack");
   assert.equal(stack.children.find(node => node.id === "files").content.props.part, "files");

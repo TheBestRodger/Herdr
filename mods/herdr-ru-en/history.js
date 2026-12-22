@@ -1,9 +1,10 @@
 import { div, svg } from "gpui-kit";
-import { Button, Input, InputState, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, props, readTextFile, theme, window } from "herdr";
-import { buildAgentArgs, getAgentOptions } from "./agent-options.js";
+import { Button, InputState, h_flex, v_flex } from "gpui-base";
+import { appHome, checking, closeOverlay, exec, props, readTextFile, run, theme, window } from "herdr";
+import { buildAgentArgs, getAgentOptions } from "./agent-settings.js";
 import { localDeepSeekArgs } from "./launchers.js";
 import { tr } from "./language.js";
+import { icon, iconButton, searchField } from "./workspace-ui.js";
 import { findWorkspace, historyEntries, openWorkspace } from "./project-history.js";
 import { activeSpace, agentPresets, folderName, openProjectTab, sshAgentAccessGranted, sshProject } from "./projects.js";
 
@@ -53,8 +54,8 @@ async function recentFolders() {
 export default class History {
   init(options, cx) {
     this.overlay = options.overlay;
-    this.mode = activeSpace() ? "current" : "all";
-    this.search = InputState.new({ placeholder: tr("Search by chat, agent, folder or ID") });
+    this.mode = activeSpace() ? "current" : "projects";
+    this.search = InputState.new({});
     this.search.on("change", (_event, task) => { this.limit = page; task.notify(); });
     this.search.focus();
     this.limit = page;
@@ -118,7 +119,7 @@ export default class History {
         .size(15).flex_none().text_color(item.open ? t.accent : t.muted)))
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(div().truncate().child(name))
-        .child(div().truncate().text_size(11.5).text_color(t.muted)
+        .child(div().truncate().text_ellipsis_middle().text_size(11.5).text_color(t.muted)
           .child(chat && item.title && this.mode === "current" ? item.id : path)))
       .when(chat, el => el.child(div().flex_none().text_size(11).text_color(t.muted).child(dateLabel(item.updated))))
       .child(div().flex_none().text_size(11.5).font_medium().text_color(t.accent).child(action));
@@ -148,26 +149,39 @@ export default class History {
     const empty = current && active?.machine ? tr("On a Herdr machine, resume chats in its terminal.")
       : query ? tr("No matches") : folders ? tr("No saved workspaces.") : tr("No saved chats here.");
     return v_flex().size_full().p(12).gap(8).bg(t.popover).text_color(t.foreground).text_size(13)
-      .child(h_flex().h(30).flex_none().items_center().gap(6).px(4)
-        .child(svg("mods/workspace-chrome/clock.svg").size(16).text_color(t.accent))
-        .child(div().font_semibold().child(tr("History")))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted)
-          .child(current && active ? location(active) : "Herdr RU/EN"))
-        .child(button("refresh", "Refresh", cx => this.load(cx)))
-        .child(button("close", "Close", () => closeOverlay(this.overlay ?? props()?.overlay))))
+      .child(h_flex().h(32).flex_none().items_center().gap(8).px(4)
+        .child(icon("clock", 16).text_color(t.accent))
+        .child(div().text_size(15).font_semibold().child(tr("History")))
+        .child(div().flex_1().min_w(0).truncate().text_ellipsis_middle().text_size(12).text_color(t.muted)
+          .child(current && active ? location(active) : tr(folders ? "Saved on this computer" : "Local chat history")))
+        .child(iconButton(t, "history-refresh", tr("Refresh"), this.loading ? icon("spinner").spin(1000) : "↻", (_e, cx) => this.load(cx)))
+        .child(iconButton(t, "history-close", tr("Close"), icon("x"), () => closeOverlay(this.overlay ?? props()?.overlay))))
       .child(h_flex().flex_none().gap(4).items_center()
-        .child(mode("current", "This project")).child(mode("all", "All chats")).child(mode("projects", "Workspaces"))
-        .child(div().flex_1())).child(Input.new(this.search).w_full().h(31).px(9).rounded(6)
-        .border_1().border_color(t.input).bg(t.surface))
+        .when(Boolean(active), el => el.child(mode("current", "This project")))
+        .child(mode("all", "All chats")).child(mode("projects", "Workspaces")))
+      .child(searchField(t, this.search, tr(folders ? "Search projects" : "Search by chat, agent, folder or ID"),
+        "history-clear", () => { this.limit = page; }))
       .when(Boolean(this.error), el => el.child(div().px(8).flex_none().text_color(t.blocked).child(this.error)))
       .child(v_flex().id("history-list-" + this.mode).flex_1().min_h(0).overflow_y_scrollbar()
-        .when(!rows.length, el => el.child(div().p(10).text_color(t.muted).child(this.loading ? tr("Loading…") : empty)))
+        .when(!rows.length, el => el.child(v_flex().min_h(170).items_center().justify_center().gap(10).px(16)
+          .child(icon(this.loading ? "spinner" : query ? "search" : folders ? "folder" : "clock", 24)
+            .text_color(t.dim).when(this.loading, glyph => glyph.spin(1000)))
+          .child(div().text_color(t.muted).child(this.loading ? tr("Loading…") : empty))
+          .when(!this.loading && !query, box => box.child(folders
+            ? button("open-folder", "Open folder", () => {
+                closeOverlay(this.overlay ?? props()?.overlay);
+                run("herdr-ru-en.open-project");
+              }, true)
+            : button("browse", current ? "All chats" : "Workspaces", () => {
+                this.mode = current ? "all" : "projects";
+                this.limit = page;
+                this.search.focus();
+              }, true)))))
         .children(rows.slice(0, this.limit).map((item, index) => this.row(item, index, t)))
         .when(rows.length > this.limit, el => el.child(button("more", "Show more", () => { this.limit += page; }))))
-      .child(h_flex().px(6).gap(10).flex_none().text_size(11.5).text_color(t.muted)
-        .child(div().flex_1().min_w(0).truncate().child(folders ? tr("Reopening a closed workspace opens its folder.")
-          : this.error || !rows.length ? tr("Terminal · codex resume · claude --resume · AGY → /resume")
-          : tr("A saved chat opens in a new tab. No task is sent.")))
-        .child(div().child(this.loading ? tr("Loading…") : String(rows.length))));
+      .when(rows.length > 0, el => el.child(h_flex().px(6).gap(10).flex_none().text_size(11.5).text_color(t.muted)
+        .child(div().flex_1().min_w(0).truncate().child(tr(folders ? "Reopening a closed workspace opens its folder."
+          : "A saved chat opens in a new tab. No task is sent.")))
+        .child(div().child(this.loading ? tr("Loading…") : String(rows.length)))));
   }
 }

@@ -4,6 +4,7 @@ import { checking, closeOverlay, home, machines, openOverlay, props, readTextFil
 import { setSearchFolder } from "./context-files.js";
 import { currentFolderInstructions } from "./context-search.js";
 import { tr } from "./language.js";
+import { icon, iconButton, searchField } from "./workspace-ui.js";
 import { openServerFolder } from "./projects.js";
 import { projectExec, sshLocation, sshShell, sshTarget } from "./ssh.js";
 import { listDirectories } from "./directory-list.js";
@@ -155,7 +156,7 @@ export default class Servers {
       return;
     }
     this.hosts = [];
-    this.search = InputState.new({ placeholder: tr("Server") + " / user@host" });
+    this.search = InputState.new({});
     this.search.on("change", (_event, task) => task.notify());
     this.search.on("submit", (_event, task) => this.chooseTyped(task));
     this.search.focus();
@@ -242,15 +243,19 @@ export default class Servers {
     const matches = text => text.toLowerCase().includes(query);
     const hosts = this.hosts.filter(([name, host]) => matches(name + " " + host));
     const native = machines().filter(m => m.name && !m.temporary && matches(m.name));
-    const row = (id, name, hint, action) => h_flex().id(id).h(35).flex_none()
+    const row = (id, name, hint, action) => h_flex().id(id).h(37).flex_none().tooltip(name + " · " + hint)
       .px(8).gap(8).items_center().rounded(6).text_color(action ? t.foreground : t.dim)
       .when(Boolean(action), el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => action(cx)))
       .child(svg("mods/workspace-chrome/server.svg").size(14).flex_none())
       .child(div().flex_1().min_w(0).truncate().child(name))
-      .child(div().text_size(11).text_color(t.muted).child(hint));
+      .child(div().max_w(230).truncate().text_size(11.5).text_color(t.muted).child(hint))
+      .when(Boolean(action), el => el.child(icon("chevron-right", 13).text_color(t.dim)));
     return v_flex().size_full().gap(6)
-      .child(div().px(8).font_semibold().child(tr("Choose server")))
-      .child(Input.new(this.search).w_full().h(30).px(8).rounded(5).border_1().border_color(t.input).bg(t.surface))
+      .child(h_flex().h(33).px(4).gap(8).flex_none().items_center()
+        .child(icon("server", 16).text_color(t.accent))
+        .child(div().flex_1().text_size(15).font_semibold().child(tr("Choose server")))
+        .child(iconButton(t, "server-close", tr("Close"), icon("x"), () => closeOverlay(this.overlay ?? props()?.overlay))))
+      .child(searchField(t, this.search, tr("Search servers"), "server-clear"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .when(hosts.length > 0, el => el.child(div().px(8).pt(6).text_size(11).text_color(t.dim).child(tr("SSH connections")))
           .children(hosts.map(([name, host]) => row("ssh-" + name, name, host && host !== name ? host : "SSH", cx => this.choose({ target: name }, cx)))))
@@ -261,17 +266,22 @@ export default class Servers {
             m.layout === "loading" ? tr("Connecting…") : tr("offline"),
             m.layout === "ready" ? cx => this.choose({ machine: m.name }, cx) : null))))
         .when(!hosts.length && !native.length && !sshTarget(text), el => el.child(
-          div().p(8).text_color(t.dim).child(tr("Enter a server name or SSH address.")))));
+          v_flex().min_h(160).px(12).gap(8).items_center().justify_center()
+            .child(icon("server", 24).text_color(t.dim))
+            .child(div().text_color(t.muted).child(tr(text ? "Enter a server name or SSH address." : "No saved servers")))
+            .when(!text, box => box.child(div().text_size(12).text_color(t.dim).child(tr("Type user@host above to connect via SSH.")))))));
   }
 
   folderList(t) {
     const path = this.list?.path;
     const parent = path && path !== "/" ? path.slice(0, path.lastIndexOf("/")) || "/" : null;
     const server = this.server.machine ?? this.server.target;
+    const canOpen = Boolean(path) && !this.loading && !this.error && !(this.context && path === "/");
     return v_flex().size_full().gap(7)
       .child(h_flex().gap(8).items_center()
         .child(button("back-to-servers", tr(this.context ? "Back" : "Servers"), cx => this.back(cx)))
-        .child(div().flex_1().min_w(0).truncate().font_semibold().child(server)))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(server))
+        .child(iconButton(t, "folder-close", tr("Close"), icon("x"), () => closeOverlay(this.overlay ?? props()?.overlay))))
       .when(Boolean(this.context), el => el.child(div().text_size(12).text_color(t.muted)
         .child(tr("Search this folder and its subfolders. Only checked files go to the agent."))))
       .child(h_flex().gap(6).items_center()
@@ -308,7 +318,8 @@ export default class Servers {
           if (this.context) setSearchFolder(this.context, path, true);
           closeOverlay(this.overlay ?? props()?.overlay);
           if (!this.context) openServerFolder(this.server, path);
-        }, Boolean(path) && !this.loading && !this.error && !(this.context && path === "/"))));
+        }, canOpen).when(canOpen, el => el.bg(t.solid).text_color(t.solid_foreground).font_semibold()
+          .hover(s => s.bg(t.solid).opacity(0.9)))));
   }
 
   render() {

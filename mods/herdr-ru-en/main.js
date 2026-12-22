@@ -1,6 +1,7 @@
 import { View } from "gpui-kit";
 import { props } from "herdr";
-import Tabs from "./tabs.js";
+import Tabs, { PanelMenu } from "./tabs.js";
+import Welcome from "./welcome.js";
 import History from "./history.js";
 import AgentOptionsPopup from "./agent-options.js";
 import Orchestration from "./orchestration.js";
@@ -19,9 +20,13 @@ import Menu from "./menu.js";
 import CopyView from "./copy-view.js";
 import ContextPanel from "./context-panel.js";
 
-const panels = { tabs: Tabs, agentOptions: AgentOptionsPopup, servers: Servers, spaces: Spaces, agents: Agents, chrome: Chrome, status: Status,
-  pane: Pane, files: Files, fileEditor: FileEditor, changes: Changes, context: ContextPanel, newMenu: NewMenu, menu: Menu,
-  orchestration: Orchestration, pipelineRun: PipelineRun, copyView: CopyView, history: History };
+const panels = {
+  tabs: Tabs, welcome: Welcome, panelMenu: PanelMenu,
+  chrome: Chrome, status: Status, spaces: Spaces, agents: Agents,
+  pane: Pane, files: Files, fileEditor: FileEditor, changes: Changes, context: ContextPanel,
+  newMenu: NewMenu, menu: Menu, agentOptions: AgentOptionsPopup, servers: Servers,
+  orchestration: Orchestration, pipelineRun: PipelineRun, copyView: CopyView, history: History,
+};
 
 export default class BilingualWorkspace extends View {
   init(initialProps, cx) {

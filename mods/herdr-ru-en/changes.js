@@ -4,7 +4,8 @@ import { tr, counted, language } from "./language.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { projectLocation as location } from "./projects.js";
-import { diffstat } from "./infographics.js";
+import { closePanel, icon, iconButton, panelHeader } from "./workspace-ui.js";
+import { diffScale, diffstat, diffTotals } from "./infographics.js";
 import { watchFolder, theme, settings, window, props } from "herdr";
 import { pathBatches, projectExec as exec, projectRead as readTextFile, sshExec, sshHost } from "./ssh.js";
 import {
@@ -15,61 +16,18 @@ import {
   layoutGraph,
   formatRelativeTime,
 } from "./git-graph.js";
-
-// The panels share data in one VM, but their host tasks belong to separate copies.
-const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
-const STATUS_ARGS = ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"];
-
-async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
-  const repo = JSON.stringify([on, root]), now = Date.now();
-  for (const [key, scan] of scans) {
-    if (scan.pollAt <= now || (!scan.pollAt && scan.task.is_done())) scans.delete(key);
-  }
-  while (current()) {
-    let scan = scans.get(repo);
-    const pending = scan && !scan.pollAt && !scan.task.is_done();
-    const reusable = scan?.status?.code === 0 && Date.now() < scan.pollAt
-      && (scan.started >= after || (!urgent && Date.now() < scan.watchAt));
-    if (!reusable && (!pending || (visiting && scan.started !== undefined && scan.started < after))) {
-      if (!allowInactive && window()?.active === false) return null;
-      const next = {};
-      next.task = cx.spawn(async cx => {
-        await cx.sleep(25); // Let both listeners for a watch batch join before starting Git.
-        if (!allowInactive && window()?.active === false) return;
-        next.started = Date.now();
-        try {
-          next.status = await exec("git", STATUS_ARGS, { cwd: root, on });
-        } catch (error) {
-          next.error = error;
-        } finally {
-          const finished = Date.now(), duration = finished - next.started;
-          const delay = duration < 500 ? 0 : Math.min(60000, 5 * duration);
-          const minPoll = sshHost(on) ? 30000 : 10000;
-          next.watchAt = finished + delay;
-          next.pollAt = finished + Math.max(minPoll, delay);
-          if (next.status?.code !== 0 && scans.get(repo) === next) scans.delete(repo);
-        }
-      });
-      scans.set(repo, next);
-      scan = next;
-    }
-    // Resume through our own host task, so another copy's close cannot cancel our follow-up work.
-    while (current() && !scan.pollAt && !scan.task.is_done()) await cx.sleep(50);
-    if (!current()) return null;
-    if (!scan.pollAt) continue; // The scanning copy closed or reloaded.
-    return scan;
-  }
-  return null;
-}
+import { STATUS_ARGS, repoStatus } from "./repo-status.js";
 
 const key = () => JSON.stringify(location());
+// Keep drafts in this mod session only, keyed by project, path and machine.
+const drafts = new Map();
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie):
 // the folder watch would see it, and every refresh would start the next one.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 const PAGE_SIZE = 100;
 const LANE_WIDTH = 14;
 const MAX_GRAPH_LANES = 8;
-const GRAPH_ROW_HEIGHT = 44;
+const GRAPH_ROW_HEIGHT = 48;
 const FILE_LIMIT = 1000;
 const ALL_BRANCHES = "all";
 const LOCAL_REFS = "refs/heads/";
@@ -313,7 +271,9 @@ function statusColor(status, t) {
 
 function actionButton(t, id, label, enabled, click, variant = "secondary") {
   const primary = variant === "primary", danger = variant === "danger";
-  return div().id(id).h(30).px(8).min_w(0).flex().items_center().justify_center().rounded(6).text_size(12)
+  // A virtual list row delegates clicks to its list and cannot own a button.
+  const element = enabled && click ? Button.new(id).tab_index(0) : div().id(id);
+  return element.h(30).px(8).min_w(0).flex().items_center().justify_center().rounded(6).text_size(12)
     .bg(enabled && primary ? t.solid : t.raised)
     .text_color(!enabled ? t.dim : primary ? t.solid_foreground : danger ? t.ansi1 : t.foreground)
     .when(enabled, e => e.cursor_pointer().hover(s => s.bg(primary ? t.solid : t.hover)).when(Boolean(click), el => el.on_click(click)))
@@ -345,6 +305,8 @@ export default class Changes {
       const wasEmpty = !this.message.length;
       const hadMessage = Boolean(this.message.trim());
       this.message = this.input.value();
+      if (this.message) drafts.set(this.context.key, this.message);
+      else drafts.delete(this.context.key);
       if (wasEmpty !== !this.message.length || hadMessage !== Boolean(this.message.trim())) cx.notify();
     });
     this.input.on("submit", (_e, cx) => this.commit(cx));
@@ -471,8 +433,9 @@ export default class Changes {
       this.loadingCommitFiles = false;
       this.open = null;
       this.setLines([]);
-      this.message = "";
-      this.input.set_value("");
+      this.message = drafts.get(next) ?? "";
+      this.input.set_value(this.message);
+      this.graphFolded = null;
       this.error = null;
       this.note = null;
       this.loading = false;
@@ -679,6 +642,7 @@ export default class Changes {
       else if (text.includes("\0")) lines = ["Binary file · no text diff"];
       else {
         file.add = countLines(text);
+        file.del = 0;
         lines = [`@@ -0,0 +1,${file.add} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500).map(l => `+${l}`)];
       }
     } else {
@@ -714,6 +678,7 @@ export default class Changes {
     if (this.open?.path === file.path && this.open.group === group) return this.closeDiff(cx);
     const open = { path: file.path, group };
     this.open = open;
+    this.diffGraphOpen = false;
     this.setLines([]);
     this.note = null;
     const context = this.context, selected = this.selected;
@@ -776,6 +741,7 @@ export default class Changes {
     this.runOperation(cx, "commit", "Commit failed", async (git, { context, verifyHead }) => {
       if (!await verifyHead()) return;
       output(await git(["commit", "-m", message]));
+      if (drafts.get(context.key) === draft) drafts.delete(context.key);
       if (this.current(context) && this.message === draft) {
         this.message = "";
         this.input.set_value("");
@@ -938,11 +904,37 @@ export default class Changes {
 
   gutter(size) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
 
+  diffToolbar(t, commitFiles, available) {
+    const { path, group } = this.open;
+    const files = group ? this.worktree[group].files : commitFiles?.files ?? [];
+    const index = files.findIndex(file => file.path === path);
+    const file = files[index];
+    const section = group ? tr(group === "staged" ? "Staged changes" : "Unstaged changes")
+      : this.activeCommit()?.shortHash;
+    const step = (delta, cx) => {
+      if (this.open?.path !== path || this.open.group !== group || !this.current(this.context)) return;
+      this.pickFile(files[(index + delta + files.length) % files.length], group, cx);
+    };
+    return h_flex().h(49).flex_none().px(7).gap(4).items_center().bg(t.surface).border_b(1).border_color(t.border)
+      .child(iconButton(t, "close-diff", tr("Back to changes") + " (Esc)", icon("files"), (_e, cx) => this.closeDiff(cx)))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().truncate().text_ellipsis_middle().font_medium().text_size(12.5).tooltip(path).child(path))
+        .child(div().truncate().text_size(11).text_color(t.muted).child([section,
+          index >= 0 && files.length > 1 ? `${index + 1} / ${files.length}` : ""].filter(Boolean).join(" · "))))
+      .when(!this.compact && Boolean(file), el => el.child(this.stats(t, file)))
+      .when(Boolean(group && file), el => el.child(this.indexButton(t, group, path, available && !this.prompt)))
+      .when(files.length > 1 && index >= 0, el => el
+        .child(iconButton(t, "prev-diff", tr("Previous file"), icon("chevron-left"), (_e, cx) => step(-1, cx)))
+        .child(iconButton(t, "next-diff", tr("Next file"), icon("chevron-right"), (_e, cx) => step(1, cx))));
+  }
+
   diffRow({ kind, number, text }, t, size) {
     const height = rowHeight(size);
     if (kind === "@") return div().w_full().px(12).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
-    return h_flex().w_full().h(height).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
+    return h_flex().w_full().h(height).flex_none().gap(4).items_center().when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
       .child(div().w(this.gutter(size)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
+      .child(div().w(14).flex_none().text_center().text_color(kind === "+" ? t.ansi2 : t.ansi1)
+        .child(kind === "+" ? "+" : kind === "-" ? "−" : ""))
       .child(div().flex_1().min_w(0).truncate().child(kind === "" ? tr(text) : text));
   }
 
@@ -1004,9 +996,9 @@ export default class Changes {
   }
 
   renderRefBadge(ref, t) {
-    const bg = ref.kind === "head" ? t.accent : ref.kind === "tag" ? t.ansi3 + "28" : ref.kind === "branch" ? t.ansi2 + "24" : t.raised;
-    const fg = ref.kind === "head" ? t.solid_foreground : ref.kind === "tag" ? t.ansi3 : ref.kind === "branch" ? t.ansi2 : t.muted;
-    return div().px(4).py(1).rounded(4).flex_none().max_w(96).truncate().text_size(10).bg(bg).text_color(fg).child(ref.name);
+    const bg = ref.kind === "head" ? t.selected : ref.kind === "tag" ? t.ansi3 + "28" : ref.kind === "branch" ? t.ansi2 + "24" : t.raised;
+    const fg = ref.kind === "head" ? t.accent : ref.kind === "tag" ? t.ansi3 : ref.kind === "branch" ? t.ansi2 : t.muted;
+    return div().px(4).py(1).rounded(4).flex_none().max_w(96).truncate().text_size(11).bg(bg).text_color(fg).child(ref.name);
   }
 
   renderGraphRow(row, laneCols, lang, nowSec, t) {
@@ -1030,7 +1022,7 @@ export default class Changes {
       .child(this.renderGraphCell(row, laneCols, t))
       .when(row.isUncommitted, e => e.child(
         h_flex().flex_1().min_w(0).items_center().gap(6)
-            .child(div().font_medium().text_size(12).text_color(t.blocked).truncate().child(tr("Uncommitted changes")))
+            .child(div().font_medium().text_size(12).text_color(t.foreground).truncate().child(tr("Working files")))
             .child(div().px(4).py(1).rounded(4).bg(t.raised).text_size(10).text_color(t.muted).flex_none()
               .child(counted(row.uncommittedCount, "file", "files", "файл", "файла", "файлов")))
       ))
@@ -1053,14 +1045,27 @@ export default class Changes {
   indexButton(t, group, path, enabled) {
     const staged = group === "staged";
     const label = tr(staged ? (path ? "Unstage file" : "Unstage all") : (path ? "Stage file" : "Stage all"));
-    return div().id(`index-${group}-${path ?? "all-files"}`).size(22).flex_none().flex().items_center().justify_center()
-      .rounded(4).text_size(15).text_color(t.muted).tooltip(label).accessibility_label(label)
+    // Git paths here are relative. Reserve "all-files" exclusively for the group action.
+    const key = path === "all-files" ? "/all-files" : path ?? "all-files";
+    const id = `index-${group}-${key}`;
+    const control = enabled ? Button.new(id).tab_index(0).flex() : h_flex().id(id);
+    return control.h(24).flex_none().items_center().justify_center()
+      .rounded(5).text_size(15).text_color(t.muted).tooltip(label).accessibility_label(path ? label + " · " + path : label)
+      .when(path != null, el => el.w(24))
+      .when(path == null, el => el.px(7).gap(4).bg(t.raised))
       .when(enabled, e => e.cursor_pointer().hover(s => s.bg(t.selected).text_color(t.foreground))
         .on_click((_e, cx) => this.updateIndex(group, path, cx)))
-      .child(staged ? "−" : "+");
+      .child(icon(staged ? "minus" : "plus", 13))
+      .when(path == null, el => el.child(div().text_size(11.5).font_medium().child(tr("All"))));
   }
 
-  renderFileRow(f, t, group, editable) {
+  stats(t, file) {
+    return h_flex().flex_none().gap(6).items_center().text_size(11.5).font_family("Cascadia Mono")
+      .when(file.add > 0, e => e.child(div().text_color(t.ansi2).child(`+${file.add}`)))
+      .when(file.del > 0, e => e.child(div().text_color(t.ansi1).child(`−${file.del}`)));
+  }
+
+  renderFileRow(f, t, group, editable, scale) {
     const parts = f.path.split("/"), name = parts.pop();
     const dir = parts.join("/");
     const renamed = f.oldPath && f.oldPath !== f.path;
@@ -1077,35 +1082,35 @@ export default class Changes {
       .rounded(7)
       .when(open, e => e.bg(t.selected))
       .hover(s => s.bg(open ? t.selected : t.hover))
-      .child(h_flex().id(`file-preview-${rowId}`).flex_1().h_full().min_w(0).items_center().gap(7).cursor_pointer().tooltip(f.path)
+      .child(h_flex().id(`file-preview-${rowId}`).flex_1().h_full().min_w(0).items_center().gap(7).cursor_pointer()
+        .tooltip(renamed ? f.oldPath + " → " + f.path : f.path).accessibility_label(tr("View diff") + " · " + f.path)
         .when(Boolean(group), e => e.on_click((_e, cx) => this.pickFile(f, group, cx)))
         .child(div().w(12).flex_none().text_size(11).text_color(statusColor(f.status, t)).child(f.status))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
-          .child(div().min_w(0).truncate().child(renamed ? `${f.oldPath.split("/").pop()} → ${name}` : name))
+          .child(div().min_w(0).truncate().text_ellipsis_middle().child(renamed ? `${f.oldPath.split("/").pop()} → ${name}` : name))
           .when(Boolean(dir), e => e.child(div().min_w(0).text_size(11).text_color(t.dim).truncate().child(dir))))
-        .when(f.add > 0, e => e.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
-        .when(f.del > 0, e => e.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${f.del}`)))
-        .when(f.add > 0 || f.del > 0, e => e.child(diffstat(t, f.add || 0, f.del || 0))))
+        .when(Boolean(f.binary || (f.fresh && f.add == null)), el =>
+          el.child(div().text_size(11).text_color(t.dim).child(tr(f.binary ? "Binary" : "New"))))
+        .when(f.add > 0 || f.del > 0, e => e.child(this.stats(t, f))
+          .when(!this.compact, cell => cell.child(diffstat(t, f, scale)))))
       .when(Boolean(group), e => e.child(this.indexButton(t, group, f.path, editable)));
   }
 
   renderWorkingFiles(t, editable) {
+    const { staged, unstaged } = this.worktree;
+    const scale = Math.max(diffScale(staged.files), diffScale(unstaged.files));
     return ["staged", "unstaged"].flatMap(group => {
       const { count, files } = this.worktree[group];
       if (!count) return [];
-      // A list cut at FILE_LIMIT would understate the total.
-      const whole = files.length === count;
-      const add = whole ? files.reduce((sum, f) => sum + (f.add > 0 ? f.add : 0), 0) : 0;
-      const del = whole ? files.reduce((sum, f) => sum + (f.del > 0 ? f.del : 0), 0) : 0;
+      const totals = diffTotals(this.worktree[group]);
       return [
-        h_flex().h(28).flex_none().px(8).gap(6).items_center().text_color(t.muted).text_size(11)
-          .child(div().font_medium().child(tr(group === "staged" ? "Staged changes" : "Unstaged changes")))
+        h_flex().h(32).flex_none().px(8).gap(7).items_center().text_color(t.muted).text_size(12)
+          .child(div().font_semibold().min_w(0).truncate().child(tr(group === "staged" ? "Staged changes" : "Unstaged changes")))
           .child(div().text_color(t.dim).child(String(count)))
           .child(div().flex_1())
-          .when(add > 0, e => e.child(div().flex_none().text_color(t.ansi2).child(`+${add}`)))
-          .when(del > 0, e => e.child(div().flex_none().text_color(t.ansi1).child(`−${del}`)))
+          .when(Boolean(totals && !this.compact), e => e.child(this.stats(t, totals)))
           .child(this.indexButton(t, group, null, editable)),
-        ...files.map(file => this.renderFileRow(file, t, group, editable)),
+        ...files.map(file => this.renderFileRow(file, t, group, editable, scale)),
       ];
     });
   }
@@ -1113,12 +1118,13 @@ export default class Changes {
   commitFileList(t, commitFiles) {
     const selected = this.selected;
     const prefix = `file-${selected}-`;
+    const scale = diffScale(commitFiles);
     return v_virtual_list(
       "commit-files-list",
       commitFiles.length,
       28,
       index => `${prefix}${commitFiles[index].path}`,
-      range => commitFiles.slice(range.start, range.end).map(file => this.renderFileRow(file, t, null, false)),
+      range => commitFiles.slice(range.start, range.end).map(file => this.renderFileRow(file, t, null, false, scale)),
     ).size_full().on_item_click((itemKey, cx) => {
       if (this.selected !== selected || !itemKey.startsWith(prefix)) return;
       const path = itemKey.slice(prefix.length);
@@ -1211,29 +1217,25 @@ export default class Changes {
   }
 
   renderControls(t, available) {
-    const canEdit = available && !this.prompt && this.worktree.count > 0;
     const action = this.operation?.context === this.context ? this.operation?.action : null;
-    const canPublish = this.hasHead && this.remotes.length > 0;
-    const remote = this.remotes.length === 1 ? this.remotes[0] : null;
-    const target = remote ?? (!this.remotes.length ? tr("No Git remote") : "");
-    const publishLabel = action === "publish" ? tr("Publishing…") : tr("Publish branch") + (target ? ` · ${target}` : "");
-    const publishHint = !this.hasHead ? tr("Create the first commit to publish this branch")
-      : !this.remotes.length ? tr("Add a Git remote to publish this branch") : publishLabel;
+    const staged = this.worktree.staged.count;
+    const canCommit = available && !this.prompt && Boolean(staged && this.message.trim());
+    const hint = !staged ? "Stage files with + before committing." : !this.message.trim() ? "Enter a commit message" : "Commit staged changes";
     const cancel = () => actionButton(t, "changes-cancel", tr("Cancel"), true, (_e, cx) => this.cancelPrompt(cx)).flex_none();
-
-    return v_flex().flex_none().px(10).pb(8).gap(6).border_b(1).border_color(t.border)
-      .child(div().id("commit-message").relative().h(32).px(9).flex().items_center().rounded(6).border_1()
-        .border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .when(!this.message.length, e => e.child(div().absolute().left(9).right(8).top(7).truncate().text_size(12).text_color(t.dim).child(tr("Commit message"))))
-        .child(Input.new(this.input).w_full().h_full().accessibility_label(tr("Commit message")).text_size(12).text_color(t.foreground)))
-      .child(h_flex().gap(6)
-        .child(actionButton(t, "commit", tr(action === "commit" ? "Committing…" : "Commit"), canEdit && Boolean(this.worktree.staged.count && this.message.trim()),
-          (_e, cx) => this.commit(cx), "primary").flex_1().tooltip(tr("Commit staged changes")))
-        .child(actionButton(t, "discard-all", tr(action === "discard" ? "Discarding…" : "Discard all"), canEdit,
-          (_e, cx) => this.requestDiscard(cx), "danger").flex_none()))
-      .when(this.branchRef && !this.upstream, e => e.child(
-        actionButton(t, "publish-branch", publishLabel, available && !this.prompt && canPublish,
-          (_e, cx) => this.requestPublish(cx)).tooltip(publishHint)))
+    const confirming = this.prompt?.action === "discard" || this.prompt?.action === "publish";
+    return v_flex().flex_none().px(12).py(10).gap(7).border_b(1).border_color(t.border)
+      .when(!confirming, el => el.child(
+        h_flex().gap(6).when(this.compact, bar => bar.flex_col().items_stretch())
+          .child(div().id("commit-message").relative().h(32).min_w(0).px(9).flex().items_center()
+            .when(!this.compact, box => box.flex_1()).when(this.compact, box => box.w_full())
+            .rounded(6).bg(t.chrome).border_1().border_color(this.typing ? t.accent : t.input)
+            .cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .when(!this.message.length, e => e.child(div().absolute().left(9).right(8).top(7).truncate()
+              .text_size(12.5).text_color(t.dim).child(tr("Commit message"))))
+            .child(Input.new(this.input).w_full().h_full().accessibility_label(tr("Commit message")).text_size(12.5).text_color(t.foreground)))
+          .child(actionButton(t, "commit", tr(action === "commit" ? "Committing…" : "Commit"), canCommit,
+            (_e, cx) => this.commit(cx), "primary").h(32).px(12).flex_none().when(this.compact, b => b.w_full()).tooltip(tr(hint))))
+        .when(!staged && this.worktree.count > 0, e => e.child(div().text_size(11.5).text_color(t.muted).child(tr(hint)))))
       .when(this.prompt?.action === "discard", e => e.child(
         v_flex().p(8).gap(6).rounded(6).border_1().border_color(t.ansi1).text_size(12)
           .child(div().whitespace_normal().child(tr(this.prompt.snapshot
@@ -1266,15 +1268,34 @@ export default class Changes {
     const fileCount = working ? this.worktree.count : commitFiles?.files.length ?? 0;
     const limited = working ? this.worktree.limited : commitFiles?.limited;
     const showDiff = Boolean(this.open);
+    const diffId = showDiff ? "changes-diff-" + this.selected + "-" + this.open.group + "-" + this.open.path : null;
     const { staged, unstaged } = this.worktree;
     const available = this.canAct();
     const rows = working ? staged.files.length + unstaged.files.length : fileCount;
-    const sectionHeight = working ? 28 * (Number(staged.count > 0) + Number(unstaged.count > 0)) : 0;
-    const fileListHeight = Math.min(showDiff ? 142 : 252, 42 + Math.max(rows, 1) * 28 + sectionHeight + (limited ? 22 : 0));
+    const graphFolded = showDiff ? !this.diffGraphOpen : this.graphFolded ?? (this.short && working && fileCount > 0);
+    const graphHint = tr(graphFolded ? "Show commit graph" : "Hide commit graph");
+    const groups = working ? Number(staged.count > 0) + Number(unstaged.count > 0) : 0;
+    const sectionHeight = working ? groups * 32 : 32;
+    const fileListHeight = Math.min(320, 10 + Math.max(rows, 1) * 28 + sectionHeight + (limited ? 24 : 0));
+    const confirming = this.prompt?.action === "discard" || this.prompt?.action === "publish";
+    const showComposer = confirming || (working && !showDiff && (this.worktree.count || this.message || this.typing));
+    const publish = this.branchRef && !this.upstream && this.hasHead && this.remotes.length;
+    const publishing = this.operation?.context === this.context && this.operation?.action === "publish";
+    const publishLabel = tr(publishing ? "Publishing…" : "Publish branch") +
+      (this.remotes.length === 1 && !publishing ? " · " + this.remotes[0] : "");
     const emptyFiles = this.loadingCommitFiles ? "Loading commit files…" : activeCommit ? "No file changes in this commit" : "No uncommitted changes";
 
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
-      .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
+      .when(!bare, el => el.rounded(8).bg(t.background).border_1().border_color(t.border))
+      .on_size_change((size, cx) => {
+        const compact = size.width / settings().zoom < 320;
+        const short = size.height / settings().zoom < 465;
+        if (this.compact !== compact || this.short !== short) {
+          this.compact = compact;
+          this.short = short;
+          cx.notify();
+        }
+      })
       .track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape") {
@@ -1283,23 +1304,23 @@ export default class Changes {
           else if (this.open) { this.closeDiff(cx); cx.stop_propagation(); }
         }
       })
-      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
-        .when(bare, el => el.text_size(12.5))
-        .child((bare ? div().font_medium() : div().font_semibold()).flex_none().child(tr("Changes")))
+      .child(panelHeader(t, bare)
+        .child(div().font_semibold().flex_none().child(tr("Changes")))
+        .when(working && fileCount > 0 && !this.compact, el => el.child(
+          div().ml(2).text_size(11.5).text_color(t.dim).child(String(fileCount))))
         .child(div().flex_1())
         .when(Boolean(this.root), el => el.child(
           this.branchTrigger(t, "switch", switching ? tr("Switching branches…") : branch,
-            `${tr("Switch working branch")} · ${branch}${this.upstream ? ` → ${branchName(this.upstream)}` : ""}`, available)
-        ).child(
-          div().id("changes-refresh").size(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
-            .text_size(13).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .tooltip(tr("Refresh")).accessibility_label(tr("Refresh"))
-            .on_click((_e, cx) => this.refresh(cx, true))
-            .child("↻")
-        )))
+            [tr("Switch working branch"), branch, this.upstream ? "→ " + branchName(this.upstream) :
+              !this.remotes.length && this.branchRef ? tr("No Git remote") : ""].filter(Boolean).join(" · "), available)))
+        .child(iconButton(t, "changes-refresh", tr("Refresh"), "↻", (_e, cx) => this.refresh(cx, true)))
+        .when(!bare, el => el.child(closePanel(t))))
       .when(this.prompt?.action === "switch", el => el.child(this.renderBranchPicker(t, "switch", available)))
-      .when(Boolean(this.root), el => el.child(this.renderControls(t, available)))
-      .when(Boolean(this.note || this.error), el => el.child(
+      .when(Boolean(this.root && showComposer), el => el.child(this.renderControls(t, available)))
+      .when(this.error === "Not a git repository", el => el.child(
+        v_flex().p(16).gap(8).text_color(t.muted).child(icon("git-branch", 20))
+          .child(tr("This folder is not a Git repository."))))
+      .when(Boolean(this.note || (this.error && this.error !== "Not a git repository")), el => el.child(
         v_flex().id("changes-note").flex_none().max_h(82).overflow_y_scroll().px(10).py(6).gap(2).text_size(11).text_color(t.ansi1)
           .child(tr(this.note?.label ?? this.error))
           .when(Boolean(this.note?.detail), e => e.child(div().whitespace_normal().child(tr(this.note.detail))))
@@ -1308,53 +1329,75 @@ export default class Changes {
         .child(tr(this.loading ? "Loading changes…" : "No folder"))))
 
       .when(Boolean(this.root), el => el.child(
-        v_flex().flex_1().min_h(0).when(!showDiff, e => e.max_h(fileListHeight))
-          .child(v_flex().flex_1().min_h(0).when(showDiff, e => e.max_h(fileListHeight))
-            .child(h_flex().h(32).flex_none().px(10).gap(6).items_center().bg(t.raised).border_b(1).border_color(t.border)
+        v_flex().flex_1().min_h(0).when(!showDiff && !graphFolded, e => e.max_h(fileListHeight))
+          .when(!showDiff, list => list.child(v_flex().flex_1().min_h(0)
+            .when(!working, e => e.child(h_flex().h(32).flex_none().pl(6).pr(10).gap(6).items_center().bg(t.surface)
+              .child(iconButton(t, "working-tree", tr("Back to changes"), icon("chevron-left"),
+                (_e, cx) => this.selectRow(UNCOMMITTED_ID, cx)))
               .child(div().flex_1().min_w(0).truncate().text_size(12).font_medium()
-                .tooltip(activeCommit ? `${activeCommit.shortHash} · ${activeCommit.subject || activeCommit.author}` : tr("Changed files"))
-                .child(activeCommit ? activeCommit.subject || activeCommit.shortHash : tr("Changed files")))
-              .when(fileCount > 0, e => e.child(div().px(4).text_size(10).text_color(t.muted).flex_none()
-                .child(counted(fileCount, "file", "files", "файл", "файла", "файлов"))))
-              .when(Boolean(activeCommit), e => e.child(
-                div().id("working-tree").flex_none().px(5).py(2).rounded(4).text_size(11).text_color(t.accent).cursor_pointer()
-                  .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.selectRow(UNCOMMITTED_ID, cx)).child(tr("Working tree")))))
+                .tooltip(activeCommit ? activeCommit.shortHash + " · " + activeCommit.subject : tr("Changed files"))
+                .child(activeCommit?.subject || activeCommit?.shortHash || tr("Changed files")))
+              .when(fileCount > 0, bar => bar.child(div().text_size(11).text_color(t.muted).flex_none()
+                .child(counted(fileCount, "file", "files", "файл", "файла", "файлов"))))))
             .child(div().flex_1().min_h(0).relative()
               .when(working || !fileCount, e => e
                 .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(5)
                   .when(working && fileCount > 0, el => el.children(this.renderWorkingFiles(t, available && !this.prompt)))
-                  .when(!fileCount, el => el.child(div().p(6).text_color(t.dim).child(tr(emptyFiles)))))
+                  .when(!fileCount, el => el.child(h_flex().h(28).px(8).gap(7).items_center().text_color(t.muted).text_size(12)
+                    .when(working && !this.loading, e => e.child(icon("circle-check", 15).text_color(t.done)))
+                    .child(tr(emptyFiles)))))
                 .when(fileCount > 0, el => el.child(Scrollbar.vertical("changes-list").absolute().inset_0())))
               .when(!working && fileCount > 0, e => e
                 .child(v_flex().absolute().inset_0().p(5).child(this.commitFileList(t, commitFiles?.files ?? [])))
                 .child(Scrollbar.vertical("commit-files-list").viewport_from_layout().absolute().inset_0())))
             .when(limited, e => e.child(div().px(10).py(4).flex_none().text_size(11).text_color(t.dim)
-              .child(tr(working ? "Showing up to 1,000 files per group" : "Showing the first 1,000 files")))))
-          .when(showDiff, e => e.child(
-            h_flex().h(29).flex_none().px(10).gap(6).items_center().bg(t.raised).border_t(1).border_b(1).border_color(t.border)
-              .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(this.open.path).child(this.open.path))
-              .child(div().id("close-diff").flex_none().px(5).rounded(4).cursor_pointer().hover(s => s.bg(t.hover))
-                .tooltip(tr("Close diff")).accessibility_label(tr("Close diff")).on_click((_e, cx) => this.closeDiff(cx)).child("×")))
+              .child(tr(working ? "Showing up to 1,000 files per group" : "Showing the first 1,000 files"))))))
+          .when(showDiff, e => e.child(this.diffToolbar(t, commitFiles, available))
+            .when(!this.rows.length && !this.note, row => row.child(div().px(12).py(8).text_color(t.dim).child(tr("Loading changes…"))))
             .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-              .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
-                .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full()
-                  .child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
+              .child(div().id("scroll-" + diffId).size_full().overflow_x_scrollbar()
+                .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 30)).h_full()
+                  .child(v_virtual_list(diffId, this.rows.length, rowHeight(size), (i) => String(i),
                     (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
-              .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())))
+              .child(Scrollbar.vertical(diffId).viewport_from_layout().absolute().inset_0())))
       ))
 
       .when(Boolean(this.root), el => el.child(
-        v_flex().flex_1().min_h(0).border_t(1).border_color(t.border)
-          .child(h_flex().h(30).flex_none().px(10).gap(8).items_center().bg(t.raised).border_b(1).border_color(t.border)
-            .child(div().flex_1().min_w(0).text_size(12).font_medium().truncate().child(tr("Commit graph")))
-            .child(this.branchTrigger(t, "graph", graphLabel, tr("Choose branch history"), available)))
-          .when(this.prompt?.action === "graph", e => e.child(this.renderBranchPicker(t, "graph", available)))
+        v_flex().flex_none()
+          .when(working && !showDiff && this.worktree.count > 0 && !confirming, footer => footer.child(
+            h_flex().px(10).pb(6).items_center().justify_end()
+              .child(div().id("discard-all").px(6).py(4).rounded(5).text_size(11.5).text_color(t.dim)
+                .accessibility_label(tr("Discard all changes…"))
+                .when(available && !this.prompt, e => e.cursor_pointer().hover(s => s.text_color(t.ansi1).bg(t.hover))
+                  .on_click((_e, cx) => this.requestDiscard(cx)))
+                .child(tr(this.operation?.action === "discard" ? "Discarding…" : "Discard all changes…")))))
           .when(Boolean(this.sync), e => e.child(this.renderSync(t, available)))
-          .child(div().flex_1().min_h(0).relative()
-            .child(this.graphRows.length
-              ? v_flex().absolute().inset_0().py(4).child(this.commitGraphList(t, lang, nowSec))
-              : div().p(10).text_color(t.dim).child(tr(this.loading ? "Loading history…" : "No commits yet")))
-            .when(this.graphRows.length > 0, e => e.child(Scrollbar.vertical("git-graph-list").viewport_from_layout().absolute().inset_0())))
+          .when(Boolean(publish && !confirming), e => e.child(
+            h_flex().px(10).py(5).child(actionButton(t, "publish-branch", publishLabel, available && !this.prompt,
+              (_e, cx) => this.requestPublish(cx)).flex_1().tooltip(publishLabel))))
+      ))
+      .when(Boolean(this.root), el => el.child(
+        v_flex().min_h(0).border_t(1).border_color(t.border)
+          .when(!graphFolded, e => e.flex_1()).when(graphFolded, e => e.flex_none())
+          .child(h_flex().h(36).flex_none().pl(6).pr(10).gap(6).items_center().bg(t.surface)
+            .child(h_flex().id("toggle-graph").flex_1().min_w(0).h(28).px(5).gap(6).items_center().rounded(6)
+              .cursor_pointer().tooltip(graphHint).accessibility_label(graphHint).hover(s => s.bg(t.hover))
+              .on_click((_e, cx) => {
+                if (this.prompt?.action === "graph") this.cancelPrompt(cx);
+                if (showDiff) this.diffGraphOpen = !this.diffGraphOpen;
+                else this.graphFolded = !graphFolded;
+                cx.notify();
+              })
+              .child(icon(graphFolded ? "chevron-right" : "chevron-down", 13).text_color(t.muted))
+              .child(div().min_w(0).text_size(12.5).font_semibold().truncate().child(tr("Commit graph"))))
+            .when(!graphFolded, e => e.child(this.branchTrigger(t, "graph", graphLabel, tr("Choose branch history"), available))))
+          .when(!graphFolded, e => e
+            .when(this.prompt?.action === "graph", box => box.child(this.renderBranchPicker(t, "graph", available)))
+            .child(div().flex_1().min_h(0).relative()
+              .child(this.graphRows.length
+                ? v_flex().absolute().inset_0().py(4).child(this.commitGraphList(t, lang, nowSec))
+                : div().p(10).text_color(t.dim).child(tr(this.loading ? "Loading history…" : "No commits yet")))
+              .when(this.graphRows.length > 0, box => box.child(Scrollbar.vertical("git-graph-list").viewport_from_layout().absolute().inset_0()))))
       ));
   }
 }

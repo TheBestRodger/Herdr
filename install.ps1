@@ -87,6 +87,15 @@ Install-File (Join-Path (Join-Path $PSScriptRoot 'layouts') $layoutName) $layout
 $modKeysSource = Join-Path $modSource 'keys.json'
 $appKeysTarget = Join-Path $AppHome 'keys.json'
 if (Test-Path -LiteralPath $modKeysSource) {
+    # Herdr treats keys.json as the complete keymap. A new Windows profile
+    # needs the same defaults as the installer before adding our shortcuts.
+    $windows = Join-Path $PSScriptRoot 'scripts\windows'
+    $releaseFile = Join-Path $windows 'release.psd1'
+    if ($env:OS -eq 'Windows_NT' -and -not (Test-Path -LiteralPath $appKeysTarget) -and
+        (Test-Path -LiteralPath $releaseFile)) {
+        $release = Import-PowerShellDataFile -LiteralPath $releaseFile
+        Install-File (Join-Path $windows "keys-$($release.AppVersion).json") $appKeysTarget
+    }
     if (-not (Test-Path -LiteralPath $appKeysTarget)) {
         Install-File $modKeysSource $appKeysTarget
     }

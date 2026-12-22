@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { Button, h_flex, Input, InputState, v_flex } from "gpui-base";
 import { theme } from "herdr";
-import { agentOptionLabels } from "./agent-options.js";
+import { agentOptionLabels } from "./agent-settings.js";
 import { isRoleSkill, selectedFiles } from "./context-files.js";
 import { tr } from "./language.js";
 import { dragMarker } from "./pipeline-window.js";

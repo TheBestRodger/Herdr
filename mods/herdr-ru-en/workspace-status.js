@@ -1,95 +1,50 @@
 // Derived from Herdr App 0.1.18, defaults/mods/workspace-status/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
-import { tr, language, counted } from "./language.js";
-import { sshProject, unreportedAgentTabs } from "./projects.js";
+import { tr } from "./language.js";
+import { sshProject } from "./projects.js";
 import { Subscriptions } from "./subscriptions.js";
-import { div, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, settings } from "herdr";
-
-function formatShortcut(keys, mac) {
-  const labels = mac
-    ? { control: "⌃", alt: "⌥", shift: "⇧", platform: "⌘", function: "Fn" }
-    : { control: "Ctrl", alt: "Alt", shift: "⇧", platform: "Super", function: "Fn" };
-  const modifier = new Map([
-    ["ctrl", "control"], ["alt", "alt"], ["shift", "shift"], ["fn", "function"],
-    ["cmd", "platform"], ["super", "platform"], ["win", "platform"],
-    ["secondary", mac ? "platform" : "control"],
-  ]);
-  const keyLabels = new Map([...Object.entries(labels), ["escape", "Esc"], ["pageup", "Page Up"], ["pagedown", "Page Down"]]);
-  const lowerAscii = text => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
-
-  return (keys ?? "").split(/\p{White_Space}+/u).filter(Boolean).map(stroke => {
-    const parts = stroke.split("-");
-    const held = new Set();
-    let key;
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      const lower = lowerAscii(part);
-      const mod = modifier.get(lower);
-      if (mod) {
-        held.add(mod);
-      } else if (i === parts.length - 1) {
-        if (/^[A-Z]$/.test(part)) held.add("shift");
-        key = lower;
-      } else if (parts[i + 1] === "" && stroke.endsWith("-")) {
-        key = "-";
-        break;
-      } else if (parts[i + 1].length > 1 && parts[i + 1].startsWith(">")) {
-        key = part;
-        i++;
-      } else {
-        return stroke;
-      }
-    }
-    // A modifier-only stroke presses the first held key in GPUI's priority order.
-    if (key === undefined) {
-      key = ["shift", "control", "alt", "platform", "function"].find(mod => held.has(mod));
-      if (key === undefined) return stroke;
-      held.delete(key);
-    }
-    const first = [...key][0] ?? "";
-    const label = keyLabels.get(key) ?? first.toUpperCase() + key.slice(first.length);
-    return [...Object.keys(labels).filter(mod => held.has(mod)).map(mod => labels[mod]), label].join(mac ? "" : " ");
-  }).join(", ");
-}
+import { globalShortcut } from "./shortcuts.js";
+import { icon } from "./workspace-ui.js";
+import { div } from "gpui-kit";
+import { Button, h_flex } from "gpui-base";
+import { spaces, theme, run, settings } from "herdr";
 
 export default class WorkspaceStatus {
   init(options, cx) {
     this.quotas = new Subscriptions(options, cx);
-    this.width = 1200;
-  }
-
-  // The palette key as actually bound, not a hardcoded one; without a
-  // binding the hint stays useful ("commands") instead of lying.
-  hint(t) {
-    const b = keys().find((k) => k.section === "global" && k.action === "app.palette");
-    const key = formatShortcut(b?.keys, window()?.platform === "macos");
-    return key ? `${key}  ${tr("commands")}` : tr("commands");
+    this.width = 1000;
   }
 
   render() {
     if (this.quotas.details) return this.quotas.panel();
-    const t = theme();
-    const projects = spaces(), reports = agents();
-    const space = projects.find(s => s.active);
+    const t = theme(), space = spaces().find(s => s.active);
     const ssh = sshProject(space);
     const host = space?.machine ?? ssh?.target;
-    const list = reports.filter(agent => agent.space === space?.id);
-    const count = list.length + unreportedAgentTabs(space, list).length;
-    const needs = list.filter(a => a.status === "blocked").length;
-    const label = (icon, text) => h_flex().min_w(0).gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none()).child(div().max_w(160).truncate().child(text));
-    return h_flex().size_full().min_w(0).px(this.width < 600 ? 6 : 14).gap(this.width < 790 ? 7 : 12).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+    const title = host || tr("This computer");
+    const location = [title, ssh?.folder ?? space?.folder].filter(Boolean).join(" · ");
+    const compact = this.width < 600;
+    const shortcut = globalShortcut("app.palette");
+    const hint = [tr("Command palette"), shortcut].filter(Boolean).join(" · ");
+    return h_flex().size_full().min_w(0).px(compact ? 6 : 12).gap(compact ? 6 : 13)
+      .items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(12).text_color(t.muted)
       .on_size_change((size, cx) => {
         const width = Math.round(size.width / settings().zoom);
         if (width !== this.width) { this.width = width; cx.notify(); }
       })
-      .child(label(host ? "server" : "monitor", host ?? tr("This computer")))
-      .when(!ssh && Boolean(space?.branch) && this.width >= 430, el => el.child(label("branch", space.branch)))
-      .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t[space?.status] ?? t.dim)).child(counted(count, "agent", "agents", "агент", "агента", "агентов"))
-        .when(needs > 0, el => el.child(div().text_color(t.blocked).child(language() === "ru" ? `· ждут ответа: ${needs}` : `· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
-      .child(this.quotas.strip(t, this.width, Boolean(space?.machine)))
-      .when(this.width < 790, el => el.child(div().flex_1()))
-      .child(div().id("palette").flex_none().text_color(t.dim).tooltip(this.hint(t)).on_click(() => run("app.palette")).child(this.width < 600 ? "⋯" : this.hint(t)));
+      .child(h_flex().id("status-host").flex_none().items_center().gap(6).tooltip(location).accessibility_label(location)
+        .child(icon(host ? "server" : "monitor", 14))
+        .when(!compact || (Boolean(host) && this.width >= 360), el =>
+          el.child(div().max_w(compact ? 84 : 145).truncate().child(title))))
+      .when(!ssh && Boolean(space?.branch) && this.width >= 350, el => el.child(
+        h_flex().id("status-branch").flex_none().gap(5).items_center().tooltip(space.branch)
+          .child(icon("branch", 14))
+          .child(div().max_w(compact ? 78 : 150).truncate().text_ellipsis_middle().child(space.branch))))
+      .child(this.quotas.strip(t, Boolean(space?.machine)))
+      .child(Button.new("palette").tab_index(0).flex().h(24).px(5).gap(8).flex_none().items_center()
+        .rounded(5).text_color(t.muted).cursor_pointer().tooltip(hint).accessibility_label(hint)
+        .hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(() => run("app.palette"))
+        .when(compact, el => el.child("⋯"))
+        .when(!compact, el => el.child(tr("Commands"))
+          .when(Boolean(shortcut), button => button.child(div().text_size(11).text_color(t.dim).child(shortcut)))));
   }
 }

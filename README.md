@@ -6,22 +6,28 @@
 
 Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **Запуск** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск вкладок, общие настройки и системные диалоги открывает сам Herdr.
 
-Терминалы, включая вкладки Claude Code и других CLI-агентов, используют Cascadia Mono из комплекта макета. Размер текста можно менять в настройках Herdr.
+Для подписей интерфейса макет использует Geist из Herdr. Терминалы, включая вкладки Claude Code и других CLI-агентов, используют Cascadia Mono из комплекта макета. Размер текста можно менять в настройках Herdr.
 
 ## Night Run
 
-В теме **Night Run** голубой счётчик показывает работающих агентов текущего проекта, янтарный — тех, кто ждёт ответа, зелёный — завершивших работу. Нажмите на число, чтобы перейти к агенту. Повторное нажатие выбирает следующего. На узкой панели остаётся список без счётчиков. В **Settings → Look** можно выбрать **Light** и тему **paper** или **Dark** и **herdr-night-run**. Herdr запоминает темы для светлого и тёмного режима отдельно.
+В **Night Run** вы найдёте агентов под списком проектов. Если агенту нужен ответ, рядом с ним появится янтарный восклицательный знак. Голубое кольцо означает работу, зелёная галочка — завершение, серый кружок — ожидание новой задачи. **Нет статуса** означает, что клиент ещё не прислал состояние.
+
+У трёх и более агентов с разными состояниями появляется сводка. Длина сегмента показывает долю агентов в этом состоянии. Наведите указатель, чтобы увидеть процент. Нажмите на число для перехода к агенту, повторите для следующего. В узком или низком окне остаётся список. Меню у заголовка **Агенты** переключает сортировку по приоритету и по вкладкам.
+
+Внизу **Лимиты** показывают наименьший доступный остаток для каждого клиента. При нехватке места первыми видны самые низкие проценты. Нажмите **Лимиты**, чтобы увидеть все периоды, время сброса, баланс или причину отсутствия данных. В подробной сводке длина полосы показывает остаток лимита, вертикальная черта — долю времени до сброса.
+
+В **Settings → Look** можно выбрать **Light → paper** или **Dark → herdr-night-run**. Herdr запоминает темы отдельно. [Посмотреть светлый макет с английскими подписями](layouts/previews/workspace-light.png).
 
 Ещё варианты из [галереи Herdr](https://herdr.dev/gallery/) — [Islands](https://github.com/Yofukashiya/herdr-islands) с сеткой и радаром агентов, [Telemetry](https://github.com/kyujonglee/herdr-telemetry) со сводками по сессиям и [Expanse Flight Deck](https://github.com/avihut/herdr-expanse) с панелью экипажа. Устанавливать эти проекты для Night Run не требуется.
 
 ## Как работать с проектом
 
-1. В боковой панели **Проекты** нажмите **Открыть папку** и выберите каталог со своими файлами. Повторный выбор той же папки возвращает к уже открытым вкладкам проекта. Полный путь виден под вкладками и при наведении на имя проекта.
-2. В строке **Добавить агента** нажмите **Codex**, **AGY**, **DeepSeek** или **Claude**. Каждый щелчок открывает отдельную вкладку в корне выбранного проекта. Так несколько агентов могут работать с одними файлами. Если нажать кнопку агента из старой домашней сессии, сначала откроется выбор папки.
+1. Нажмите **Открыть папку** на [стартовом экране](layouts/previews/welcome.png) или значок папки с плюсом у заголовка **Проекты**. Повторный выбор папки возвращает к открытым вкладкам. У одноимённых проектов под названием виден путь. Наведите указатель, чтобы прочитать его целиком.
+2. Нажмите **Запуск** рядом с вкладками и выберите клиента. В локальных и SSH-проектах при открытом меню можно нажать `1` для Codex, `2` для AGY, `3` для DeepSeek или `4` для Claude. Клиент откроется в отдельной вкладке. Для старой домашней сессии макет сначала предложит выбрать папку.
 3. Нажмите **Файлы**, чтобы посмотреть содержимое папки. При переключении проекта меняются его вкладки, список агентов и дерево файлов. Переход в другой каталог внутри терминала сохраняет выбранную папку проекта.
 4. Для копирования текста из консолей и чатов агентов доступны: сочетания клавиш (`Ctrl+C` при выделенном тексте копирует, а без выделения передаётся программе как `^C`; также работают `Ctrl+Shift+C`, `Ctrl+Insert`, `Ctrl+Shift+A` — выделить всё, `Ctrl+Shift+Y` — открыть окно чистого текста для выделения, включая русскую раскладку), контекстное меню по правой кнопке мыши (**Копировать**, **Вставить**, **Выделить всё**, **Текст для копирования…**) и кнопки на верхней панели каждой консоли (при выделении подсвечивается кнопка **Копировать**). В TUI-чатах с захватом мыши прямое выделение работает с удержанием `Shift`, либо через кнопку **Текст для копирования**.
 
-Для проекта на Linux-сервере нажмите **Сервер** рядом с **Открыть папку**. Выберите SSH-подключение из `~/.ssh/config` или введите `user@host`. Проводник начинает с домашней папки на сервере. Можно перейти по вложенным папкам или ввести абсолютный путь и нажать **Открыть папку**. Herdr откроет SSH-терминал в этой папке, а **Файлы** и **Изменения** будут читать выбранный сервер. Для просмотра нужен SSH-вход по ключу с уже подтверждённым ключом хоста. Первый вход можно выполнить через **Открыть SSH-терминал**.
+Для проекта на Linux-сервере нажмите **Выбрать сервер** на стартовом экране или значок сервера в разделе **Проекты**. Выберите SSH-подключение из `~/.ssh/config` или введите `user@host`. Проводник начинает с домашней папки на сервере. Можно перейти по вложенным папкам или ввести абсолютный путь и нажать **Открыть папку**. Herdr откроет SSH-терминал в этой папке, а **Файлы** и **Изменения** будут читать выбранный сервер. Для просмотра нужен SSH-вход по ключу с уже подтверждённым ключом хоста. Первый вход можно выполнить через **Открыть SSH-терминал**.
 
 Чтобы дать агентам доступ к SSH-проекту, поставьте галочку **Разрешить SSH агентам** в меню **Запуск**. Herdr сохранит выбор для этого пространства. Новые агенты запускаются на вашем компьютере. Они получают адрес и путь к проекту и используют ваш SSH-клиент для команд на сервере. Установите нужные CLI на компьютере, где работает Herdr. Чтобы применить выбор, откройте новую вкладку агента.
 
@@ -31,11 +37,11 @@
 
 Запись `~` в обычном Herdr означает домашнюю папку. В этом макете старые безымянные области в домашней папке отображаются как **Домашняя сессия** с номером и сохраняют свои вкладки.
 
-Запуск и настройки агентов находятся в одном меню **Запуск** рядом с вкладками: для локальных проектов, SSH и машин Herdr. У Codex в меню видны выбранные модель и глубина рассуждений. В SSH-проекте это же меню содержит разрешение доступа.
+Меню **Запуск** можно открыть и через палитру команд (по умолчанию `Ctrl+Shift+P` в Windows). Под именами Codex и AGY видны модель и глубина рассуждений. Шестерёнка открывает параметры клиента. На машине Herdr список клиентов и их команды определяет сама машина. Пункты для рабочих деревьев доступны в репозиториях Git на локальном компьютере и машинах Herdr.
 
 Для Codex нужен Codex CLI, для AGY — Google Antigravity CLI. Кнопка **Claude** открывает установленный Claude Code с его обычным входом. Кнопка **DeepSeek** запускает тот же клиент через официальный API DeepSeek с моделью Flash. [Инструкция DeepSeek](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/)
 
-По умолчанию терминал **Codex** запускает **GPT-6.3 Astra** с глубиной рассуждений `max`, а **AGY** — **Gemini 4 Neon** с глубиной `xhigh`. Стрелка рядом с кнопкой агента открывает выбор модели, глубины и прав. Для Astra также доступна глубина **Длительная** (`persistent`). Кнопка **Модели из CLI** читает локальный файл `~/.codex/models_cache.json` и добавляет видимые модели GPT с поддерживаемыми уровнями рассуждений. Выбор сохраняется и для ролей оркестрации. Загрузка доступна в локальных и SSH-проектах. Доступность модели на машине Herdr зависит от её клиента и учётной записи.
+По умолчанию терминал **Codex** запускает **GPT-6.3 Astra** с глубиной рассуждений `max`, а **AGY** — **Gemini 4 Neon** с глубиной `xhigh`. Для Astra также доступна глубина **Длительная** (`persistent`). Кнопка **Модели из CLI** читает локальный файл `~/.codex/models_cache.json` и добавляет видимые модели GPT с поддерживаемыми уровнями рассуждений. Выбор сохраняется и для ролей оркестрации. Загрузка доступна в локальных и SSH-проектах. Доступность модели на машине Herdr зависит от её клиента и учётной записи.
 
 В новых вкладках **Codex**, включая роли оркестрации, Herdr запрашивает максимальное контекстное окно модели. Для GPT-6.3 Astra это **872 000 токенов**. Кнопка **Модели из CLI** обновляет лимиты из поля `max_context_window` в кэше. Строка состояния Codex показывает остаток в процентах и размер окна. Команда `/status` показывает также число занятых токенов. Эти параметры действуют только при запуске из Herdr и не меняют общий `config.toml`.
 
@@ -57,7 +63,7 @@
 
 ## Контекст агента
 
-Откройте **Контекст** рядом с **Файлами** и **Изменениями** и выберите CLI. В разделе **Все файлы** Herdr показывает `AGENTS.md`, `AGENTS.override.md` и `SKILL.md` из проекта, родительских папок, личных каталогов и комплекта Herdr. В SSH-проекте **Профиль на сервере** и **Этот компьютер** показаны отдельно. Введите часть пути для поиска. Значок файла справа открывает предпросмотр.
+Откройте **Контекст** рядом с **Файлами** и **Изменениями** и выберите CLI. В разделе **Все файлы** Herdr показывает `AGENTS.md`, `AGENTS.override.md` и `SKILL.md` из проекта, родительских папок, личных каталогов и комплекта Herdr. В SSH-проекте **Профиль на сервере** и **Этот компьютер** показаны отдельно. Введите часть пути для поиска. Значок файла справа открывает предпросмотр. Нажмите название группы, чтобы свернуть её. Поиск показывает совпадения и в свёрнутых группах.
 
 ### Правила разработки
 
@@ -88,13 +94,23 @@
 
 ## Редактор файлов
 
-Откройте **Файлы** и потяните левую границу панели влево или вправо. Граница подсвечивается при наведении. Herdr запоминает ширину панели, общую для **Файлов**, **Изменений** и **Контекста**.
+Правая панель общая для **Файлов**, **Изменений** и **Контекста**. Потяните её левую границу, чтобы изменить пропорции. На узком экране подписи кнопок заменяются значками, затем остаётся одно меню панелей. Если панель и вкладка рядом не помещаются, панель занимает всю рабочую область. Чтобы вернуться к вкладке, нажмите на её имя или крестик в заголовке панели.
 
 Щелчок по имени файла открывает быстрый просмотр. Нажмите **↗** справа от имени или **Редактировать ↗** в просмотре, чтобы открыть файл в отдельной вкладке рядом с терминалом. Выделение из просмотра переносится в редактор. Повторное открытие возвращает к уже открытой вкладке.
 
-В редакторе работают поиск `Ctrl+F`, перенос длинных строк **↩**, перечитывание с диска **↻** и сохранение `Ctrl+S`. Точка на вкладке отмечает несохранённые правки. Если другой редактор или агент уже изменил файл на диске, Herdr остановит запись. Можно скопировать свои правки и перечитать файл.
+Внизу редактора доступны поиск `Ctrl+F`, перенос длинных строк **↩**, перечитывание с диска **↻** и сохранение `Ctrl+S`. Точка на вкладке отмечает несохранённые правки. Если другой редактор или агент уже изменил файл на диске, Herdr остановит запись. Можно скопировать свои правки и перечитать файл.
 
 Редактировать можно локальные текстовые файлы UTF-8 до 1 МиБ. Файлы SSH и удалённых машин открываются для чтения. Черновики живут в памяти текущего сеанса. Перед выходом из Herdr сохраните нужные изменения.
+
+Для файлов в режиме просмотра и документов без правок подсветка подстраивается под смену темы. Если вы уже редактировали текст, текущие цвета сохраняются вместе с историей отмены до перечитывания файла.
+
+## Изменения Git
+
+Нажмите **+** у файла, чтобы перенести его в раздел **К коммиту**, или **−**, чтобы убрать. Кнопки **+ Все** и **− Все** работают со всей группой. Введите сообщение и нажмите **Создать коммит**. В коммит войдут только подготовленные изменения. Черновик сообщения хранится отдельно для каждого проекта в памяти сеанса.
+
+Числа **+** и **−** показывают количество добавленных и удалённых строк. Полосы сравнивают объём правок с самым большим изменением в списке. Итог по группе появляется, когда известны данные по всем файлам. На узкой панели остаются числа.
+
+Нажмите имя файла, чтобы развернуть сравнение. Стрелки справа переключают файлы одной группы, значок списка и `Esc` возвращают к изменениям. **Граф коммитов** можно свернуть. Ветка в заголовке меняет рабочую ветку, а выбор ветки у графа меняет только просматриваемую историю.
 
 ## Поиск в файлах
 
@@ -108,7 +124,7 @@
 
 ## Оркестрация агентов
 
-1. Откройте локальный или серверный проект и нажмите **Ctrl+Alt+O** (в русской раскладке **Ctrl+Alt+Щ**) или **+ → Оркестрация**.
+1. Откройте локальный или серверный проект и нажмите **Ctrl+Alt+O** (в русской раскладке **Ctrl+Alt+Щ**) или **Запуск → Оркестрация**.
 2. Откройте **Пайплайны** и выберите шаблон. Можно собрать команду вручную. Для готового кода начните с ревью, для новой задачи — с реализации.
 3. В строке **Раунды ревью** выберите от 1 до 10 проверок. Каждый новый раунд копирует предыдущий. Нажмите строку с моделью, чтобы настроить параметры и фокус ревью. Кнопки **↑** и **↓** меняют порядок, **×** удаляет раунд.
 4. Оставьте **Herdr · монитор** для управления из окна запуска или выберите **Ведущий агент**. Откройте **План запуска**, чтобы сверить модели, права и файлы контекста. Herdr проверит наличие CLI на компьютере, где будут работать агенты. Войти в аккаунт можно при запуске клиента.
@@ -139,7 +155,7 @@
 | --- | --- |
 | ![Ревьюеры работают в параллельных терминалах. Демонстрационные данные](layouts/previews/pipeline.png) | ![Аргументы Codex и Neon по одной правке. Демонстрационные данные](layouts/previews/consensus.png) |
 
-В окне видны текущий этап, модели, состояние и время работы каждой роли. Если Core передаёт расход токенов для всех запущенных ролей, внизу показана сумма. В остальных случаях **Оценка входных токенов** учитывает только длину сообщений, отправленных Herdr. По ней нельзя определить стоимость запуска.
+В окне видны текущий этап, модели, состояние и время работы каждой роли. Если клиент сообщает процент выполнения, он виден рядом со статусом и на полосе под ролью. Если Core передаёт расход токенов для всех запущенных ролей, внизу показана сумма. В остальных случаях **Оценка входных токенов** учитывает только длину сообщений, отправленных Herdr. По ней нельзя определить стоимость запуска.
 
 - **↗** открывает терминал роли. При статусе **Нужно внимание** проверьте запрос на вход или разрешение. При ошибке устраните причину и нажмите **Повторить** у нужной роли. Неполный ответ требует проверки, даже если агент уже ждёт новую задачу.
 - Монитор ждёт ответ на каждом шаге до 30 минут. Для роли Codex с явно выбранным уровнем **Длительная** (`persistent`) этот срок составляет 24 часа. После тайм-аута **Повторить** возобновляет наблюдение за тем же терминалом.
@@ -179,7 +195,7 @@
 
 Режим, число раундов и настройки ролей сохраняются для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
 
-Нужны установленные CLI выбранных агентов и их обычный вход. Если агент запрашивает вход или разрешение, откройте его терминал из списка **Агенты проекта**. Навык [herdr-orchestration](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md) поставляется вместе с макетом.
+Нужны установленные CLI выбранных агентов и их обычный вход. Если агент запрашивает вход или разрешение, откройте его терминал из списка **Агенты**. Навык [herdr-orchestration](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md) поставляется вместе с макетом.
 
 В SSH-проекте с включённой галочкой **Разрешить SSH агентам** все роли запускаются локально. Исполнитель и помощники работают с выбранной папкой через SSH. В пространстве из раздела **Машины Herdr** роли запускаются на этой машине, где должны быть установлены Herdr Core (`hc`) и нужные CLI. [Herdr Core](https://github.com/herdrdev/herdr-core#install)
 
@@ -197,23 +213,23 @@ Herdr автоматически подбирает навык по роли. М
 
 ### Добавить макет в уже установленный Herdr
 
-1. Установите настольный [Herdr App](https://herdr.dev/) и откройте его хотя бы один раз. Макет проверен с версией 0.1.18.
+1. Установите настольный [Herdr App](https://herdr.dev/) и откройте его хотя бы один раз. Обновлённый макет проверен в Herdr App 0.1.21.
 2. Скачайте проект или клонируйте репозиторий. Откройте PowerShell в папке, где лежит этот README, и выполните `.\install.ps1`.
 3. В Herdr нажмите `Ctrl+,`, откройте **Look** и выберите **Herdr RU/EN**. Сочетание `Ctrl+Shift+L` листает установленные макеты.
 
-Исходники можно редактировать в папке проекта. После сохранения снова выполните `.\install.ps1`, чтобы Herdr подхватил изменения. Скрипт копирует только файлы этого макета. Он находит профиль по `HERDR_APP_HOME`, затем по `XDG_CONFIG_HOME`, а по умолчанию использует `~/.config/herdr-app`.
+Исходники можно редактировать в папке проекта. После сохранения снова выполните `.\install.ps1`, чтобы Herdr подхватил изменения. Скрипт обновляет файлы макета и добавляет недостающие сочетания в `keys.json`. Существующие назначения сохраняются. Если файла ещё нет, в Windows сначала добавляются стандартные сочетания клавиш. Он находит профиль по `HERDR_APP_HOME`, затем по `XDG_CONFIG_HOME`, а по умолчанию использует `~/.config/herdr-app`.
 
 Для ручной установки скопируйте папку `mods/herdr-ru-en/` в `mods/` профиля, файлы `layouts/herdr-ru-en.json` и `layouts/herdr-ru-en.png` в `layouts/`, а `themes/herdr-night-run.json` в `themes/`. Этот же способ подходит для macOS и Linux. Для возврата к обычному виду выберите **Herdr** в настройках макета.
 
 ## English
 
-**Night Run** shows working, waiting and finished agents in cyan, amber and mint. Click a counter to jump to the next matching agent in the project. Choose **Settings → Look → Light → paper** for a light workspace or **Dark → herdr-night-run** to return.
+**Night Run** marks agents that need input with an amber exclamation point, working agents with a blue spinner, and finished agents with a mint check. A ring means idle. **No status** means the client has yet to report. When three or more agents have different states, click a counter to cycle through matching agents. **Limits** opens all local quotas, balances and reset times. [See the light workspace](layouts/previews/workspace-light.png). Choose **Settings → Look → Light → paper** for a light workspace or **Dark → herdr-night-run** to return.
 
-Terminals, including Claude Code and other CLI agent tabs, use the bundled Cascadia Mono font. You can adjust the text size in Herdr settings.
+The layout uses Geist for controls and the bundled Cascadia Mono font for terminals and source code. You can adjust the text size in Herdr settings.
 
-Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Launch** menu. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Project agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
+Under **Projects**, choose **Open folder** and select the directory containing your files. Click **Codex**, **AGY**, **DeepSeek** or **Claude** in the **Launch** menu. Each click opens a tab rooted in the selected project. Reopening the folder selects its existing tabs. **Files** follows the selected project. **Agents** shows its agent tabs, including tabs waiting for sign-in, and displays live status when the client reports it.
 
-Choose **Server**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** in the **Launch** menu. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
+Click **Choose server** on the welcome screen or click the server icon under **Projects**, select an SSH host or enter `user@host`, and open the project folder. Select **Allow agent SSH access** in the **Launch** menu. New agent sessions run on your computer and use your SSH client to work in the selected remote folder. Herdr saves the choice for the space. For Codex, this option enables shell networking for the new session.
 
 After a reboot, a saved tab may open a shell. Select **History → This project** or **All chats** at the bottom left, find the conversation and click **Resume**. It opens by ID in a new tab in its original folder without sending the task again. **Workspaces** switches to an open project or reopens its folder. Reopen SSH projects and enable **Allow agent SSH access** before resuming.
 
@@ -235,15 +251,17 @@ Use the magnifying glass in the **Files** tree or press `Ctrl+Alt+F` to search p
 
 **Claude** opens your usual Claude Code session. **DeepSeek** uses Claude Code with DeepSeek's Flash model and endpoint. On Windows the first DeepSeek tab accepts your API key through a masked prompt and protects it with Windows user encryption. Shift-click DeepSeek to replace it.
 
-New **Codex** terminals default to **GPT-6.3 Astra** with `max` reasoning effort. **AGY** defaults to **Gemini 4 Neon** with `xhigh` effort. Use the arrow beside either agent to change its settings. Astra also offers **Persistent** reasoning. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
+New **Codex** terminals default to **GPT-6.3 Astra** with `max` reasoning effort. **AGY** defaults to **Gemini 4 Neon** with `xhigh` effort. Use the gear beside either agent to change its settings. Astra also offers **Persistent** reasoning. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
 
 New **Codex** tabs, including orchestration roles, request the model’s maximum context window. GPT-6.3 Astra supports **872,000 tokens**. **Load CLI models** refreshes the limits from `max_context_window` in the cache. The Codex status line shows the percentage remaining and the window size. Run `/status` to see the number of tokens in use. Herdr passes these settings at launch and leaves your shared `config.toml` unchanged.
+
+**Changes** shows the Git index and working tree separately. Click **+** to stage files and **−** to unstage them. The bars compare added and deleted lines across files. Open a file to compare revisions, use the arrows to move between files in its group, and press `Esc` to return. You can collapse the graph to make room. On small screens the selected side panel can fill the work area. Click the tab to return.
 
 ### Agent orchestration
 
 Drag the editor or live monitor by its title bar. Drag the right edge to change width, the bottom edge to change height, or the bottom-right corner to change both. Herdr remembers each window’s size separately. Double-click the corner to restore the default size.
 
-Press **Ctrl+Alt+O** or choose **+ → Orchestration**. In **Pipelines**, start from **Quick fix**, **New feature**, **PR consensus · Codex + Neon** or **Parallel review**. To reuse a custom team across projects, enter a name and choose **Save team**. This pins the selected roles, models, reasoning, permissions and review settings. Tasks and context files stay with their project. **Undo selection** restores the previous team while the form is open.
+Press **Ctrl+Alt+O** or choose **Launch → Orchestration**. In **Pipelines**, start from **Quick fix**, **New feature**, **PR consensus · Codex + Neon** or **Parallel review**. To reuse a custom team across projects, enter a name and choose **Save team**. This pins the selected roles, models, reasoning, permissions and review settings. Tasks and context files stay with their project. **Undo selection** restores the previous team while the form is open.
 
 Choose 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between rounds. **Parallel** runs up to three reviewers at once and waits for all reviews before fixes. **Consensus** adds a vote and a discussion of disputed findings.
 

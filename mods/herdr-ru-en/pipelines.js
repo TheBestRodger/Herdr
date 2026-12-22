@@ -1,5 +1,5 @@
 import { shared, setShared } from "herdr";
-import { defaultAgentOptions, getAgentOptions, normalizeAgentOptions } from "./agent-options.js";
+import { defaultAgentOptions, getAgentOptions, normalizeAgentOptions } from "./agent-settings.js";
 import { roleSkills } from "./context-files.js";
 import { agentPresets } from "./projects.js";
 

@@ -46,7 +46,7 @@ export function openEditor({ space, cwd, on }, path, range = null) {
 
 export function attachEditor(place) {
   const key = editorKey(place, place.path);
-  const entry = { key, space: place.space, path: place.path, fresh: opening.delete(key), dirty: false, version: 0 };
+  const entry = { key, space: place.space, path: place.path, cwd: place.cwd, on: place.on, fresh: opening.delete(key), dirty: false, version: 0 };
   const draft = drafts.get(key);
   drafts.delete(key);
   bindEditor(entry);

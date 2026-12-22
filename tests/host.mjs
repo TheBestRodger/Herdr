@@ -66,7 +66,7 @@ export const closeOverlay = id => { host.closedOverlays.push(id); return null; }
 export const openOverlay = spec => host.openOverlay?.(spec);
 export const appHome = () => host.appHomeDir;
 export const home = () => host.homeDir;
-export const window = () => ({ active: true, visible: host.visible, platform: process.platform === "win32" ? "windows" : "linux" });
+export const window = () => ({ active: true, visible: host.visible, platform: process.platform === "win32" ? "windows" : "linux", ...host.windowInfo });
 export const shared = key => host.prefs.get(key);
 export const setShared = (key, value) => host.prefs.set(key, value);
 export const run = (command, args) => host.commands.push({ command, args });
@@ -75,11 +75,11 @@ export const settings = () => ({ zoom: host.zoom, theme: host.theme, font_size: 
 export const layout = () => host.layout;
 export const props = () => host.props;
 export const updates = () => ({ app: { ready: false } });
-export const keys = () => [];
-export const theme = () => ({});
+export const keys = () => host.keymap ?? [];
+export const theme = () => host.colors ?? {};
 export const noOp = () => {};
 export const knownAgents = options => host.knownAgents(options);
-export const machines = () => [];
+export const machines = () => host.machineList ?? [];
 export { noOp as setAgentOrder, noOp as nextCommand,
   noOp as checking, noOp as terminalRows };
 
@@ -175,7 +175,7 @@ export function v_virtual_list(id, count, size, key, render) {
 
 export function taskContext() {
   const tasks = [];
-  const cx = { notify: noOp, focus_handle: div, timer: { every: noOp },
+  const cx = { notify: noOp, focus_handle: div, timer: { every: noOp, after: (_ms, action) => cx.spawn(action) },
     bind_keys(bindings) { host.bindings.push(...bindings); return bindings.length; },
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     spawn(fn) {

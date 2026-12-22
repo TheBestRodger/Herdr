@@ -1,10 +1,12 @@
 // Derived from Herdr App 0.1.18, defaults/mods/spaces/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
-import { chooseProject, projectName, sshProject, sshProjects, unreportedAgentTabs } from "./projects.js";
+import { chooseProject, projectName, sshProject, sshProjects, folderName } from "./projects.js";
 import { chooseServer } from "./servers.js";
 import { projectExec as exec, sshExec, sshHost, sshLocation } from "./ssh.js";
-import { tr, language, counted } from "./language.js";
-import { pips, tally } from "./infographics.js";
+import { tr, language } from "./language.js";
+import { STATUS_ORDER, statusLabel, statusMark, statusOf } from "./infographics.js";
+import { icon, iconButton, isRail, sectionTitle, sidebarWidth } from "./workspace-ui.js";
+import { historyEntries, openWorkspace } from "./project-history.js";
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
 // grouped by machine when more than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Click to
@@ -12,19 +14,7 @@ import { pips, tally } from "./infographics.js";
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, agents, run, openOverlay, hc, theme, shared, setShared, watchFolder, window, layout, settings } from "herdr";
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-// The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
-const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+import { spaces, machines, panes, agents, run, openOverlay, hc, theme, shared, setShared, watchFolder, window } from "herdr";
 
 // Keep a project's Git information at its chosen root. Older spaces may have no stored folder.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -33,11 +23,11 @@ function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd;
 }
-const rowHeight = ({ tree }) => (tree ? 28 : 30);
+const rowHeight = ({ tree }) => (tree ? 31 : 35);
 const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
-const SIDE_MIN = 48;
+const SIDE_MIN = 46;
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 function where(s, ps, projects) {
   const project = sshProject(s, projects);
@@ -87,13 +77,15 @@ function spaceAvatar(name) {
   return EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?");
 }
 
-// A space speaks up only when something in it needs you.
-export function glyph(status) {
-  return status === "blocked" || status === "done" ? "●" : "·";
-}
-
-export function tone(t, status) {
-  return t[status] ?? t.unknown;
+// Labels on project initials need to stay legible on a custom space color.
+export function markInk(fill) {
+  const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})/i.exec(fill);
+  if (!match) return "#ffffff";
+  const [r, g, b] = match.slice(1).map(hex => {
+    const value = parseInt(hex, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? "#000000" : "#ffffff";
 }
 
 export default class Spaces {
@@ -106,8 +98,8 @@ export default class Spaces {
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its where() at the last look
     this.watching = new Map(); // local repos' pending folder watches
-    // Spaces made while this runs wait (at most a moment) for their git, so a
-    // worktree appears under its repo instead of jumping there.
+    // Show an opened folder immediately. Background worktrees can wait for
+    // Git, so they appear under their checkout without moving twice.
     this.shown = new Set(spaces().map((s) => s.id));
     this.born = {};
     this.pressed = null;
@@ -115,7 +107,6 @@ export default class Spaces {
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
-    this.crew = new Map(); // space -> its agents' statuses, unreported agent tabs as idle
     try {
       this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
       if (!this.reconnecting || typeof this.reconnecting !== "object" || Array.isArray(this.reconnecting)) this.reconnecting = {};
@@ -365,9 +356,9 @@ export default class Spaces {
   }
 
   // Spaces in order, each worktree space moved under its main checkout's.
-  ordered() {
-    const sp = spaces(), ps = panes(), projects = sshProjects();
-    const ready = (w) => this.shown.has(w.id) || where(w, ps, projects) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
+  ordered(sp) {
+    const ps = panes(), projects = sshProjects();
+    const ready = (w) => w.active || where(w, ps, projects) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
     const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps, projects)] ?? null }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
@@ -405,8 +396,8 @@ export default class Spaces {
   }
 
   // The rows, under a header per machine once one isn't this computer.
-  grouped(t, collapsed) {
-    const rows = this.ordered();
+  grouped(t, collapsed, sp) {
+    const rows = this.ordered(sp);
     const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -416,7 +407,7 @@ export default class Spaces {
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
-        || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
+        || sp.some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : tr("Loading…"));
     if (!remote.length) {
@@ -523,21 +514,21 @@ export default class Spaces {
   row({ w, i, g, tree }, t) {
     const on = w.active;
     const name = projectName(w);
-    const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
-    const colors = shared("space.colors") ?? {};
-    const color = colors[w.id] ?? "ansi6";
+    const origin = this.origins.get(w.id);
+    const fromIndex = this.dragIndex;
+    const color = this.colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .tooltip(sshProject(w)?.folder || w.folder || name)
+      .tooltip(this.projectHint(w, name)).accessibility_label(name).cursor_pointer()
       .px(8)
-      .h(rowHeight({ tree }))
+      .h(origin ? 48 : rowHeight({ tree }))
       .flex_none()
       .justify_center()
       .rounded(8)
       .when(on, (el) => el.bg(t.selected))
-      .when(on && this.night, el => el.child(div().absolute().left(0).top(6).bottom(6).w(3).rounded(2).bg(t.accent)))
+      .when(on, el => el.child(div().absolute().left(0).top(8).bottom(8).w(3).rounded(2).bg(t.accent)))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
@@ -574,48 +565,72 @@ export default class Spaces {
           .gap(9)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(name))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(name))
-          .child(g ? this.gitTail(g, tree, name, t) : div().flex_1())
-          .when(this.crew.has(w.id), el => el.child(this.crewPips(w.id, t)))
-          .when(!this.crew.has(w.id) && this.night && w.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-          .when(!this.crew.has(w.id) && this.night && (w.status === "blocked" || w.status === "done"), el => el.child(div().size(7).flex_none().rounded_full().bg(t[w.status]))),
+          .when(!tree, el => el.child(h_flex().size(20).flex_none().rounded(6).bg(fill).items_center().justify_center().text_size(11.5).font_semibold().text_color(markInk(fill)).child(spaceAvatar(name))))
+          .child(v_flex().flex_initial().min_w(SIDE_MIN).gap(2).when(Boolean(origin), el => el.flex_1())
+            .child(div().truncate().text_color(on ? t.foreground : t.muted)
+              .when(on, el => el.font_medium()).child(name))
+            .when(Boolean(origin), el => el.child(div().min_w(0).truncate().text_ellipsis_middle().text_size(11)
+              .text_color(t.dim).child(origin))))
+          .when(!origin, el => el.child(g && this.width >= 220 ? this.gitTail(g, tree, name, t) : div().flex_1()))
+          .when(!on && this.activity.has(w.id), el => el.child(this.projectStatus(w, t))),
       );
   }
 
-  // One dot per agent in the space; the tooltip spells out the counts.
-  crewPips(id, t) {
-    const statuses = this.crew.get(id);
-    const counts = tally(statuses);
-    const names = { blocked: "Waiting", working: "Working", done: "Ready", idle: "Inactive" };
-    const hint = [counted(statuses.length, "agent", "agents", "агент", "агента", "агентов"),
-      ...Object.entries(names).filter(([status]) => counts[status]).map(([status, label]) => `${tr(label)} ${counts[status]}`)].join(" · ");
-    return div().id(`crew-${id}`).flex_none().tooltip(hint).child(pips(t, statuses, 4));
+  projectHint(w, name) {
+    return [this.origins.get(w.id) || sshProject(w)?.folder || w.folder || name, this.activity.get(w.id)?.hint].filter(Boolean).join("\n");
+  }
+
+  projectStatus(w, t) {
+    const { state, count, hint } = this.activity.get(w.id);
+    return h_flex().id("crew-" + w.id).flex_none().gap(4).items_center().tooltip(hint)
+      .child(statusMark(t, state))
+      .when(count > 1, el => el.child(div().text_size(11).font_medium().text_color(t[state]).child(String(count))));
   }
 
   compact({ w, i }, t) {
     return railCell(h_flex()
       .id(`space-${w.id}`)
-      .tooltip(sshProject(w)?.folder || w.folder || projectName(w))
+      .tooltip(this.projectHint(w, projectName(w))).cursor_pointer()
       .relative()
       .w(RAIL_CELL)
-      .h(26)
+      .h(30)
       .rounded(6)
       .justify_center()
       .items_center()
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
-      .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
-      .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
+      .child(div().font_semibold().text_color(w.active ? t.foreground : t.muted).child(spaceAvatar(projectName(w))))
+      .when(this.activity.has(w.id), el => el.child(div().absolute().top(2).right(1).size(6).rounded(3)
+        .bg(t[this.activity.get(w.id).state]))));
+  }
+
+  saved(t) {
+    const saved = historyEntries([]).projects.filter(p => !p.open);
+    return v_flex().size_full().min_h(0).bg(t.chrome).px(8).text_size(13)
+      .child(h_flex().h(48).flex_none().px(7).items_center().child(sectionTitle(t, tr("Saved projects"), saved.length)))
+      .child(v_flex().id("saved-projects").flex_1().min_h(0).overflow_y_scrollbar()
+        .when(!saved.length, el => el.child(div().px(7).text_size(12).text_color(t.dim).child(tr("Folders you open will appear here."))))
+        .children(saved.map((project, i) => {
+          const label = project.name || folderName(project.folder, !project.machine && !project.target);
+          const origin = [project.target ?? project.machine, project.folder].filter(Boolean).join(" · ");
+          return h_flex().id("saved-" + i).h(48).px(7).gap(9).flex_none().items_center()
+            .rounded(7).cursor_pointer().tooltip(origin).accessibility_label(label + " · " + origin)
+            .hover(s => s.bg(t.hover)).on_click(() => openWorkspace(project))
+            .child(icon(project.machine || project.target ? "server" : "folder").text_color(t.muted))
+            .child(v_flex().flex_1().min_w(0).gap(2)
+              .child(div().truncate().text_color(t.foreground).child(label))
+              .child(div().truncate().text_ellipsis_middle().text_size(11).text_color(t.dim).child(origin)));
+        })));
   }
 
   render() {
     const t = theme();
-    this.night = settings().theme === "herdr-night-run";
-    const collapsed = narrow();
+    this.width = sidebarWidth();
+    const collapsed = isRail(this.width);
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
+    if (!sp.length && !collapsed && !this.machines.length) return this.saved(t);
     const ids = new Set(sp.map(p => p.id));
     const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
     let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;
@@ -626,14 +641,37 @@ export default class Spaces {
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
-    this.crew = new Map();
-    const reported = agents();
-    for (const p of sp) {
-      const mine = reported.filter(a => a.space === p.id);
-      const statuses = [...mine.map(a => a.status), ...unreportedAgentTabs(p, mine).map(() => "idle")];
-      if (statuses.length) this.crew.set(p.id, statuses);
+    this.colors = kept;
+    this.origins = new Map();
+    const names = new Map();
+    for (const project of sp) {
+      const name = projectName(project);
+      names.set(name, (names.get(name) ?? 0) + 1);
     }
-    const list = this.grouped(t, collapsed);
+    const remotes = sshProjects();
+    for (const project of sp) {
+      if (names.get(projectName(project)) <= 1) continue;
+      const ssh = sshProject(project, remotes);
+      this.origins.set(project.id, [ssh?.target || project.machine, ssh?.folder || project.folder].filter(Boolean).join(" · "));
+    }
+    this.dragIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
+    // Other projects surface only their most urgent state. The active project
+    // has its own detailed list below. Index reports once for all spaces.
+    const counts = new Map();
+    for (const agent of agents()) {
+      if (!counts.has(agent.space)) counts.set(agent.space, {});
+      const group = counts.get(agent.space), state = statusOf(agent.status);
+      group[state] = (group[state] ?? 0) + 1;
+    }
+    this.activity = new Map();
+    for (const project of sp) {
+      const byStatus = counts.get(project.id) ?? {};
+      const state = STATUS_ORDER.find(s => s !== "idle" && s !== "unknown" && (byStatus[s] || s === project.status));
+      if (!state) continue;
+      const count = byStatus[state] || 1;
+      this.activity.set(project.id, { state, count, hint: statusLabel(state) + " · " + count });
+    }
+    const list = this.grouped(t, collapsed, sp);
     // Bring the active space into view when it, or its place in the list, changes; a row already in view stays put.
     const active = sp.find(p => p.active)?.id;
     if (active !== this.revealed || this.activeAt !== this.revealedAt) {
@@ -642,25 +680,12 @@ export default class Spaces {
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13).relative().overflow_hidden()
-      .when(this.night && !collapsed && list.length <= 4, el => el
-        .on_size_change((size, cx) => {
-          const room = Math.floor((size.height / settings().zoom - 180) / 30);
-          if (room !== this.routeRows) { this.routeRows = room; cx.notify(); }
-        })
-        .when(this.routeRows >= list.length, panel => panel.child(svg("mods/herdr-ru-en/night-route.svg")
-          .absolute().right(0).bottom(0).w(300).h(154).text_color(t.accent).opacity(0.35))))
-      .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
-        .when(collapsed, el => el.h(56).pl(0).pr(0).flex_col().justify_center())
-        .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child(tr("Projects"))))
-        .child(h_flex().id("space-new").h(26).px(6).gap(4).flex_none().items_center().justify_center().rounded(6)
-          .tooltip(tr("Open folder")).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => chooseProject(cx)).child(svg("mods/workspace-chrome/plus.svg").size(14))
-          .when(!collapsed, el => el.child(tr("Open folder"))))
-        .child(h_flex().id("choose-server").h(26).px(5).gap(4).flex_none().items_center().rounded(6)
-          .tooltip(tr("Choose server")).accessibility_label(tr("Choose server")).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(chooseServer).child(svg("mods/workspace-chrome/server.svg").size(13))
-          .when(!collapsed, el => el.child(tr("Server")))))
-      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+      .child(h_flex().h(48).flex_none().pl(15).pr(10).gap(3).items_center().text_color(t.muted)
+        .when(collapsed, el => el.h(66).px(0).flex_col().justify_center())
+        .when(!collapsed, el => el.child(sectionTitle(t, tr("Projects"), sp.length)))
+        .child(iconButton(t, "space-new", tr("Open folder"), icon("folder-plus", 16), (_e, cx) => chooseProject(cx)))
+        .child(iconButton(t, "choose-server", tr("Choose server"), icon("server", 16), chooseServer)))
+      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(6).gap(2).overflow_y_scrollbar().track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })

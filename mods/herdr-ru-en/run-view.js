@@ -1,9 +1,10 @@
 import { div } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { theme } from "herdr";
-import { agentOptionLabels } from "./agent-options.js";
+import { agentOptionLabels } from "./agent-settings.js";
 import { withCodexModels } from "./codex-models.js";
 import { tr } from "./language.js";
+import { meter } from "./infographics.js";
 import { dragMarker } from "./pipeline-window.js";
 import { agents, reviewFocuses, reviewStrategies } from "./pipelines.js";
 
@@ -57,7 +58,7 @@ function button(t, engine, action, label, { key, hint, selected, primary, onClic
 
 function badge(t, status, progress) {
   const [label, tone] = statuses[status];
-  const percent = status === "working" && Number.isFinite(progress) ? " · " + Math.round(progress) + "%" : "";
+  const percent = status === "working" && Number.isFinite(progress) ? " · " + Math.round(Math.max(0, Math.min(100, progress))) + "%" : "";
   return h_flex().flex_none().items_center().gap(5).h(21).px(7).rounded(6)
     .bg(t[tone] + "1A").text_color(t[tone]).text_size(11.5).font_medium()
     .child(div().size(6).rounded(3).bg(t[tone])).child(tr(label) + percent);
@@ -96,7 +97,7 @@ function agentRow(t, engine, role, canRetry, narrow) {
   const detail = usage([role], narrow) || (role.native || focus ? settings : tr("Reasoning") + " · " + tr(labels.effort.label));
   const attention = status === "error" || status === "blocked";
   const color = t[statuses[status][1]];
-  const time = elapsedMs || role.startedAt != null ? duration(elapsedMs) : "—";
+  const time = elapsedMs || role.startedAt != null ? duration(elapsedMs ?? 0) : "—";
   const modelText = div().truncate().font_medium().text_size(12.5).tooltip(model + " · " + settings).child(model);
   const detailText = div().truncate().text_ellipsis_middle().text_size(11.5).text_color(t.muted).tooltip(detail).child(detail);
   return v_flex().flex_none().px(9).py(7).gap(5).rounded(7).border_1().bg(t.raised)
@@ -118,6 +119,8 @@ function agentRow(t, engine, role, canRetry, narrow) {
       }).w(28) : div().w(28).flex_none()))
     .when(narrow, el => el.child(h_flex().pl(9).gap(6).items_center()
       .child(modelText.flex_1().min_w(0)).child(detailText.flex_1().min_w(0).text_right())))
+    .when(status === "working" && Number.isFinite(role.progress), el =>
+      el.child(meter(t, { value: role.progress, height: 4, color })))
     .when(Boolean(message), el => el.child(div().pl(12).text_size(11.5).text_color(attention ? color : t.muted)
       .when(!attention, line => line.truncate().tooltip(message)).child(message)));
 }
@@ -224,6 +227,8 @@ export function runView(engine, cx, { width, height } = {}) {
       .child(div().flex_1().min_w(0).truncate().tooltip(config.scope).child(config.scope.replace(/\s+/g, " ").trim()))))
     .child(tracker(t, engine, step, status))
     .child(body)
+    .when(deciding && decisions.length > 1, el => el.child(
+      meter(t, { value: 100 * chosen / decisions.length, height: 4, color: ready ? t.done : t.accent })))
     .child(h_flex().flex_none().gap(7).items_center().border_t_1().border_color(t.border).pt(gap)
       .child(div().flex_1().min_w(0).truncate().text_ellipsis_middle().text_color(deciding ? t.foreground : t.muted)
         .when(Boolean(info), el => el.tooltip(info)).child(narrow && paged ? chosen + "/" + decisions.length : info))

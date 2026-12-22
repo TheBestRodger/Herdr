@@ -17,6 +17,7 @@ import "./files-open.test.mjs";
 import "./file-editor.test.mjs";
 import "./context-search.test.mjs";
 import "./history.test.mjs";
+import "./workspace-ui.test.mjs";
 
 const { default: Changes } = await import("../mods/herdr-ru-en/changes.js");
 const { default: Files } = await import("../mods/herdr-ru-en/files.js");
@@ -580,6 +581,67 @@ test("late machine searches cannot overwrite newer results or follow the user in
   assert.equal(panel.search.query.value(), "");
   assert.equal(panel.search.result, null);
   panel.close();
+});
+
+test("working diff navigation retains its group, exposes signs, and gives the graph its previous height on exit", async t => {
+  const root = project(t), cx = taskContext();
+  await git(root, "init", "-q");
+  for (const file of ["a.js", "b.js", "all-files"]) writeFileSync(join(root, file), "old\n");
+  await git(root, "add", ".");
+  await git(root, "commit", "-qm", "base");
+  for (const file of ["a.js", "b.js", "all-files"]) writeFileSync(join(root, file), "new\n");
+  await git(root, "add", "a.js");
+  writeFileSync(join(root, "a.js"), "also unstaged\n");
+  const panel = await changes(cx);
+  t.after(() => panel.close());
+  const buttons = () => renderButtons(panel, cx);
+  const click = async id => { buttons().get(id)({}, cx); await cx.drain(); };
+  assert.ok(buttons().has("index-unstaged-all-files") && buttons().has("index-unstaged-/all-files"));
+  assert.ok(!buttons().has("publish-branch"), "a local repo without a remote cannot publish");
+  await click("file-preview-unstaged-a.js");
+  assert.deepEqual(panel.open, { path: "a.js", group: "unstaged" });
+  assert.ok(panel.rows.some(row => row.kind === "+") && panel.rows.some(row => row.kind === "-"));
+  assert.ok(!buttons().has("discard-all") && !buttons().has("changes-graph"));
+  await click("prev-diff");
+  assert.deepEqual(panel.open, { path: "b.js", group: "unstaged" });
+  await click("next-diff");
+  assert.deepEqual(panel.open, { path: "a.js", group: "unstaged" });
+  await click("close-diff");
+  assert.ok(buttons().has("changes-graph"));
+  await click("toggle-graph");
+  await click("file-preview-staged-a.js");
+  assert.ok(!buttons().has("next-diff") && buttons().has("index-staged-a.js"));
+  await click("close-diff");
+  assert.ok(!buttons().has("changes-graph"));
+  await click("toggle-graph");
+  renderHandlers(panel, cx, "on_size_change").get("changes")({ width: 290, height: 360 }, cx);
+  assert.ok(buttons().has("changes-graph"), "an explicit choice survives a resize");
+});
+
+test("commit drafts stay with their project across language, panel and folder switches", async t => {
+  const root = project(t), cx = taskContext();
+  await git(root, "init", "-q");
+  writeFileSync(join(root, "sample.txt"), "new\n");
+  const original = host.space;
+  const panel = await changes(cx);
+  panel.input.set_value("часть 1");
+  panel.input.emit("change", cx);
+  selectLanguage("en");
+  assert.ok(renderText(panel, cx).includes("Commit"));
+  assert.equal(panel.input.value(), "часть 1");
+  host.space = { ...original, id: "another" };
+  panel.render(cx); await cx.drain();
+  assert.equal(panel.input.value(), "");
+  panel.input.set_value("part 2");
+  panel.input.emit("change", cx);
+  panel.close();
+  host.space = original;
+  const restored = await changes(cx);
+  t.after(() => restored.close());
+  assert.equal(restored.input.value(), "часть 1");
+  selectLanguage("ru");
+  assert.ok(renderText(restored, cx).includes("Создать коммит"));
+  assert.equal(restored.input.value(), "часть 1");
 });
 
 test("working files expose independent preview and stage buttons while commit files virtualize via on_item_click", async t => {
@@ -1861,11 +1923,24 @@ if (process.platform === "win32") {
     }
     assert.equal(existsSync(keysPath), true);
     const parsed = JSON.parse(readFileSync(keysPath, "utf8"));
+    assert.equal(parsed.global["ctrl-shift-p"], "app.palette");
+    assert.equal(parsed.global["ctrl-shift-t"], "tab.new");
+    assert.equal(parsed.terminal["ctrl-v"], "terminal.paste_image");
     assert.equal(parsed.terminal["ctrl-shift-y"], "herdr-ru-en.copy-view");
     assert.equal(parsed["layout:herdr-ru-en"]["ctrl-alt-f"], "herdr-ru-en.search-files");
     for (const key of ["ctrl-alt-o", "ctrl-alt-щ"]) {
       assert.equal(parsed["layout:herdr-ru-en"][key], "herdr-ru-en.orchestration");
     }
     assert.equal(parsed.terminal["ctrl-shift-f"], "terminal.search");
+
+    // Existing profiles keep both custom bindings and deliberate omissions.
+    const custom = { global: { "ctrl-shift-t": "app.help" }, terminal: { "ctrl-c": "terminal" } };
+    writeFileSync(keysPath, JSON.stringify(custom));
+    const again = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", installer, "-AppHome", appHome]);
+    assert.equal(again.code, 0, again.stderr);
+    const merged = JSON.parse(readFileSync(keysPath, "utf8"));
+    assert.deepEqual(merged.global, custom.global);
+    assert.equal(merged.terminal["ctrl-c"], "terminal");
+    assert.equal(merged.terminal["ctrl-shift-y"], "herdr-ru-en.copy-view");
   });
 }

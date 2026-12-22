@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { Button, Checkbox, Editor, EditorState, h_flex, Input, InputState, v_flex } from "gpui-base";
+import { Button, Checkbox, h_flex, InputState, v_flex } from "gpui-base";
 import { agents, checking, closeOverlay, focused, hc, openOverlay, pickFiles, pickFolder, terminals, theme } from "herdr";
 import {
   absolutePath, attachmentText, chatKey, checkLaunchProject, contextHistory, contextPath, contextProject, contextPrompt, contextSelection,
@@ -8,6 +8,8 @@ import {
   setDefaultRule, setSearchFolder, terminalReceipt,
 } from "./context-files.js";
 import { tr } from "./language.js";
+import { sourceEditor, sourceState, syncSyntax } from "./source-view.js";
+import { closePanel, icon, iconButton, panelHeader, searchField } from "./workspace-ui.js";
 import { reviewFocuses } from "./pipelines.js";
 import { activeSpace, agentPresets, isDeepSeek, sshProjectInstructions } from "./projects.js";
 import { chooseContextFolder } from "./servers.js";
@@ -73,6 +75,7 @@ export default class ContextPanel {
     this.catalog = {};
     this.errors = {};
     this.limits = new Map();
+    this.folded = new Set();
     this.view = "all";
     this.filter = InputState.new({});
     this.filter.on("change", (_e, cx) => { this.limits.clear(); cx.notify(); });
@@ -168,7 +171,7 @@ export default class ContextPanel {
       try {
         const text = await readContextFile(project, file);
         if (this.preview !== request || !this.current(key)) return;
-        this.editor = EditorState.new({ language: "md", readonly: true, soft_wrap: true, line_numbers: false, value: text });
+        this.editor = sourceState(file.path, { language: "md", readonly: true, soft_wrap: true, line_numbers: false, value: text });
       } catch (error) {
         if (this.preview === request) request.error = error.message || String(error);
       } finally {
@@ -259,19 +262,21 @@ export default class ContextPanel {
 
   fileRow(t, project, file, checked, agent) {
     const key = fileKey(file), title = describeFile(project, file), preview = tr("Preview file") + " · " + title;
-    const parts = file.path.split(/[/\\]/), name = parts.at(-1), detail = parts.length > 1 || project.target;
+    const parts = file.path.split(/[/\\]/), name = parts.at(-1);
     const rule = developmentRule(file), pinned = rule && defaultRule(agent, file);
+    const detail = !rule && (parts.length > 1 || project.target);
     const label = rule ? tr(rule.label) : /^skill\.md$/i.test(name) && parts.at(-2) ? parts.at(-2) : name;
     const pin = rule && tr(pinned ? "Remove from this CLI's defaults" : "Use by default for this CLI across projects") + " · " + label;
     return h_flex().flex_none().min_w(0).gap(4).items_center().tooltip(title)
-      .child(Checkbox.new("context-file-" + key).tab_index(0).checked(checked).h(detail ? 37 : 27).px(4).flex_1().min_w(0).flex().gap(6).items_center()
-        .rounded(4).cursor_pointer().hover(s => s.bg(t.hover)).accessibility_label(title)
+      .child(Checkbox.new("context-file-" + key).tab_index(0).checked(checked).h(detail ? 40 : 30).px(4).flex_1().min_w(0).flex().gap(6).items_center()
+        .rounded(5).cursor_pointer().hover(s => s.bg(t.hover)).accessibility_label(rule ? label : title)
         .on_change((value, cx) => { selectFile(project, agent, file, value); this.note = ""; cx.notify(); })
         .child(div().size(15).flex_none().flex().items_center().justify_center().rounded(3)
-          .border_1().border_color(checked ? t.accent : t.dim).text_color(t.accent).child(checked ? "✓" : ""))
+          .border_1().border_color(checked ? t.solid : t.dim)
+          .when(checked, el => el.bg(t.solid).text_color(t.solid_foreground).child(icon("check", 12))))
         .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().text_size(12).child(label))
-          .when(Boolean(detail), el => el.child(div().truncate().text_size(10.5).text_color(t.dim).child(rule ? parts.at(-2) : title)))))
+          .child(div().truncate().text_size(12.5).text_color(checked ? t.foreground : t.muted).child(label))
+          .when(Boolean(detail), el => el.child(div().truncate().text_ellipsis_middle().text_size(11).text_color(t.dim).child(title)))))
       .when(Boolean(rule), el => el.child(Button.new("context-default-" + key).tab_index(0).size(24).flex_none().flex().items_center()
         .justify_center().rounded(4).text_size(16).text_color(pinned ? t.accent : t.muted).cursor_pointer().hover(s => s.bg(t.hover))
         .tooltip(pin).accessibility_label(pin).on_click((_e, cx) => {
@@ -327,7 +332,20 @@ export default class ContextPanel {
               this.note = tr("Folder removed from search. Checked files stay selected.");
               cx.notify();
             }).child("×")));
-      } else body.child(div().pt(5).font_medium().child(tr(label)));
+      } else {
+        const folded = !filter && this.folded.has(label);
+        body.child(h_flex().id("context-group-" + label).h(28).px(4).gap(6).flex_none()
+          .items_center().rounded(5).cursor_pointer().hover(s => s.bg(t.hover))
+          .accessibility_label(tr(label)).when(!filter, el => el.on_click((_event, cx) => {
+            if (folded) this.folded.delete(label);
+            else this.folded.add(label);
+            cx.notify();
+          }))
+          .when(!filter, el => el.child(icon(folded ? "chevron-right" : "chevron-down", 12).text_color(t.dim)))
+          .child(div().min_w(0).truncate().text_size(12).font_semibold().child(tr(label)))
+          .when(visible.length > 0, el => el.child(div().text_size(11).text_color(t.dim).child(String(visible.length)))));
+        if (folded) { matches++; continue; }
+      }
       if (help) body.child(hint(tr(help)));
       if (this.errors[id]) {
         const problem = this.errors[id];
@@ -348,6 +366,7 @@ export default class ContextPanel {
     const chat = this.fixed ? null : activeChat();
     if (key !== this.key) {
       this.key = key;
+      this.folded.clear();
       this.closePreview();
       this.filter.set_value("");
       this.refresh(project, cx);
@@ -356,19 +375,22 @@ export default class ContextPanel {
       this.chatAddress = chat?.address;
       if (agentPresets.some(agent => agent.id === chat?.id)) this.agent = chat.id;
     }
-    const head = h_flex().h(36).px(10).gap(6).flex_none().items_center().border_b(1).border_color(t.border)
-      .child(div().flex_1().font_medium().child(tr("Agent context")))
-      .when(Boolean(project && !this.preview), el => el.child(button("context-refresh", tr("Refresh"), cx => this.refresh(project, cx))))
-      .when(Boolean(this.overlay), el => el.child(button("context-close", tr("Close"), () => closeOverlay(this.overlay))));
-    const panel = v_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13).child(head);
+    const head = panelHeader(t)
+      .child(div().flex_1().min_w(0).truncate().font_semibold().child(tr("Agent context")))
+      .when(Boolean(project && !this.preview), el => el.child(
+        iconButton(t, "context-refresh", tr("Refresh"), "↻", (_e, cx) => this.refresh(project, cx))))
+      .child(this.overlay ? iconButton(t, "context-close", tr("Close"), icon("x"), () => closeOverlay(this.overlay)) : closePanel(t));
+    const panel = v_flex().size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
+      .when(!this.overlay, el => el.rounded(8).border_1().border_color(t.border)).child(head);
     const hint = text => div().flex_none().text_size(11.5).text_color(t.muted).child(text);
     if (!project) return panel.child(div().p(10).child(hint(tr("Open a project folder to choose context files."))));
     if (this.preview) {
+      syncSyntax(this, cx, t, "editor");
       const title = describeFile(project, this.preview.file);
       return panel.child(h_flex().flex_none().p(6).items_center().gap(6)
-        .child(button("context-back", tr("Back"), cx => { this.closePreview(); cx.notify(); }))
-        .child(div().flex_1().min_w(0).truncate().tooltip(title).child(title)))
-        .child(this.editor ? Editor.new(this.editor).flex_1().min_h(0).w_full() : hint(this.preview.error || tr("Loading…")));
+        .child(iconButton(t, "context-back", tr("Back"), icon("chevron-left"), (_e, cx) => { this.closePreview(); cx.notify(); }))
+        .child(div().flex_1().min_w(0).truncate().text_ellipsis_middle().tooltip(title).child(title)))
+        .child(this.editor ? sourceEditor(this.editor).flex_1().min_h(0).w_full() : hint(this.preview.error || tr("Loading…")));
     }
     const agent = this.agent, inspected = chat?.id === agent ? chat : null;
     const team = this.team || teamChat(inspected);
@@ -379,7 +401,7 @@ export default class ContextPanel {
     const all = this.view === "all", history = this.view === "history";
     const findLabel = tr(remote ? "Find a file or enter a server path…" : "Find instruction file…");
     const location = [project.machine || project.target, project.folder].filter(Boolean).join(" · ");
-    const body = v_flex().id("context-files").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(5);
+    const body = v_flex().id("context-files").flex_1().min_h(0).overflow_y_scrollbar().p(9).gap(3);
     if (history) {
       const last = contextHistory(project, agent, inspected);
       if (!last.length) body.child(hint(tr(inspected ? "No context recorded for this tab." : "No context recorded for this agent yet.")));
@@ -400,20 +422,29 @@ export default class ContextPanel {
       for (const file of selected) body.child(this.fileRow(t, project, file, true, agent));
       if (!selected.length) body.child(hint(tr("No extra files selected.")));
     }
-    const tab = (id, label, view) => button(id, label, cx => { this.view = view; this.note = ""; cx.notify(); }, this.view === view);
-    return panel.child(v_flex().flex_none().p(8).gap(6)
-      .child(div().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(location).child(location))
-      .child(h_flex().flex_wrap().gap(4).children(agentPresets.map(({ id, name }) =>
-        button("context-agent-" + id, name, cx => { this.agent = id; this.note = ""; cx.notify(); }, id === agent))))
-      .child(h_flex().flex_wrap().gap(4)
+    const tab = (id, label, view) => {
+      const current = this.view === view;
+      return Button.new(id).tab_index(0).h(30).px(4).flex_none().flex().items_center()
+        .text_size(11.5).cursor_pointer().text_color(current ? t.accent : t.muted)
+        .hover(style => style.text_color(t.foreground)).border_b(2).border_color(current ? t.accent : t.background)
+        .accessibility_label(label).on_click((_e, cx) => { this.view = view; this.note = ""; cx.notify(); }).child(label);
+    };
+    return panel.child(v_flex().flex_none().px(12).pt(10).pb(7).gap(8).border_b(1).border_color(t.border)
+      .child(div().min_w(0).truncate().text_ellipsis_middle().text_size(11).text_color(t.muted).tooltip(location).child(location))
+      .child(h_flex().p(2).rounded(7).gap(2).items_center().bg(t.chrome).children(agentPresets.map(({ id, name }) =>
+        Button.new("context-agent-" + id).tab_index(0).flex_auto().min_w(0).flex().h(28).px(3).items_center().justify_center()
+          .rounded(5).text_size(12).cursor_pointer().accessibility_label(name).tooltip(name)
+          .when(id === agent, el => el.bg(t.selected).text_color(t.foreground).font_semibold())
+          .when(id !== agent, el => el.text_color(t.muted).hover(style => style.bg(t.hover).text_color(t.foreground)))
+          .on_click((_e, cx) => { this.agent = id; this.note = ""; cx.notify(); })
+          .child(div().min_w(0).truncate().child(name)))))
+      .child(h_flex().flex_wrap().justify_between().gap(2)
         .child(tab("context-choose", tr("All files"), "all"))
         .child(tab("context-selected", tr("Selected") + " · " + selected.length, "selected"))
         .child(tab("context-last", tr(inspected ? "In this tab" : "Last handoff"), "history")))
-      .when(all, el => el.child(h_flex().h(28).relative().items_center().rounded(5).border_1().border_color(t.input)
-        .when(!path, box => box.child(div().absolute().left(6).text_size(12).text_color(t.dim).child(findLabel)))
-        .child(Input.new(this.filter).h_full().w_full().px(6).text_size(12).accessibility_label(findLabel)))))
+      .when(all, el => el.child(searchField(t, this.filter, findLabel, "clear-context-filter", () => this.limits.clear()))))
       .child(body)
-      .child(v_flex().flex_none().p(8).gap(6).border_t(1).border_color(t.border)
+      .child(v_flex().flex_none().p(12).gap(8).border_t(1).border_color(t.border)
         .child(hint(tr(history ? "The CLI may also load instructions on its own." :
           team ? "Herdr assigns team skills automatically." : "Selected files apply to new launches of this agent.")))
         .when(Boolean(this.note), el => el.child(hint(this.note)))

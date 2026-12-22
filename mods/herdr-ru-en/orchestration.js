@@ -7,8 +7,8 @@ import {
 } from "./context-files.js";
 import { openContextDialog } from "./context-panel.js";
 import {
-  AGENT_SCHEMAS, agentEffortsForModel, agentOptionLabels, buildAgentArgs, loadCodexModels, normalizeAgentOptions,
-} from "./agent-options.js";
+  AGENT_SCHEMAS, agentEffortsForModel, agentOptionLabels, buildAgentArgs, normalizeAgentOptions,
+} from "./agent-settings.js";
 import { counted, language, tr } from "./language.js";
 import { localDeepSeekArgs, resolveMachineDeepSeekLauncher } from "./launchers.js";
 import {
@@ -16,12 +16,13 @@ import {
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { sshTarget } from "./ssh.js";
-import { codexWindowLabel, withCodexModels } from "./codex-models.js";
+import { codexWindowLabel, loadCodexModels, withCodexModels } from "./codex-models.js";
 import {
   MAX_REVIEW_ROUNDS, agents, cloneReviewStage, initialRoleOptions, loadPipeline, modes, pipelineSettings,
   preferencesKey, reviewFocuses, reviewStrategies, roleDefaults, selectedOptions, strategyFor, teamRoles,
 } from "./pipelines.js";
 import { PipelineLibrary, chip, planView } from "./pipeline-views.js";
+import { choice, icon } from "./workspace-ui.js";
 import { dragMarker, PipelineWindow } from "./pipeline-window.js";
 
 export { MAX_REVIEW_ROUNDS };
@@ -322,23 +323,10 @@ export default class Orchestration {
   optionGroup(sectionId, title, items, selected, onSelect) {
     const t = theme();
     return v_flex().flex_none().gap(5)
-      .child(div().text_size(11).font_medium().text_color(t.muted).child(tr(title)))
-      .child(h_flex().flex_wrap().gap(5)
-        .children(items.map(item => {
-          const active = selected === item.id;
-          const danger = Boolean(item.danger);
-          const activeBg = danger ? t.ansi1 + "28" : t.selected;
-          const activeBorder = danger ? t.ansi1 : t.accent;
-          const activeFg = danger ? t.ansi1 : t.foreground;
-          return Button.new(`${sectionId}-${item.id}`).tab_index(0)
-            .h(25).px(8).flex_none().items_center().justify_center().rounded(6).border_1()
-            .border_color(active ? activeBorder : t.border)
-            .bg(active ? activeBg : t.surface)
-            .text_size(11.5).text_color(active ? activeFg : t.muted).cursor_pointer()
-            .hover(s => s.bg(active ? activeBg : t.hover).text_color(danger ? t.ansi1 : t.foreground))
-            .on_click((_e, cx) => onSelect(item.id, cx))
-            .child(tr(item.label));
-        })));
+      .child(div().text_size(12).font_medium().text_color(t.muted).child(tr(title)))
+      .child(h_flex().flex_wrap().gap(5).children(items.map(item =>
+        choice(t, sectionId + "-" + item.id, tr(item.label), selected === item.id,
+          (_e, cx) => onSelect(item.id, cx), { danger: Boolean(item.danger) }))));
   }
 
   roleSection(role, slot, label, round) {
@@ -358,22 +346,18 @@ export default class Orchestration {
     const options = (title, items, field) => this.optionGroup(`orch-${sectionId}-${agentId}-${field}`,
       title, items, opts[field], (value, cx) => this.setRoleOption(role, slot, field, value, cx));
 
-    const summaryPill = (caption, value, { accent = false, danger = false } = {}) =>
-      h_flex().h(22).px(7).gap(4).flex_none().items_center().rounded(5).border_1()
-        .border_color(danger ? t.ansi1 : accent ? t.accent : t.border)
-        .bg(danger ? t.ansi1 + "22" : accent ? t.selected : t.surface)
-        .text_size(11)
-        .child(div().text_color(danger ? t.ansi1 : t.dim).child(caption + ":"))
-        .child(div().font_medium().text_color(danger ? t.ansi1 : t.foreground).child(value));
+    const detail = (title, value, changed = false) => div().min_w(0).truncate().text_size(11.5)
+      .tooltip(tr(title) + " · " + value).text_color(changed ? t.accent : t.muted).child(value);
+    const dot = () => div().flex_none().text_color(t.dim).child("·");
 
-    return v_flex().flex_none().p(10).gap(7).rounded(8).border_1()
-      .border_color(expanded ? t.accent : t.border).bg(t.raised)
-      .child(h_flex().flex_none().items_center().gap(6)
-        .child(div().w(96).flex_none().text_size(12).font_medium().text_color(t.muted)
+    return v_flex().flex_none().px(10).py(7).gap(4).rounded(8).border_1()
+      .border_color(expanded ? t.accent : t.border).bg(t.surface)
+      .child(h_flex().flex_none().items_center().gap(5)
+        .child(div().w(95).flex_none().text_size(12.5).font_semibold().text_color(t.foreground)
           .tooltip(roleSkills[role]).child(label))
-        .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6)
-          .children(choices.map(({ id, name }) => chip(sectionId + "-" + id, name, agentId === id,
-            (_e, cx) => this.selectRoleAgent(slot, id, cx), label + " · " + name))))
+        .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(2)
+          .children(choices.map(({ id, name }) => choice(t, sectionId + "-" + id, name, agentId === id,
+            (_e, cx) => this.selectRoleAgent(slot, id, cx), { quiet: true, hint: label + " · " + name }))))
         .when(Boolean(round && this.reviewStages.length > 1), row => {
           const removeLabel = tr("Remove review round") + " " + round;
           for (const [offset, direction, icon, caption] of [[-1, "up", "↑", "Move up"], [1, "down", "↓", "Move down"]]) {
@@ -386,22 +370,23 @@ export default class Orchestration {
             (_e, cx) => this.removeReviewStage(slot, cx), removeLabel).tooltip(removeLabel));
         }))
       .when(Boolean(agentId && schema && labels), el => el.child(
-        Button.new(`orch-toggle-${sectionId}`).tab_index(0).w_full().px(4).py(3).rounded(6)
-          .flex().items_center().gap(6).cursor_pointer().hover(s => s.bg(t.hover))
+        Button.new(`orch-toggle-${sectionId}`).tab_index(0).w_full().min_h(24).px(4).py(2).rounded(5)
+          .flex().items_center().gap(8).cursor_pointer().hover(s => s.bg(t.hover))
           .tooltip(tr("Configure model, reasoning and permissions"))
           .accessibility_label(`${label} · ${tr("Configure model, reasoning and permissions")}`)
           .on_click((_e, cx) => this.toggleRole(slot, cx))
-          .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(5)
-            .when(Boolean(round), el => el.child(summaryPill(tr("Focus"), tr(focus.label), { accent: Boolean(slot.focus) })))
-            .child(summaryPill(tr("Model"), tr(labels.model.label), { accent: opts.model !== defaults.model }))
-            .when(agentId === "codex", row => row.child(summaryPill(tr("Max context window"), codexWindowLabel(opts.model))))
-            .child(summaryPill(tr("Reasoning"), tr(labels.effort.label), { accent: opts.effort !== defaults.effort }))
-            .child(summaryPill(tr("Permissions"), tr(labels.permission.label), {
-              accent: opts.permission !== defaults.permission,
-              danger: Boolean(labels.permission.danger),
-            })))
-          .child(div().flex_none().px(3).text_size(11).text_color(expanded ? t.accent : t.dim)
-            .child(expanded ? "▴" : "▾")),
+          .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6)
+            .child(detail("Model", tr(labels.model.label), opts.model !== defaults.model))
+            .when(agentId === "codex", row => row.child(dot())
+              .child(h_flex().flex_none().items_center().gap(3)
+                .child(detail("Max context window", codexWindowLabel(opts.model)))
+                .child(div().text_size(11.5).text_color(t.muted).child(tr("tokens")))))
+            .when(opts.effort !== "default", row => row.child(dot())
+              .child(detail("Reasoning", tr(labels.effort.label), opts.effort !== defaults.effort)))
+            .when(Boolean(round && slot.focus), row => row.child(dot()).child(detail("Focus", tr(focus.label), true))))
+          .child(detail("Permissions", tr(labels.permission.label), opts.permission !== defaults.permission)
+            .flex_none().font_medium().when(Boolean(labels.permission.danger), cell => cell.text_color(t.ansi1)))
+          .child(icon(expanded ? "chevron-down" : "chevron-right", 14).text_color(expanded ? t.accent : t.dim))
       ))
       .when(expanded && Boolean(schema), el => el.child(
         v_flex().flex_none().pt(8).gap(9).border_t(1).border_color(t.border)
@@ -439,11 +424,12 @@ export default class Orchestration {
   }
 
   editor(narrow) {
+    const t = theme();
     const counts = Array.from({ length: MAX_REVIEW_ROUNDS }, (_, index) => index + 1);
     const strategy = strategyFor(this);
     const hint = this.managed && strategy.id === "sequential" ? "Each round checks the previous fixes."
       : this.managed && strategy.id === "parallel" ? "Wait for all reviews before applying fixes." : strategy.hint;
-    return v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().mode("always").px(16).pb(10).gap(9)
+    return v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(8).gap(8)
         .child(h_flex().flex_none().items_center().gap(6).when(narrow, row => row.flex_col().items_start())
           .child(h_flex().flex_none().gap(6).flex_wrap()
           .children([[true, "Herdr · live"], [false, "Lead agent"]].map(([managed, label]) =>
@@ -454,10 +440,12 @@ export default class Orchestration {
         .child(h_flex().flex_none().flex_wrap().gap(6).children(modes.map(({ id, label, noTest }) => chip(id, tr(this.tester.agent ? label : noTest), this.mode === id,
           (_e, cx) => { if (this.mode === id) return; this.mode = id; this.preferencesDirty = true; cx.notify(); }))))
         .child(this.roleSection("implement", this.implementer, tr("Implementer")))
-        .child(h_flex().flex_none().items_center().flex_wrap().gap(6)
-          .child(div().text_size(12).font_medium().child(tr("Review rounds")))
-          .children(counts.map(count => chip("review-rounds-" + count, String(count),
-            this.reviewStages.length === count, (_e, cx) => this.setReviewRounds(count, cx), tr("Review rounds") + " · " + count))))
+        .child(h_flex().flex_none().items_center().flex_wrap().gap(8)
+          .child(div().text_size(12.5).font_medium().child(tr("Review rounds")))
+          .child(h_flex().flex_wrap().p(2).gap(2).rounded(7).bg(t.chrome)
+            .children(counts.map(count => choice(t, "review-rounds-" + count, String(count),
+              this.reviewStages.length === count, (_e, cx) => this.setReviewRounds(count, cx),
+              { quiet: true, hint: tr("Review rounds") + " · " + count }).w(28).px(0).h(25)))))
         .when(this.reviewStages.length > 1, el => el.child(h_flex().flex_none().items_center().gap(6)
           .when(narrow, row => row.flex_col().items_start())
           .child(h_flex().flex_none().gap(6).flex_wrap()
@@ -502,8 +490,8 @@ export default class Orchestration {
       .child(h_flex().flex_none().px(16).py(narrow ? 8 : 12).items_center().gap(8).cursor_grab()
         .child(dragMarker())
         .child(v_flex().flex_1().min_w(0).gap(3)
-          .child(div().truncate().text_size(narrow ? 15 : 18).font_medium().child(tr("Orchestration")))
-          .child(div().truncate().text_size(11).text_color(t.muted).tooltip(location).child(location)))
+          .child(div().truncate().text_size(narrow ? 15 : 17).font_semibold().child(tr("Orchestration")))
+          .child(div().truncate().text_ellipsis_middle().text_size(11.5).text_color(t.muted).tooltip(location).child(location)))
         .when(!this.launching, el => el
           .when(!this.showPlan, row => row.child(chip("orch-pipelines", tr("Pipelines"), false, (_e, cx) => this.openLibrary(cx))))
           .child(chip("orch-plan", tr(this.showPlan ? "Back" : "Launch plan"), this.showPlan, (_e, cx) => this.togglePlan(cx)))))
