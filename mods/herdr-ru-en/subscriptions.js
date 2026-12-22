@@ -8,6 +8,9 @@ import { agentPresets } from "./projects.js";
 
 const interval = 5 * 60 * 1000;
 const backoffInterval = 30 * 60 * 1000;
+const readerTimeout = 35 * 1000;
+const stalePendingTimeout = readerTimeout + 10 * 1000;
+const waitStep = 50;
 const statuses = {
   loading: "Loading…", signin: "sign in", key: "no key", badKey: "check key",
   api: "API billing", missing: "not installed", unknown: "unavailable",
@@ -70,71 +73,131 @@ export function quotaSummary(data, width) {
 }
 
 // Herdr may mount the footer and its detail popup at the same time.
-// Share only the normalized results and in-flight reads between those views.
+// Share normalized results in module memory, but keep host tasks bound to each
+// view so closing a popup can never strand another copy on a dead promise.
 const records = new Map();
+const activeRuns = new Map();
+let generation = 0;
+let forceRequestedGen = 0;
 
-async function updateMany(ids, { force = false } = {}) {
-  const now = Date.now();
-  const due = ids.filter(id => {
-    const prev = records.get(id);
-    if (prev?.pending) return false;
-    return force || !prev || now - prev.at >= ttlFor(prev.value);
-  });
-  if (due.length) {
-    const run = (async () => {
+export function resetQuotaCache() {
+  records.clear();
+  activeRuns.clear();
+  generation = 0;
+  forceRequestedGen = 0;
+}
+
+function isRunAlive(run, now = Date.now()) {
+  if (!run || run.done || run.abandoned) return false;
+  if (run.owner?.closed) return false;
+  if (run.task?.is_done?.()) return false;
+  if (now - run.startedAt >= stalePendingTimeout) return false;
+  return true;
+}
+
+function clearRun(run) {
+  for (const id of run.ids) {
+    if (activeRuns.get(id) === run) activeRuns.delete(id);
+  }
+}
+
+function pruneStaleRuns(now = Date.now()) {
+  for (const [id, run] of activeRuns) {
+    if (!isRunAlive(run, now)) {
+      run.abandoned = true;
+      activeRuns.delete(id);
+    }
+  }
+}
+
+function isDue(entry, now, targetGen = forceRequestedGen) {
+  if (!entry?.at) return true;
+  if (targetGen > 0 && (entry.gen ?? 0) < targetGen) return true;
+  return now - entry.at >= ttlFor(entry.value);
+}
+
+function startRead(due, owner, cx) {
+  const run = {
+    ids: [...due],
+    startedAt: Date.now(),
+    done: false,
+    abandoned: false,
+    owner,
+    task: null,
+  };
+  for (const id of run.ids) activeRuns.set(id, run);
+  try {
+    run.task = cx.spawn(async () => {
+      if (run.abandoned || owner.closed) { clearRun(run); return; }
       let parsed = null;
       try {
         const file = appHome() + "/mods/herdr-ru-en/quota-reader.cjs";
-        const response = await exec("node", [file, "all", ...due], { timeout: 35000 });
+        const response = await exec("node", [file, "all", ...run.ids], { timeout: readerTimeout });
         if (response.code !== 0) throw new Error("quota reader");
         parsed = JSON.parse(response.stdout);
       } catch {
         parsed = null;
+      } finally {
+        if (!run.abandoned && !owner.closed) {
+          const finished = Date.now();
+          const commitGen = ++generation;
+          for (const id of run.ids) {
+            const value = parsed && typeof parsed[id] === "object" && parsed[id] ? parsed[id] : { state: "unknown" };
+            records.set(id, { at: finished, value, gen: commitGen });
+          }
+          run.done = true;
+        }
+        clearRun(run);
       }
-      const finished = Date.now();
-      for (const id of due) {
-        const rec = records.get(id);
-        if (!rec) continue;
-        rec.value = parsed && typeof parsed[id] === "object" && parsed[id] ? parsed[id] : { state: "unknown" };
-        rec.at = finished;
-        rec.pending = null;
-      }
-    })();
-    for (const id of due) {
-      const prev = records.get(id);
-      const rec = { at: prev?.at ?? 0, value: prev?.value, pending: run };
-      records.set(id, rec);
-    }
-    await run;
+    });
+  } catch (error) {
+    run.abandoned = true;
+    clearRun(run);
+    throw error;
   }
-  const wait = [...new Set(ids.map(id => records.get(id)?.pending).filter(Boolean))];
-  if (wait.length) await Promise.all(wait);
-  return Object.fromEntries(ids.map(id => {
-    const rec = records.get(id);
-    return [id, { at: rec?.at ?? 0, value: rec?.value }];
-  }));
+  return run;
 }
 
 export class Subscriptions {
   constructor(options, cx) {
     this.details = options.quotaDetails === true;
+    this.closed = false;
     this.width = 0;
     this.data = { ...(options.quotaData ?? {}) };
     this.syncFromCache();
     this.loading = false;
+    this.loadingSince = 0;
+    this.refreshSeq = 0;
     if (checking()) return;
     this.refresh(cx);
     cx.timer.every(15000, tick => {
-      if (window()?.visible !== false) this.refresh(tick);
+      if (!this.closed && window()?.visible !== false) this.refresh(tick);
     });
+  }
+
+  close() {
+    this.closed = true;
+    this.refreshSeq++;
+    this.loading = false;
+    for (const [id, run] of activeRuns) {
+      if (run.owner === this) {
+        run.abandoned = true;
+        activeRuns.delete(id);
+        try { run.task?.cancel?.(); } catch {}
+      }
+    }
   }
 
   syncFromCache() {
     let updated = false;
     for (const { id } of agentPresets) {
       const sharedRec = records.get(id);
-      if (sharedRec?.at && sharedRec.at > (this.data[id]?.at ?? 0)) {
-        this.data[id] = { at: sharedRec.at, value: sharedRec.value };
+      if (!sharedRec?.at) continue;
+      const local = this.data[id];
+      const localAt = local?.at ?? 0;
+      const newer = sharedRec.at > localAt || (sharedRec.at === localAt && (sharedRec.gen ?? 0) > (local?.gen ?? 0));
+      if (newer) {
+        this.data[id] = { at: sharedRec.at, value: sharedRec.value, gen: sharedRec.gen ?? 0 };
         updated = true;
       }
     }
@@ -142,20 +205,60 @@ export class Subscriptions {
   }
 
   refresh(cx, { force = false } = {}) {
+    if (this.closed) return;
     if (this.syncFromCache() && !force) cx.notify();
     const now = Date.now();
+    pruneStaleRuns(now);
     const ids = agentPresets.map(a => a.id);
-    const due = force ? ids : ids.filter(id => now - (this.data[id]?.at ?? 0) >= ttlFor(this.data[id]?.value));
-    if (!due.length || (this.loading && !force)) return;
+    let targetGen = forceRequestedGen;
+    if (force) {
+      targetGen = ++generation;
+      forceRequestedGen = Math.max(forceRequestedGen, targetGen);
+    }
+    const due = force ? ids : ids.filter(id => isDue(this.data[id], now, targetGen));
+    if (!due.length) return;
+    if (this.loading && !force && now - this.loadingSince < stalePendingTimeout) return;
+    const seq = ++this.refreshSeq;
     this.loading = true;
+    this.loadingSince = now;
     if (force) cx.notify();
+    const needStart = due.filter(id => !isRunAlive(activeRuns.get(id), now));
+    const startedByUs = new Set(needStart);
+    try {
+      if (needStart.length) startRead(needStart, this, cx);
+    } catch (error) {
+      if (this.refreshSeq === seq) this.loading = false;
+      throw error;
+    }
     cx.spawn(async task => {
       try {
-        const next = await updateMany(due, { force });
-        Object.assign(this.data, next);
+        while (!this.closed && this.refreshSeq === seq) {
+          const currentNow = Date.now();
+          pruneStaleRuns(currentNow);
+          const pending = due.filter(id => isDue(records.get(id), currentNow, targetGen));
+          if (!pending.length) break;
+          const retryIds = pending.filter(id => !startedByUs.has(id) && !isRunAlive(activeRuns.get(id), currentNow));
+          if (retryIds.length) {
+            for (const id of retryIds) startedByUs.add(id);
+            startRead(retryIds, this, task);
+          }
+          const runs = [...new Set(pending.map(id => activeRuns.get(id)).filter(Boolean))];
+          if (!runs.length) break;
+          // Resume through our own host task so another copy's close cannot strand us.
+          while (!this.closed && this.refreshSeq === seq && runs.some(run => isRunAlive(run))) {
+            await task.sleep(waitStep);
+          }
+          if (this.closed || this.refreshSeq !== seq) return;
+          this.syncFromCache();
+          if (runs.every(run => run.done)) break;
+          if (pending.every(id => startedByUs.has(id) || isRunAlive(activeRuns.get(id)))) break;
+        }
       } finally {
-        this.loading = false;
-        task.notify();
+        if (this.refreshSeq === seq) {
+          this.syncFromCache();
+          this.loading = false;
+          if (!this.closed) task.notify();
+        }
       }
     });
   }
@@ -172,7 +275,10 @@ export class Subscriptions {
     const showPeriod = this.width >= 106 + visible.length * 183;
     const button = (id, hint) => Button.new(id).tab_index(0).flex().h(24).px(5).gap(6).items_center()
       .rounded(5).min_w(0).cursor_pointer().hover(s => s.bg(t.hover))
-      .tooltip(hint).accessibility_label(hint).on_click(() => this.open());
+      .tooltip(hint).accessibility_label(hint).on_click((_e, cx) => {
+        if (cx) this.refresh(cx);
+        this.open();
+      });
     return h_flex().id("quota-strip").flex_1().min_w(0).gap(5).items_center().justify_center()
       .on_size_change((size, cx) => {
         const width = Math.round(size.width / settings().zoom);
@@ -194,6 +300,7 @@ export class Subscriptions {
   }
 
   panel() {
+    this.syncFromCache();
     const t = theme();
     const latest = Math.max(0, ...agentPresets.map(agent => this.data[agent.id]?.at ?? 0));
     const ago = updatedAgo(latest);

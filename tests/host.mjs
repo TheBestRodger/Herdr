@@ -26,6 +26,7 @@ export async function exec(program, args, { cwd, timeout = 30000, on } = {}) {
   host.calls.push({ program, args });
   if (on) return host.execOnMachine(on, program, args);
   if ((program === "ssh" || program === "ssh.exe") && host.execSsh) return host.execSsh(args);
+  if (host.execLocal) return host.execLocal(program, args, { cwd, timeout });
   try {
     const request = execute(program, args, { cwd, timeout, maxBuffer: 8 << 20, windowsHide: true,
       env: { ...process.env, GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",

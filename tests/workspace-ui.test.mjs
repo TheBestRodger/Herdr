@@ -10,7 +10,7 @@ const { default: Spaces, markInk } = await import("../mods/herdr-ru-en/spaces.js
 const { default: Status, statusLayout } = await import("../mods/herdr-ru-en/workspace-status.js");
 const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
 const { diffScale, diffTotals, diffWidths, levelColor, windowLeft, projectActivity } = await import("../mods/herdr-ru-en/infographics.js");
-const { quotaSummary, Subscriptions } = await import("../mods/herdr-ru-en/subscriptions.js");
+const { quotaSummary, resetQuotaCache, Subscriptions } = await import("../mods/herdr-ru-en/subscriptions.js");
 const { findBlock, toggleSidebar } = await import("../mods/herdr-ru-en/workspace-ui.js");
 const { selectLanguage, language, tr } = await import("../mods/herdr-ru-en/language.js");
 const { agentLaunchCatalog } = await import("../mods/herdr-ru-en/agent-catalog.js");
@@ -481,4 +481,188 @@ test("footer uses the whole window and shows working and total counts only for t
     assert.ok(available >= 108, "room for the limits popup");
     assert.equal(start + available / 2, width / 2);
   }
+});
+
+function copyContext() {
+  const handles = [];
+  const tasks = [];
+  let notified = 0;
+  const cx = {
+    notify() { notified++; },
+    notified: () => notified,
+    focus_handle: () => ({}),
+    timer: { every: () => ({ cancel() {}, is_done: () => false }), after: (_ms, action) => cx.spawn(action) },
+    sleep: ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, 5)).unref()),
+    spawn(fn) {
+      let done = false;
+      const handle = { is_done: () => done, cancel() { done = true; } };
+      handles.push(handle);
+      tasks.push(Promise.resolve().then(() => fn(cx)).finally(() => { done = true; }));
+      return handle;
+    },
+    killCopy() {
+      for (const handle of handles) handle.cancel();
+    },
+    async drain() { while (tasks.length) await tasks.shift(); },
+  };
+  return cx;
+}
+
+test("closing the limits popup during an in-flight read never strands the footer in infinite loading", async t => {
+  const { overlays } = fixture(t);
+  t.after(() => resetQuotaCache());
+  resetQuotaCache();
+  host.appHomeDir = "/herdr";
+
+  let calls = 0;
+  const payload = left => JSON.stringify({
+    codex: { state: "ok", rows: [{ group: "", minutes: 10080, left, reset: 1798385016 }] },
+    agy: { state: "ok", rows: [{ group: "Gemini Models", minutes: 300, left: 44, reset: 1797991083 }] },
+    deepseek: { state: "ok", balances: [{ currency: "USD", amount: "4.07" }] },
+    claude: { state: "signin" },
+  });
+
+  // First call comes from the transient popup and mimics Herdr stranding a closed
+  // copy's HostModule exec promise forever (never resolves, never rejects).
+  host.execLocal = () => {
+    calls++;
+    if (calls === 1) return new Promise(() => {});
+    return Promise.resolve({ code: 0, stdout: payload(56), stderr: "" });
+  };
+
+  const popupCx = copyContext();
+  const popup = new Status();
+  popup.init({ quotaDetails: true }, popupCx);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  assert.equal(popup.quotas.loading, true);
+
+  // Footer starts while the popup's read is in flight, then the popup closes.
+  const footerCx = copyContext();
+  const footer = new Status();
+  footer.init({}, footerCx);
+  footer.quotas.width = 1000;
+  await Promise.resolve();
+  assert.equal(calls, 1, "footer joins the popup's in-flight read instead of duplicating it");
+  assert.equal(footer.quotas.loading, true);
+
+  popup.close();
+  popupCx.killCopy();
+
+  await footerCx.drain();
+  assert.equal(calls, 2);
+  assert.equal(footer.quotas.loading, false);
+  const stripText = renderText(footer, footerCx);
+  assert.ok(stripText.includes("Codex") && stripText.includes("56%") && stripText.includes("4.07 USD"));
+
+  // Even if a copy's host task is cancelled without close(), is_done() unblocks recovery.
+  resetQuotaCache();
+  calls = 0;
+  const rogueCx = copyContext();
+  const rogue = new Status();
+  rogue.init({ quotaDetails: true }, rogueCx);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  const footer2Cx = copyContext();
+  const footer2 = new Status();
+  footer2.init({}, footer2Cx);
+  footer2.quotas.width = 1000;
+  await Promise.resolve();
+  rogueCx.killCopy();
+  await footer2Cx.drain();
+  assert.equal(calls, 2);
+  assert.equal(footer2.quotas.loading, false);
+  assert.ok(renderText(footer2, footer2Cx).includes("56%"));
+
+  // Opening the popup from the footer starts due reads on the footer itself, so
+  // closing the popup mid-flight keeps the single footer read alive.
+  resetQuotaCache();
+  let resolveFooterRead;
+  calls = 0;
+  host.execLocal = () => {
+    calls++;
+    return new Promise(resolve => { resolveFooterRead = resolve; });
+  };
+  const expired = Object.fromEntries(["codex", "agy", "deepseek", "claude"]
+    .map(id => [id, { at: Date.now() - 10 * 60 * 1000, value: { state: "unknown" } }]));
+  const barCx = copyContext();
+  const bar = new Status();
+  bar.init({ quotaData: Object.fromEntries(["codex", "agy", "deepseek", "claude"].map(id => [id, { at: Date.now(), value: { state: "unknown" } }])) }, barCx);
+  bar.quotas.width = 1000;
+  bar.quotas.data = expired;
+  renderButtons(bar, barCx).get("all-quotas")({}, barCx);
+  await Promise.resolve();
+  assert.equal(calls, 1);
+  const openedCx = copyContext();
+  const opened = new Status();
+  opened.init(overlays.pop().props, openedCx);
+  await Promise.resolve();
+  assert.equal(calls, 1, "popup joins the footer's in-flight read instead of duplicating it");
+  opened.close();
+  openedCx.killCopy();
+  resolveFooterRead({ code: 0, stdout: payload(73), stderr: "" });
+  await barCx.drain();
+  assert.equal(calls, 1);
+  assert.equal(bar.quotas.loading, false);
+  assert.ok(renderText(bar, barCx).includes("73%"));
+  bar.close();
+  footer.close();
+  footer2.close();
+});
+
+test("cancelling a manual refresh in the popup still refreshes on the footer and recovers after synchronous errors", async t => {
+  const { overlays } = fixture(t);
+  t.after(() => resetQuotaCache());
+  resetQuotaCache();
+  host.appHomeDir = "/herdr";
+
+  let calls = 0;
+  const payload = left => JSON.stringify({
+    codex: { state: "ok", rows: [{ group: "", minutes: 10080, left, reset: 1798385016 }] },
+    agy: { state: "ok", rows: [{ group: "Gemini Models", minutes: 300, left: 40, reset: 1797991083 }] },
+    deepseek: { state: "ok", balances: [{ currency: "USD", amount: "4.07" }] },
+    claude: { state: "signin" },
+  });
+
+  host.execLocal = () => {
+    calls++;
+    if (calls === 1) return Promise.resolve({ code: 0, stdout: payload(50), stderr: "" });
+    if (calls === 2) return new Promise(() => {});
+    if (calls === 3) throw new Error("sync exec failure");
+    return Promise.resolve({ code: 0, stdout: payload(31), stderr: "" });
+  };
+
+  const footerCx = copyContext();
+  const footer = new Status();
+  footer.init({}, footerCx);
+  footer.quotas.width = 1000;
+  await footerCx.drain();
+  assert.ok(renderText(footer, footerCx).includes("50%"));
+
+  // Open popup, click Refresh, and close popup while its exec is stranded.
+  renderButtons(footer, footerCx).get("all-quotas")({}, footerCx);
+  const popupCx = copyContext();
+  const popup = new Status();
+  popup.init(overlays.pop().props, popupCx);
+  renderButtons(popup, popupCx).get("quota-refresh")({}, popupCx);
+  await Promise.resolve();
+  assert.equal(calls, 2);
+  popup.close();
+  popupCx.killCopy();
+
+  // Footer's next tick picks up the cancelled forced refresh; even if exec throws
+  // synchronously, it finishes cleanly without sticking in loading.
+  footer.quotas.refresh(footerCx);
+  await footerCx.drain();
+  assert.equal(calls, 3);
+  assert.equal(footer.quotas.loading, false);
+  assert.equal(footer.quotas.data.codex.value.state, "unknown");
+
+  // A subsequent forced refresh succeeds normally.
+  footer.quotas.refresh(footerCx, { force: true });
+  await footerCx.drain();
+  assert.equal(calls, 4);
+  assert.equal(footer.quotas.loading, false);
+  assert.ok(renderText(footer, footerCx).includes("31%"));
+  footer.close();
 });

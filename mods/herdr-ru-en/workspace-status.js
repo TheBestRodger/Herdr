@@ -26,6 +26,10 @@ export default class WorkspaceStatus {
     this.width = 1000;
   }
 
+  close() {
+    this.quotas?.close();
+  }
+
   render() {
     if (this.quotas.details) return this.quotas.panel();
     const t = theme(), space = spaces().find(s => s.active);

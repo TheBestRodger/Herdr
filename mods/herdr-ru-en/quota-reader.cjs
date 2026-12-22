@@ -1,19 +1,71 @@
 // A read-only adapter for the four local clients. stdout contains only quota data.
-const { spawn, execFile } = require("node:child_process");
+const { spawn } = require("node:child_process");
 const { existsSync } = require("node:fs");
 const { homedir } = require("node:os");
 const path = require("node:path");
 const { createInterface } = require("node:readline");
-const { promisify } = require("node:util");
-const execute = promisify(execFile);
 const windows = process.platform === "win32";
-const options = { cwd: homedir(), windowsHide: true, timeout: 24000, maxBuffer: 1024 * 1024 };
+const maxBuffer = 1024 * 1024;
+const stepTimeout = 18000;
+const readerDeadline = 24000;
+const activeChildren = new Set();
+
+function trackChild(child) {
+  activeChildren.add(child);
+  const untrack = () => activeChildren.delete(child);
+  child.once("exit", untrack);
+  child.once("close", untrack);
+  child.once("error", untrack);
+  return child;
+}
+
+function runFile(command, args, timeout = stepTimeout) {
+  return new Promise((resolve, reject) => {
+    const child = trackChild(spawn(command, args, {
+      cwd: homedir(),
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    }));
+    const outChunks = [], errChunks = [];
+    let bytes = 0, finished = false;
+    const timer = setTimeout(() => finish(null, new Error("timeout")), timeout);
+    function finish(value, error) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      const stdout = Buffer.concat(outChunks).toString("utf8");
+      const stderr = Buffer.concat(errChunks).toString("utf8");
+      if (error) {
+        try { child.kill(); } catch {}
+        error.stdout = stdout;
+        error.stderr = stderr;
+        reject(error);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    }
+    const collect = (chunks, chunk) => {
+      if (finished) return;
+      bytes += chunk.length;
+      if (bytes > maxBuffer) { finish(null, new Error("maxBuffer")); return; }
+      chunks.push(chunk);
+    };
+    child.stdout.on("data", chunk => collect(outChunks, chunk));
+    child.stderr.on("data", chunk => collect(errChunks, chunk));
+    child.once("error", err => finish(null, err));
+    child.once("close", code => {
+      if (code === 0) finish(true);
+      else finish(null, Object.assign(new Error("exit " + code), { code }));
+    });
+  });
+}
 
 function client(name) {
   if (!windows) return name;
   const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
   if (name === "claude") dirs.push(path.join(homedir(), ".local", "bin"));
   if (name === "agy" && process.env.LOCALAPPDATA) dirs.push(path.join(process.env.LOCALAPPDATA, "agy", "bin"));
+  if (name === "codex" && process.env.APPDATA) dirs.push(path.join(process.env.APPDATA, "npm"));
   for (const dir of dirs) {
     const native = path.join(dir, name + ".exe");
     if (existsSync(native)) return native;
@@ -32,21 +84,22 @@ function client(name) {
 
 // Keep stdin open until the matching reply arrives. Closing it at launch can
 // stop both clients before their network reads finish. No user turn is sent.
-function exchange(name, args, first, receive) {
+function exchange(name, args, first, receive, timeout = stepTimeout) {
   return new Promise((resolve, reject) => {
-    const child = spawn(client(name), args, { cwd: homedir(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+    const child = trackChild(spawn(client(name), args, { cwd: homedir(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"] }));
     const output = createInterface({ input: child.stdout });
     let finished = false;
-    const timer = setTimeout(() => finish(null, new Error("timeout")), 24000);
+    const timer = setTimeout(() => finish(null, new Error("timeout")), timeout);
     function finish(value, error) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       output.close();
-      child.stdin.end();
-      if (error) child.kill();
-      else {
-        const stop = setTimeout(() => child.kill(), 1000);
+      try { child.stdin.end(); } catch {}
+      if (error) {
+        try { child.kill(); } catch {}
+      } else {
+        const stop = setTimeout(() => { try { child.kill(); } catch {} }, 500);
         stop.unref();
         child.once("close", () => clearTimeout(stop));
       }
@@ -62,7 +115,7 @@ function exchange(name, args, first, receive) {
       try { message = JSON.parse(line); } catch { return; }
       try { receive(message, send, finish); } catch (error) { finish(null, error); }
     });
-    send(first);
+    try { send(first); } catch (error) { finish(null, error); }
   });
 }
 
@@ -102,7 +155,7 @@ async function codex() {
 }
 
 async function agy() {
-  const { stdout } = await execute(client("agy"), ["usage", "--json"], options);
+  const { stdout } = await runFile(client("agy"), ["usage", "--json"], stepTimeout);
   const groups = JSON.parse(stdout).command?.data?.groups || [];
   const rows = [];
   for (const group of groups) {
@@ -118,7 +171,7 @@ async function agy() {
 
 async function claude() {
   let status;
-  try { status = (await execute(client("claude"), ["auth", "status"], options)).stdout; }
+  try { status = (await runFile(client("claude"), ["auth", "status"], 8000)).stdout; }
   catch (error) { if (!error.stdout) throw error; status = error.stdout; }
   const auth = JSON.parse(status);
   if (auth.loggedIn === false) return { state: "signin" };
@@ -130,7 +183,7 @@ async function claude() {
     if (msg.type !== "control_response" || msg.response?.request_id !== "limits") return;
     if (msg.response.subtype === "success") finish(msg.response.response);
     else finish(null, new Error("unavailable"));
-  });
+  }, 16000);
   const limits = result?.rate_limits || {};
   const rows = [];
   function add(win, minutes, group = "") {
@@ -147,7 +200,7 @@ async function deepseek() {
   let balance;
   if (windows) {
     const script = path.join(__dirname, "deepseek-balance.ps1");
-    const result = await execute("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", script], options);
+    const result = await runFile("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", script], stepTimeout);
     balance = JSON.parse(result.stdout.replace(/^\uFEFF/, ""));
     if (balance.state) return balance;
   } else {
@@ -166,12 +219,37 @@ async function deepseek() {
 }
 
 async function readOne(readers, id) {
+  let timer;
   try {
     if (!Object.hasOwn(readers, id)) return { state: "unknown" };
-    return await readers[id]();
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("timeout")), readerDeadline);
+      timer.unref();
+    });
+    return await Promise.race([readers[id](), timeout]);
   } catch (error) {
     const state = error.code === "ENOENT" ? "missing" : error.message === "signin" ? "signin" : "unknown";
     return { state };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function cleanupChildren() {
+  if (!activeChildren.size) return;
+  await new Promise(resolve => {
+    const timer = setTimeout(resolve, 300);
+    timer.unref();
+    const check = () => {
+      if (!activeChildren.size) { clearTimeout(timer); resolve(); }
+    };
+    for (const child of activeChildren) {
+      child.once("exit", check);
+      child.once("close", check);
+    }
+  });
+  for (const child of activeChildren) {
+    try { child.kill(); } catch {}
   }
 }
 
@@ -187,6 +265,8 @@ async function main() {
   } else {
     result = await readOne(readers, target);
   }
-  process.stdout.write(JSON.stringify(result) + "\n");
+  await new Promise(resolve => process.stdout.write(JSON.stringify(result) + "\n", resolve));
+  await cleanupChildren();
+  process.exit(0);
 }
 main();
