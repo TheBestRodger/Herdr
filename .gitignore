@@ -1,5 +1,6 @@
 # Herdr generates editor support and local layout state in an installed profile.
 mods/*/*.d.ts
 mods/*/jsconfig.json
+mods/herdr-ru-en/agy-proxy.local.json
 layouts/.state/
 releases/

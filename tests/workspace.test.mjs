@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -35,7 +36,7 @@ const { default: ContextPanel } = await import("../mods/herdr-ru-en/context-pane
 const { bundledFile, contextHistory, contextProject, discoverFiles, fileKey, selectFile, selectedFiles, terminalReceipt } =
   await import("../mods/herdr-ru-en/context-files.js");
 const { startAgent } = await import("../mods/herdr-ru-en/launchers.js");
-const { isDeepSeek, prepareAgentLaunchArgs, rememberSshSpaces, unreportedAgentTabs } = await import("../mods/herdr-ru-en/projects.js");
+const { interactiveAgentArgs, isDeepSeek, prepareAgentLaunchArgs, rememberSshSpaces, unreportedAgentTabs } = await import("../mods/herdr-ru-en/projects.js");
 const { terminalSelection } = await import("../mods/herdr-ru-en/terminal-copy.js");
 const { default: CopyView } = await import("../mods/herdr-ru-en/copy-view.js");
 const { default: Servers, savedHosts } = await import("../mods/herdr-ru-en/servers.js");
@@ -810,6 +811,7 @@ test("one pane snapshot supplies a hundred tabs", t => {
 
 test("the plus menu applies saved Claude and AGY options and preserves discovered launch commands", async t => {
   project(t);
+  host.appHomeDir = process.cwd();
   host.prefs.set("herdr-customs.ru-en.agent-options", {
     claude: { model: "sonnet", effort: "high", permission: "plan" },
     agy: { model: "gemini-4-neon", effort: "low", permission: "plan" },
@@ -817,7 +819,7 @@ test("the plus menu applies saved Claude and AGY options and preserves discovere
   const menu = new NewMenu(), actions = new Map(), cx = taskContext();
   menu.agents = [
     { key: "claude", name: "Claude Code", run: ["wrapper", "claude"] },
-    { key: "antigravity", name: "Antigravity", run: ["agy"] },
+    { key: "antigravity", name: "Antigravity", run: ["custom-agy", "--profile", "work"] },
     { key: "codex", name: "Codex", run: ["codex", "--no-daemon"] },
     { key: "custom", name: "Custom", run: ["wrapper", "custom"] },
   ].map(agent => ({ ...agent, installed: true }));
@@ -826,7 +828,9 @@ test("the plus menu applies saved Claude and AGY options and preserves discovere
   for (const agent of menu.agents) { actions.get(agent.key)(cx); await cx.drain(); }
   assert.deepEqual(host.commands.map(({ args }) => args.argv), [
     ["wrapper", "claude", "--model", "sonnet", "--effort", "high", "--permission-mode", "plan"],
-    ["agy", "--model", "gemini-4-neon-low", "--effort", "low", "--mode", "plan"],
+    [...(process.platform === "win32" ? ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
+      host.appHomeDir + "/mods/herdr-ru-en/start-agent.ps1", "agy"] : []),
+      "custom-agy", "--profile", "work", "--model", "gemini-4-neon-low", "--effort", "low", "--mode", "plan"],
     buildAgentArgs("codex"),
     ["wrapper", "custom"],
   ]);
@@ -1004,6 +1008,17 @@ test("plus requires exact per-project SSH consent for clicks and shortcuts", asy
   assert.ok(!host.commands.some(entry => entry.command === "tab.new"), "granting access must not launch automatically");
 });
 
+test("AGY on a connected Herdr machine uses the machine's own command", async t => {
+  project(t);
+  host.space.machine = "server";
+  const cx = taskContext();
+  startAgent("agy", false, cx);
+  await cx.drain();
+  assert.deepEqual(host.commands[0].args.argv, ["agy", "--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]);
+  assert.deepEqual(await prepareAgentLaunchArgs("agy", ["agy"], "task", { local: false }),
+    ["agy", "--prompt-interactive", "task"]);
+});
+
 test("AGY option filtering and buildAgentArgs keep model suffix and effort in sync", () => {
   const opusEfforts = agentEffortsForModel("agy", "claude-opus-5-5").map(e => e.id);
   assert.deepEqual(opusEfforts, ["default", "low", "medium", "high"]);
@@ -1139,7 +1154,8 @@ test("all four launchers hand off only their selected files and retain each tab'
   assert.ok(large.includes("SKILL.md") && !large.includes('"text":') && large.length < 2000);
   selectFile(location, "agy", skill, false);
   startAgent("agy", false, cx); await cx.drain();
-  assert.deepEqual(host.commands.at(-1).args.argv, ["agy", "--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]);
+  assert.deepEqual(host.commands.at(-1).args.argv, interactiveAgentArgs("agy",
+    ["agy", "--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]));
   assert.deepEqual(contextHistory(location, "agy")[0].files, []);
 });
 
@@ -1479,8 +1495,8 @@ for (const kind of ["local", "ssh", "machine"]) {
       model: "gpt-6.3-astra", effort: "high", permission: "read-only",
     }, { ssh: Boolean(target) }));
     assert.equal(plan.additionalReviewers[0].id, "agy");
-    assert.deepEqual(plan.additionalReviewers[0].argv,
-      ["agy", "--model", "gemini-4-neon-high", "--effort", "high", "--mode", "plan"]);
+    assert.deepEqual(plan.additionalReviewers[0].argv, interactiveAgentArgs("agy",
+      ["agy", "--model", "gemini-4-neon-high", "--effort", "high", "--mode", "plan"], { local: !machine }));
     if (machine) {
       assert.equal(plan.consensus.tallyArgv, undefined);
       assert.ok(plan.orchestrationSkill.includes("consensus.participants"));
@@ -1777,6 +1793,8 @@ for (const kind of ["local", "ssh", "machine"]) {
     assert.deepEqual(reviewers.map(entry => entry.round), kind === "local" ? [1] : [1, 2, 3]);
     assert.deepEqual(reviewers.map(entry => entry.id), kind === "local" ? ["agy"] : ["agy", "claude", "codex"]);
     assert.ok(reviewers.every(entry => entry.argv.includes(entry.id)));
+    assert.deepEqual(reviewers[0].argv, interactiveAgentArgs("agy",
+      buildAgentArgs("agy", { permission: "plan" }, { ssh: Boolean(target) }), { local: !machine }));
     if (kind !== "local") {
       assert.deepEqual(reviewers[1].argv, ["claude", "--model", "sonnet", "--permission-mode", "plan"]);
       assert.deepEqual(reviewers[2].argv, buildAgentArgs("codex", { permission: "read-only" }, { ssh: Boolean(target) }));
@@ -1954,6 +1972,32 @@ test("Servers parses SSH hosts and releases inputs on close", t => {
 });
 
 if (process.platform === "win32") {
+  test("Tracker headers use the chosen yc profile and never forward failed or malformed output", t => {
+    const root = project(t);
+    const script = join(process.cwd(), "mods", "herdr-ru-en", "tracker-headers.ps1");
+    const yc = join(root, "mock yc.cmd");
+    const run = (output, code) => {
+      writeFileSync(yc, [
+        "@echo off",
+        'if not "%*"=="iam create-token --profile work --no-browser" exit /b 2',
+        "echo private-diagnostic 1>&2",
+        ...output.map(line => "echo " + line),
+        "exit /b " + code, "",
+      ].join("\r\n"));
+      return spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", script,
+        "-YcProfile", "work", "-YcPath", yc], { cwd: root, encoding: "utf8", windowsHide: true });
+    };
+    const ok = run(["mock-token"], 0);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.deepEqual(JSON.parse(ok.stdout), { Authorization: "Bearer mock-token" });
+    assert.equal(ok.stderr, "");
+    for (const result of [run(["mock-token"], 1), run(["mock-token", "extra"], 0), run([], 0)]) {
+      assert.notEqual(result.status, 0);
+      assert.equal(result.stdout, "");
+      assert.doesNotMatch(result.stderr, /mock-token|private-diagnostic/);
+    }
+  });
+
   test("a Windows batch launcher receives the literal instruction text through a temporary file", async t => {
     const root = project(t);
     host.appHomeDir = root;
@@ -1970,6 +2014,76 @@ if (process.platform === "win32") {
     assert.equal(received.args[0], "--");
     assert.match(received.args[1], /HERDR_INITIAL_PROMPT_FILE/);
     assert.equal(existsSync(received.path), false);
+  });
+
+  test("Windows AGY limits use the installed launcher and keep workstation routing across updates", async t => {
+    const root = project(t);
+    const mod = join(root, "mods", "herdr-ru-en");
+    const install = async () => {
+      const result = await exec("powershell.exe", ["-NoProfile", "-File", join(process.cwd(), "install.ps1"), "-AppHome", root]);
+      assert.equal(result.code, 0, result.stderr);
+    };
+    await install();
+    writeFileSync(join(mod, "agy-proxy.local.json"), JSON.stringify({
+      url: "http://localhost:9000", noProxy: "localhost,example.test", launcher: "%TEST_AGY_LAUNCHER%",
+    }));
+    await install();
+    // Isolate CLI discovery from the real account. The launcher runs "node usage --json".
+    const bin = join(root, "agy", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "agy.exe"), "");
+    writeFileSync(join(root, "usage"), `
+      const { HTTP_PROXY, HTTPS_PROXY, NO_PROXY, AG_LS_PROXY } = process.env;
+      if (HTTP_PROXY !== "http://localhost:9000" || HTTPS_PROXY !== HTTP_PROXY ||
+          NO_PROXY !== "localhost,example.test" || AG_LS_PROXY || process.argv[2] !== "--json") process.exit(1);
+      console.log(JSON.stringify({ command: { data: { groups: [{ name: "Gemini Models",
+        buckets: [{ window: "weekly", remaining_fraction: 0.7 }] }] } } }));
+    `);
+    const env = { ...process.env, LOCALAPPDATA: root, USERPROFILE: root, TEST_AGY_LAUNCHER: process.execPath, AG_LS_PROXY: "old" };
+    for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
+    env.PATH = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0");
+    const read = () => {
+      const result = spawnSync(process.execPath, [join(mod, "quota-reader.cjs"), "agy"], { env, cwd: root, encoding: "utf8", windowsHide: true });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    assert.deepEqual(read(), { state: "ok", rows: [{ group: "Gemini Models", minutes: 10080, left: 70, reset: null }] });
+    unlinkSync(join(bin, "agy.exe"));
+    assert.deepEqual(read(), { state: "missing" });
+  });
+
+  test("Windows AGY sessions and orchestration pass the proxy, cwd and literal client arguments to the child", async t => {
+    const root = project(t);
+    host.appHomeDir = join(root, "Herdr profile");
+    const installed = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", join(process.cwd(), "install.ps1"), "-AppHome", host.appHomeDir]);
+    assert.equal(installed.code, 0, installed.stderr);
+    const probe = join(root, "probe with spaces.cjs");
+    writeFileSync(probe, `const {HTTP_PROXY, HTTPS_PROXY, NO_PROXY, AG_LS_PROXY} = process.env;
+      console.log(JSON.stringify({HTTP_PROXY, HTTPS_PROXY, NO_PROXY, AG_LS_PROXY, cwd: process.cwd(), args: process.argv.slice(2)}));`);
+    const env = { ...process.env, HTTP_PROXY: "old-http", HTTPS_PROXY: "old-https", NO_PROXY: "old-bypass", AG_LS_PROXY: "old-ls" };
+    const flags = ["--model", "some model", "--mode", "plan"];
+    const command = [process.execPath, probe, ...flags];
+    const prompt = 'Проверь "кавычки" & $env:PATH и C:\\work dir\\';
+    const expected = { HTTP_PROXY: "http://127.0.0.1:10809", HTTPS_PROXY: "http://127.0.0.1:10809",
+      NO_PROXY: "localhost,127.0.0.1,::1", cwd: root };
+    const run = ([program, ...args]) => {
+      const result = spawnSync(program, args, { env, cwd: root, encoding: "utf8", windowsHide: true });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+
+    const cx = taskContext();
+    startAgent({ key: "antigravity", name: "AGY", run: command }, false, cx);
+    await cx.drain();
+    assert.deepEqual(run(host.commands[0].args.argv), { ...expected, args: [...flags, "--model", "gemini-4-neon-xhigh", "--effort", "xhigh"] });
+
+    const helper = interactiveAgentArgs("agy", command);
+    assert.deepEqual(run([...helper, "--prompt-interactive", prompt]), { ...expected, args: [...flags, "--prompt-interactive", prompt] });
+    const prepared = await prepareAgentLaunchArgs("agy", command, prompt);
+    assert.deepEqual(run(prepared), { ...expected, args: [...flags, "--prompt-interactive", prompt] });
+    const other = await prepareAgentLaunchArgs("claude", command, prompt);
+    assert.deepEqual(run(other), { HTTP_PROXY: "old-http", HTTPS_PROXY: "old-https", NO_PROXY: "old-bypass", AG_LS_PROXY: "old-ls",
+      cwd: root, args: [...flags, "--", prompt] });
   });
 
   test("prepareAgentLaunchArgs + start-orchestration.ps1 safely forwards JSON, quotes, backslashes and metacharacters and cleans up", async t => {
@@ -2012,7 +2126,7 @@ if (process.platform === "win32") {
     assert.equal(layout.theme, "herdr-night-run");
     const theme = join("themes", layout.theme + ".json");
     assert.deepEqual(readFileSync(join(appHome, theme)), readFileSync(theme));
-    for (const file of ["history.js", "history-reader.cjs", "project-history.js",
+    for (const file of ["history.js", "history-reader.cjs", "project-history.js", "tracker-headers.ps1",
       "night-run.svg", "night-route.svg"]) {
       assert.deepEqual(readFileSync(join(appHome, mod, file)), readFileSync(join(mod, file)), file);
     }

@@ -508,6 +508,61 @@ function copyContext() {
   return cx;
 }
 
+test("Windows limits use fnm's default Node only when the executable is missing", async t => {
+  const { cx } = fixture(t);
+  resetQuotaCache();
+  t.after(resetQuotaCache);
+  host.appHomeDir = "C:/Herdr profile";
+  host.execLocal = program => {
+    if (program === "node") throw Error("cannot start node: program not found");
+    return { code: 0, stdout: JSON.stringify({
+      codex: { state: "ok", rows: [{ minutes: 10080, left: 44 }] },
+      agy: { state: "ok", rows: [{ minutes: 300, left: 70 }] },
+      deepseek: { state: "ok", balances: [{ currency: "USD", amount: "4.07" }] },
+    }) };
+  };
+  const bar = new Status();
+  bar.init({}, cx);
+  bar.quotas.width = 1000;
+  await cx.drain();
+  const args = ["C:/Herdr profile/mods/herdr-ru-en/quota-reader.cjs", "all", "codex", "agy", "deepseek", "claude"];
+  assert.deepEqual(host.calls, [
+    { program: "node", args }, { program: "fnm", args: ["exec", "--using=default", "node", ...args] },
+  ]);
+  const text = renderText(bar, cx);
+  for (const label of ["44%", "70%", "4.07 USD"]) assert.ok(text.includes(label), label);
+
+  host.calls.length = 0;
+  host.execLocal = () => ({ code: 1, stdout: "" });
+  bar.quotas.refresh(cx, { force: true });
+  await cx.drain();
+  assert.deepEqual(host.calls, [{ program: "node", args }]);
+  assert.equal(bar.quotas.data.codex.value.state, "unknown");
+  bar.close();
+});
+
+test("limits distinguish a missing Node runtime from a client timeout in both languages", async t => {
+  const { cx } = fixture(t);
+  resetQuotaCache();
+  t.after(resetQuotaCache);
+  host.appHomeDir = "/herdr";
+  host.execLocal = () => { throw Object.assign(Error("missing"), { code: "ENOENT" }); };
+  const detail = new Status();
+  detail.init({ quotaDetails: true }, cx);
+  await cx.drain();
+  assert.deepEqual(host.calls.map(call => call.program), ["node", "fnm"]);
+  assert.ok(renderText(detail, cx).includes("проверьте Node.js"));
+  selectLanguage("en");
+  assert.ok(renderText(detail, cx).includes("check Node.js"));
+  host.execLocal = () => ({ code: 0, stdout: JSON.stringify({ agy: { state: "timeout" } }) });
+  detail.quotas.refresh(cx, { force: true });
+  await cx.drain();
+  assert.ok(renderText(detail, cx).includes("request timed out"));
+  selectLanguage("ru");
+  assert.ok(renderText(detail, cx).includes("истекло время ожидания"));
+  detail.close();
+});
+
 test("closing the limits popup during an in-flight read never strands the footer in infinite loading", async t => {
   const { overlays } = fixture(t);
   t.after(() => resetQuotaCache());

@@ -70,6 +70,8 @@ const russian = {
   "sign in": "нужен вход",
   "no key": "нет ключа",
   "check key": "проверьте ключ",
+  "check Node.js": "проверьте Node.js",
+  "request timed out": "истекло время ожидания",
   "API billing": "оплата по API",
   "unavailable": "нет данных",
   "updated just now": "обновлено только что",

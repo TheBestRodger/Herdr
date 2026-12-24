@@ -14,7 +14,27 @@ const waitStep = 50;
 const statuses = {
   loading: "Loading…", signin: "sign in", key: "no key", badKey: "check key",
   api: "API billing", missing: "not installed", unknown: "unavailable",
+  node: "check Node.js", timeout: "request timed out",
 };
+
+// Windows shortcuts don't run the shell profile that puts fnm's Node on PATH.
+// Retry only a missing executable, never a running or failed quota request.
+async function readQuotas(ids) {
+  const args = [appHome() + "/mods/herdr-ru-en/quota-reader.cjs", "all", ...ids];
+  const options = { timeout: readerTimeout };
+  let response;
+  try {
+    response = await exec("node", args, options);
+  } catch (error) {
+    if (error?.code !== "ENOENT" && !/ENOENT|cannot start node\b|program not found|os error 2\b/i.test(String(error))) throw error;
+    if (window()?.platform === "windows") {
+      response = await exec("fnm", ["exec", "--using=default", "node", ...args], options).catch(() => null);
+    }
+    if (response?.code !== 0) return Object.fromEntries(ids.map(id => [id, { state: "node" }]));
+  }
+  if (response.code !== 0) throw new Error("quota reader");
+  return JSON.parse(response.stdout);
+}
 
 function ttlFor(value) {
   return value?.state === "missing" || value?.state === "api" ? backoffInterval : interval;
@@ -131,10 +151,7 @@ function startRead(due, owner, cx) {
       if (run.abandoned || owner.closed) { clearRun(run); return; }
       let parsed = null;
       try {
-        const file = appHome() + "/mods/herdr-ru-en/quota-reader.cjs";
-        const response = await exec("node", [file, "all", ...run.ids], { timeout: readerTimeout });
-        if (response.code !== 0) throw new Error("quota reader");
-        parsed = JSON.parse(response.stdout);
+        parsed = await readQuotas(run.ids);
       } catch {
         parsed = null;
       } finally {

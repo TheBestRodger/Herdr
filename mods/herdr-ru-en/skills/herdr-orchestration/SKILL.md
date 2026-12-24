@@ -63,7 +63,7 @@ Use `hc run --bg --json --name <unique-name> --cwd <folder> -- <argv...>`. Use a
 | Herdr DeepSeek Bash script | prompt as the sixth script argument |
 | Native DeepSeek launcher | `--`, prompt |
 
-When there is no form configuration, use `agy --mode plan`, `codex --no-daemon -s read-only`, or `claude --permission-mode plan` for a reviewer. Start the tester with normal interactive project permissions. For DeepSeek, use the installed Herdr launcher and its existing key setup. Keep authentication, trust and approval prompts available to the user.
+When there is no form configuration, use `--mode plan` for an AGY reviewer. On a Windows workstation, start AGY with `powershell.exe -NoLogo -NoProfile -File <mod-dir>/start-agent.ps1 agy agy.exe` followed by its options and prompt. The launcher is in the mod directory containing this skill's `skills` folder. On other platforms use `agy`. For a Codex or Claude reviewer, use `codex --no-daemon -s read-only` or `claude --permission-mode plan`. Start the tester with normal interactive project permissions. For DeepSeek, use the installed Herdr launcher and its existing key setup. Keep authentication, trust and approval prompts available to the user.
 
 Include role, task, scope and actual lead address. Pass on any read-only constraint, including for follow-ups. Tell helpers to leave source files and Git state untouched and avoid starting other agents. Ask them to label reports by role and round, print them and, if permitted, send them via `hc send <lead-address> <report>`.
 

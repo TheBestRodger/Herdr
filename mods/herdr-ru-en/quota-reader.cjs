@@ -155,7 +155,14 @@ async function codex() {
 }
 
 async function agy() {
-  const { stdout } = await runFile(client("agy"), ["usage", "--json"], stepTimeout);
+  const command = client("agy");
+  if (windows && !existsSync(command)) return { state: "missing" };
+  // Use the same Windows launcher (including local routing) as an AGY tab.
+  const args = ["usage", "--json"];
+  const { stdout } = windows
+    ? await runFile("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+        path.join(__dirname, "start-agent.ps1"), "agy", command, ...args])
+    : await runFile(command, args);
   const groups = JSON.parse(stdout).command?.data?.groups || [];
   const rows = [];
   for (const group of groups) {
@@ -228,6 +235,7 @@ async function readOne(readers, id) {
     });
     return await Promise.race([readers[id](), timeout]);
   } catch (error) {
+    if (error.message === "timeout") return { state: "timeout" };
     const state = error.code === "ENOENT" ? "missing" : error.message === "signin" ? "signin" : "unknown";
     return { state };
   } finally {

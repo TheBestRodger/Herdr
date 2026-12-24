@@ -47,6 +47,12 @@
 
 В новых вкладках **Codex**, включая роли оркестрации, Herdr запрашивает максимальное контекстное окно модели. Для GPT-6.3 Astra это **872 000 токенов**. Кнопка **Модели из CLI** обновляет лимиты из поля `max_context_window` в кэше. Строка состояния Codex показывает остаток в процентах и размер окна. Команда `/status` показывает также число занятых токенов. Эти параметры действуют только при запуске из Herdr и не меняют общий `config.toml`.
 
+Для **Лимитов** нужен Node.js. Если Windows не находит `node` при запуске Herdr из ярлыка, макет пробует версию по умолчанию из `fnm`. Чтобы повторить проверку, откройте **Лимиты** и нажмите **↻**.
+
+В Windows включите рабочий туннель перед запуском **AGY**. Для вкладок и проверки лимитов Herdr использует один скрипт запуска. По умолчанию он задаёт `HTTP_PROXY` и `HTTPS_PROXY` равными `http://127.0.0.1:10809`, задаёт `NO_PROXY=localhost,127.0.0.1,::1` и удаляет `AG_LS_PROXY`.
+
+Для своих настроек скопируйте `mods/herdr-ru-en/agy-proxy.json` в `agy-proxy.local.json` рядом с ним в установленном профиле. Укажите адрес прокси в `url`, исключения в `noProxy` и при необходимости путь к программе запуска AGY в `launcher`. При обновлении макета локальный файл сохраняется.
+
 При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. В меню **Запуск** есть действие **Заменить API-ключ DeepSeek**. **Shift + щелчок по DeepSeek** тоже позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
 На macOS и Linux кнопка использует `DEEPSEEK_API_KEY` или запрашивает ключ на время сессии. В пространстве из раздела **Машины Herdr** кнопка DeepSeek использует установленную на той машине программу с идентификатором `deepseek` из списка программ Herdr.
@@ -225,6 +231,22 @@ Herdr автоматически подбирает навык по роли. М
 
 Для ручной установки скопируйте папку `mods/herdr-ru-en/` в `mods/` профиля, файлы `layouts/herdr-ru-en.json` и `layouts/herdr-ru-en.png` в `layouts/`, а `themes/herdr-night-run.json` в `themes/`. Этот же способ подходит для macOS и Linux. Для возврата к обычному виду выберите **Herdr** в настройках макета.
 
+### Яндекс Трекер в Codex для Windows
+
+Herdr запускает локальный Codex. Подключение Трекера в `~/.codex/config.toml` действует и за пределами Herdr. Установите макет из текущих исходников, войдите через [Yandex Cloud CLI](https://yandex.cloud/ru/docs/cli/quickstart) командой `yc init --username=<рабочая почта>` и проверьте профиль командой `yc iam whoami --profile default`.
+
+Добавьте в конфигурацию Codex следующий блок. Подставьте ID организации, полный путь к установленному скрипту и имя профиля `yc`. В отдельной сборке Herdr RU/EN папка профиля обычно называется `herdr-ru-en` вместо `herdr-app`.
+
+```toml
+[mcp_servers.tracker]
+url = "https://mcp.tracker.yandex.net/mcp"
+http_headers = { "X-Cloud-Org-ID" = "<organization-id>", Accept = "application/json, text/event-stream" }
+http_headers_helper = 'powershell.exe -NoProfile -NonInteractive -File "C:\Users\<user>\.config\herdr-app\mods\herdr-ru-en\tracker-headers.ps1" -YcProfile default'
+enabled_tools = ["get_issue", "search_issues", "list_comments", "get_comment", "get_issue_changelog", "list_issue_links", "get_attachment"]
+```
+
+Откройте новую вкладку Codex и попросите прочитать доступную задачу по ссылке. Включены только поиск и чтение. При подключении [Codex запрашивает заголовок](https://developers.openai.com/codex/config-reference/) у скрипта, который получает IAM-токен через `yc`. Не запускайте скрипт вручную и не записывайте его вывод в лог. При ошибке `401` откройте новую вкладку. Если `yc iam whoami --profile default` не проходит, повторите вход.
+
 ## English
 
 **Night Run** marks agents that need input with an amber exclamation point, working agents with a blue spinner, and finished agents with a mint check. A ring means idle. **No status** means the client has yet to report. When three or more agents have different states, click a counter to cycle through matching agents. Dots beside each project represent its agents. **2/5** means two of five agents are working. The full-width status bar sits below **History** and **Settings**. **Limits** in the center opens all local quotas, balances and reset times. [See the light workspace](layouts/previews/workspace-light.png). Choose **Settings → Look → Light → paper** for a light workspace or **Dark → herdr-night-run** to return.
@@ -258,6 +280,12 @@ Use the magnifying glass in the **Files** tree or press `Ctrl+Alt+F` to search p
 New **Codex** terminals default to **GPT-6.3 Astra** with `max` reasoning effort. **AGY** defaults to **Gemini 4 Neon** with `xhigh` effort. Use the gear beside either agent to change its settings. Astra also offers **Persistent** reasoning. **Load CLI models** imports visible GPT models and supported reasoning levels from the workstation's `~/.codex/models_cache.json`. Local and SSH projects offer this import. Access depends on the CLI and account where the model runs.
 
 New **Codex** tabs, including orchestration roles, request the model’s maximum context window. GPT-6.3 Astra supports **872,000 tokens**. **Load CLI models** refreshes the limits from `max_context_window` in the cache. The Codex status line shows the percentage remaining and the window size. Run `/status` to see the number of tokens in use. Herdr passes these settings at launch and leaves your shared `config.toml` unchanged.
+
+**Limits** requires Node.js. If Windows cannot find `node` when you open Herdr from a shortcut, the layout tries the default version from `fnm`. Open **Limits** and click **↻** to retry.
+
+On Windows, start your local tunnel before opening **AGY**. Tabs and quota checks use the same launcher. By default, it sets the AGY process's HTTP and HTTPS proxy to `http://127.0.0.1:10809`, bypasses the proxy for `localhost,127.0.0.1,::1` and clears `AG_LS_PROXY`.
+
+To customize these settings, copy `mods/herdr-ru-en/agy-proxy.json` to `agy-proxy.local.json` in the same folder of the installed profile. Set `url` to the proxy address, `noProxy` to the exceptions and optionally `launcher` to the path of your AGY launcher. Layout updates preserve this local file.
 
 **Changes** shows the Git index and working tree separately. Click **+** to stage files and **−** to unstage them. **Total** counts lines relative to the last commit, including new text files. The staged and unstaged groups show their own totals. A partially staged file contributes only its final changes to the overall total. The bars compare added and deleted lines across files. Open a file to compare revisions, use the arrows to move between files in its group, and press `Esc` to return. You can collapse the graph to make room. On small screens the selected side panel can fill the work area. Click the tab to return.
 
@@ -296,6 +324,10 @@ The optional tester runs last. On failure, choose **Fix and retest → Continue*
 ### Installation and shortcuts
 
 Select **EN** on the tab bar for the English workspace. In Windows, run `.\install.ps1` from the repository folder, then choose **Herdr RU/EN** in **Settings → Look**. For a manual install, copy the contents of `mods/`, `layouts/` and `themes/` into the corresponding folders in your Herdr App profile. Terminal copy works via `Ctrl+C` (copies when text is selected, otherwise passes through to the program), `Ctrl+Shift+C`, `Ctrl+Shift+A` (select all), `Ctrl+Shift+Y` (read-only selectable text view for TUI chats), the right-click context menu, and the copy/paste/text-view toolbar buttons in each pane header.
+
+### Yandex Tracker in Codex on Windows
+
+Install the current layout, sign in with `yc init --username=<work email>` and verify the account with `yc iam whoami --profile default`. Copy the [read-only Tracker configuration](#яндекс-трекер-в-codex-для-windows) into `~/.codex/config.toml`. Replace the organization ID, installed helper path and profile name. The setting applies to local Codex sessions both inside and outside Herdr. Open a new Codex tab and ask it to read an issue by URL. The helper supplies the IAM token to Codex. Never log its output. If a session returns `401`, check the profile, sign in again if needed and open a new tab.
 
 ## Публикация
 

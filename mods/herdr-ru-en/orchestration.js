@@ -12,7 +12,7 @@ import {
 import { counted, language, tr } from "./language.js";
 import { localDeepSeekArgs, resolveMachineDeepSeekLauncher } from "./launchers.js";
 import {
-  agentPresets, inProject, openAgentTab, requireSshAgentAccess,
+  agentPresets, inProject, interactiveAgentArgs, openAgentTab, requireSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
 import { sshTarget } from "./ssh.js";
@@ -260,8 +260,9 @@ export default class Orchestration {
           closeOverlay(overlay);
           return;
         }
+        const helperArgs = (id, options) => interactiveAgentArgs(id, argsFor(id, options), { local: !remote });
         const reviewers = roles.filter(role => role.round).map(({ id, options, round, focus }) => ({
-          round, id, focus, argv: argsFor(id, options),
+          round, id, focus, argv: helperArgs(id, options),
         }));
         const [firstReviewer, ...additionalReviewers] = reviewers;
         const plan = {
@@ -275,7 +276,7 @@ export default class Orchestration {
             ...(!remote ? { tallyArgv: ["node", appHome() + "/mods/herdr-ru-en/review-consensus.cjs", String(reviewers.length)] } : {}),
           } } : {}),
           reviewer: { ...firstReviewer, ...skillSource("review") }, additionalReviewers,
-          tester: test ? { id: test, argv: argsFor(test, roles.at(-1).options), ...skillSource("test") } : null,
+          tester: test ? { id: test, argv: helperArgs(test, roles.at(-1).options), ...skillSource("test") } : null,
           ...(context ? { context } : {}),
           ...(hasDeepSeekHelper && machineDeepSeek?.prefix.length ? { deepSeekArgvPrefix: machineDeepSeek.prefix } : {}),
           ...(remote ? { server: machine, orchestrationSkill: content.orchestration, developerSkill: content.implement } : {}),

@@ -36,7 +36,7 @@ The adapted standard panels use Herdr's file and folder watchers, agent discover
 
 ## Compatibility
 
-`projects.js` resolves the selected folder and reuses an open local space by its path. `launchers.js` opens Codex with `--no-daemon`, AGY with `agy`, and Claude with `claude`. The workstation supplies these three clients. The DeepSeek launcher and model settings ship alongside them under `mods/herdr-ru-en/` and use a separate Claude Code configuration.
+`projects.js` resolves the selected folder and reuses an open local space by its path. `launchers.js` opens Codex with `--no-daemon`, AGY with `agy`, and Claude with `claude`. On Windows, local AGY sessions launch `agy.exe` through the workstation's HTTP proxy at `127.0.0.1:10809`. The workstation supplies these three clients. The DeepSeek launcher and model settings ship alongside them under `mods/herdr-ru-en/` and use a separate Claude Code configuration.
 
 The layout was originally cloned from Herdr App 0.1.18. The current UI was exercised on Windows with Herdr App 0.1.21. The command palette, search picker, global Settings and system dialogs belong to the host app. New upstream panel behavior can be incorporated by updating the corresponding source file identified in its header.
 

@@ -79,6 +79,12 @@ export async function sshAgentWorkspace(spaceId) {
   return folder;
 }
 
+export function interactiveAgentArgs(id, argv, { local = true } = {}) {
+  if (id !== "agy" || !local || window()?.platform !== "windows") return argv;
+  return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
+    appHome() + "/mods/herdr-ru-en/start-agent.ps1", id, ...argv];
+}
+
 function launchPayload(id, argv, prompt) {
   let prefix = ["--"];
   if (id === "agy") prefix = ["--prompt-interactive"];
@@ -86,15 +92,15 @@ function launchPayload(id, argv, prompt) {
     if (argv.some(arg => /(?:^|[/\\])deepseek\.ps1$/i.test(arg))) prefix = ["-InitialPrompt"];
     else if (/(?:^|[/\\])bash(?:\.exe)?$/i.test(argv[0])) prefix = [];
   }
-  return { command: argv[0], args: [...argv.slice(1), ...prefix, prompt] };
+  return { ...(id === "agy" ? { agent: id } : {}), command: argv[0], args: [...argv.slice(1), ...prefix, prompt] };
 }
 
 export function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
-  const { command, args } = launchPayload(id, argv, prompt);
-  if (!local || window()?.platform !== "windows") return [command, ...args];
+  const payload = launchPayload(id, argv, prompt);
+  if (!local || window()?.platform !== "windows") return [payload.command, ...payload.args];
 
   // Carry the arguments through Herdr's interactive PowerShell as a single safe token.
-  const bytes = encodeURIComponent(JSON.stringify({ command, args }))
+  const bytes = encodeURIComponent(JSON.stringify(payload))
     .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
   const launch = ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
     appHome() + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchData", btoa(bytes)];
@@ -131,7 +137,8 @@ export async function cleanupAgentLaunch(launch) {
 }
 
 export async function openAgentTab(project, { id, name, argv, prompt, local, receipt }, validate) {
-  const launch = prompt ? await prepareAgentLaunchArgs(id, argv, prompt, { local, receipt }) : argv;
+  const launch = prompt ? await prepareAgentLaunchArgs(id, argv, prompt, { local, receipt })
+    : interactiveAgentArgs(id, argv, { local });
   let opened = false;
   try {
     if (!validate()) return false;
