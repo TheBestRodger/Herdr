@@ -13,7 +13,7 @@ function dashboard(overrides = {}, size) {
     roles: [
       { stage: "lead", role: "Implementer", id: "codex", status: "done", inputChars: 600, tokens: 351, elapsedMs: 65_000,
         address: "t1", options: { model: "gpt-6.3-astra" } },
-      { stage: "review-1", role: "Reviewer", round: 1, focus: "security", id: "agy", status: "working",
+      { stage: "review-1", role: "Reviewer", round: 1, focus: "security", id: "agy", status: "working", clientStatus: "working",
         address: "t2", inputChars: 400, elapsedMs: 17_000, progress: 57, options: { model: "gemini-4-neon" } },
       { stage: "review-2", role: "Reviewer", round: 2, id: "codex", status: "error", message: "Terminal lost",
         inputChars: 0, elapsedMs: 0, options: {} },

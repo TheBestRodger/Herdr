@@ -12,6 +12,7 @@ import "./transport.test.mjs";
 import "./protocol.test.mjs";
 import "./run-view.test.mjs";
 import "./pipeline.test.mjs";
+import "./pipeline-time.test.mjs";
 import "./files-layout.test.mjs";
 import "./file-document.test.mjs";
 import "./files-open.test.mjs";

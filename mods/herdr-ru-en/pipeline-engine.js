@@ -7,6 +7,18 @@ const MAX_ACTIVE = 3;
 const RESPONSE_TIMEOUT = 30 * 60 * 1000;
 const PERSISTENT_TIMEOUT = 24 * 60 * 60 * 1000;
 
+// elapsedMs holds finished intervals. Count the open interval even while a
+// launch or terminal read is pending, independently of the response timeout.
+export function elapsedForRole(role, now) {
+  const live = active(role) && role.startedAt != null ? Math.max(0, now - role.startedAt) : 0;
+  return (role.elapsedMs ?? 0) + live;
+}
+
+function stopInterval(role, status, now) {
+  role.elapsedMs = elapsedForRole(role, now);
+  role.status = status;
+}
+
 // Bound each follow-up independently of the size of the full review.
 function batches(findings, votes = []) {
   const result = [];
@@ -183,7 +195,7 @@ export class PipelineEngine {
     this.endedAt = this.now();
     this.paused = false;
     for (const role of this.roles) {
-      if (role.status === "queued" || active(role)) role.status = "skipped";
+      if (role.status === "queued" || active(role)) stopInterval(role, "skipped", this.endedAt);
     }
   }
 
@@ -206,7 +218,7 @@ export class PipelineEngine {
 
   fail(job, error) {
     const { role } = job;
-    role.status = "error";
+    stopInterval(role, "error", this.now());
     role.message = error.message || (error.closed ? tr("Terminal closed. Retry to start a new session.") : String(error));
     if (error.closed) {
       role.address = null;
@@ -222,7 +234,8 @@ export class PipelineEngine {
     const { role } = job;
     role.message = "";
     if (job.recovery === "watch" && role.address) {
-      job.sentAt = this.now();
+      job.sentAt = role.startedAt = this.now();
+      role.clientStatus = role.observedAt = null;
       job.settledAt = null;
       role.status = "working";
     } else {
@@ -236,7 +249,7 @@ export class PipelineEngine {
     role.status = "starting";
     role.message = "";
     role.progress = null;
-    role.clientStatus = null;
+    role.clientStatus = role.observedAt = null;
     role.acknowledged = false;
     role.delivered = false;
     role.batch = payloads.length > 1 ? (results.length + 1) + "/" + payloads.length : "";
@@ -245,7 +258,6 @@ export class PipelineEngine {
     job.messages = new Set();
     job.settledAt = null;
     job.sentAt = role.startedAt = this.now();
-    job.previousMs = role.elapsedMs;
     const validate = () => {
       if (this.paused || this.endedAt != null) throw Error(tr("Pipeline paused"));
       this.validate();
@@ -265,13 +277,16 @@ export class PipelineEngine {
       job.retry = false;
       role.inputChars += prompt.length;
       role.status = "working";
+      role.observedAt = this.now();
       role.clientStatus = "sent";
       role.delivered = !initial;
       if (initial) this.onLaunch(role);
     } catch (error) {
       if (this.endedAt != null) return;
       if (error.address) role.address = error.address;
-      if (this.paused && !error.uncertain && !error.closed && role.status === "starting") { role.status = "queued"; return; }
+      if (this.paused && !error.uncertain && !error.closed && role.status === "starting") {
+        return stopInterval(role, "queued", this.now());
+      }
       job.recovery = error.uncertain || role.status === "working" ? "watch" : "resend";
       this.fail(job, error);
     }
@@ -303,11 +318,11 @@ export class PipelineEngine {
 
   async poll(job) {
     const { role } = job;
-    role.elapsedMs = job.previousMs + this.now() - role.startedAt;
     job.recovery = "watch";
     try {
       const state = await this.transport.inspect(role.address, this.reviewOnly ? job.nonce : undefined);
       if (this.endedAt != null) return;
+      role.observedAt = this.now();
       role.progress = state.progress;
       role.tokens = state.tokens ?? role.tokens;
       role.message = state.message || "";
@@ -376,7 +391,7 @@ export class PipelineEngine {
       }
       if (this.reviewOnly) this.recordReview(role, result);
       job.results.push(result);
-      role.status = job.results.length === job.payloads.length ? "done" : "queued";
+      stopInterval(role, job.results.length === job.payloads.length ? "done" : "queued", this.now());
       role.message = "";
     } catch (error) {
       if (this.endedAt != null) return;

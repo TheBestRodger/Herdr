@@ -165,7 +165,9 @@
 | --- | --- |
 | ![Ревьюеры работают в параллельных терминалах. Демонстрационные данные](layouts/previews/pipeline.png) | ![Аргументы Codex и Neon по одной правке. Демонстрационные данные](layouts/previews/consensus.png) |
 
-В окне видны текущий этап, модели, состояние и время работы каждой роли. Если клиент сообщает процент выполнения, он виден рядом со статусом и на полосе под ролью. Если Core передаёт расход токенов для всех запущенных ролей, внизу показана сумма. В остальных случаях **Оценка входных токенов** учитывает только длину сообщений, отправленных Herdr. По ней нельзя определить стоимость запуска.
+Общий таймер и время каждой роли обновляются каждую секунду. Таймер роли учитывает запуск и ожидание ответа, останавливается в очереди и после завершения этапа. Счётчик **В работе** учитывает только клиентов, от которых Core сообщает об активной работе. Если за 15 секунд Core не подтвердил запуск или перестал отвечать, монитор показывает **Задержка**. Кнопка **Терминал ↗** открывает сеанс участника.
+
+Если клиент сообщает процент выполнения, он виден рядом со статусом и на полосе под ролью. Если Core передаёт расход токенов для всех запущенных ролей, внизу показана сумма. В остальных случаях **Оценка входных токенов** учитывает только длину сообщений, отправленных Herdr. По ней нельзя определить стоимость запуска.
 
 В режиме **Только ревью** монитор отдельно показывает передачу задания в Core и подтверждение от ревьюера. Надпись **Задача принята** появляется после первого сообщения о ходе текущей проверки. **Ход ревью** открывает задачу, последние сообщения с отметками времени и результат независимой проверки. Если клиент не присылает промежуточные сообщения, ориентируйтесь на его статус и терминал **↗**. На этапах сверки и обсуждения нажмите **Замечания**, чтобы поднять список оценок и аргументов над карточками участников.
 
@@ -313,7 +315,9 @@ Select **Lead agent** to let the implementer coordinate the team through `hc` an
 
 See sample screens for [review progress](layouts/previews/pipeline.png) and [resolving a disagreement](layouts/previews/consensus.png). Follow-ups require a client that signals readiness to Herdr Core.
 
-The live window shows the phase, model, status and elapsed time for each role. When Core provides token usage for every active role, the footer shows the total. Otherwise **Estimated input tokens** approximates only the messages sent by Herdr. It cannot tell you the cost of the run.
+The run and role clocks update every second. Role time includes startup and waiting for a response, and stops between assignments. **Working** counts only clients that Core reports as active. **Delayed** indicates 15 seconds without launch confirmation or a fresh Core response. Use **Terminal ↗** to inspect a session.
+
+When Core provides token usage for every active role, the footer shows the total. Otherwise **Estimated input tokens** approximates only the messages sent by Herdr. It cannot tell you the cost of the run.
 
 In **Review only**, each card distinguishes submitting the task to Core from the reviewer's acknowledgement. Open **Review activity** for the assignment, recent public updates with timestamps and the independent review. Some clients omit intermediate messages. During cross-check and discussion, choose **Findings** to bring votes and supporting evidence to the top as they arrive.
 

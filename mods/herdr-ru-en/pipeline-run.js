@@ -27,8 +27,15 @@ export default class PipelineRun {
     });
     this.engine.action = (name, key, cx) => this.action(name, key, cx);
     if (checking()) return;
+    // Let the editor close before starting async work in the new window.
+    // A launch started inside overlay init can stall after writing its payload.
+    cx.timer.after(1, tick => this.pump(tick));
+    // The display clock must keep ticking during launch, pending Core calls
+    // and decisions, without scheduling another request.
+    cx.timer.every(1000, tick => {
+      if (!this.closed && this.engine.endedAt == null) tick.notify();
+    });
     cx.timer.every(2000, tick => this.pump(tick));
-    this.pump(cx);
   }
 
   pump(cx) {

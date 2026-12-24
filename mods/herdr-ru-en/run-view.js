@@ -4,7 +4,8 @@ import { theme } from "herdr";
 import { agentOptionLabels } from "./agent-settings.js";
 import { withCodexModels } from "./codex-models.js";
 import { tr } from "./language.js";
-import { meter } from "./infographics.js";
+import { meter, statusMark } from "./infographics.js";
+import { elapsedForRole } from "./pipeline-engine.js";
 import { dragMarker } from "./pipeline-window.js";
 import { agents, reviewFocuses, reviewStrategies } from "./pipelines.js";
 
@@ -13,6 +14,7 @@ const statuses = {
   blocked: ["Needs you", "blocked"], error: ["Failed", "ansi1"], done: ["Done", "done"],
   skipped: ["Skipped", "muted"], paused: ["Paused", "blocked"], cancelled: ["Cancelled", "muted"],
   waiting: ["Awaiting reply", "muted"],
+  unknown: ["No status", "muted"], delayed: ["Delayed", "blocked"],
 };
 const phases = {
   implement: "Implementation", review: "Review", assess: "Cross-check", reconsider: "Discussion",
@@ -57,12 +59,24 @@ function button(t, engine, action, label, { key, hint, selected, primary, onClic
     .on_click(onClick || ((_event, cx) => engine.action(action, key, cx))).child(text);
 }
 
+// A running promise is not evidence that the CLI is working. Only use
+// a recent observation from Core for a live activity indicator.
+function displayStatus(role, now) {
+  const { status, clientStatus, observedAt, startedAt } = role;
+  if (status !== "working" && status !== "starting") return status;
+  if (now - (observedAt ?? startedAt) >= 15000) return "delayed";
+  if (status === "starting") return "starting";
+  if (clientStatus === "unknown") return "unknown";
+  return clientStatus === "working" ? "working" : "waiting";
+}
+
 function badge(t, status, progress) {
   const [label, tone] = statuses[status];
   const percent = status === "working" && Number.isFinite(progress) ? " · " + Math.round(Math.max(0, Math.min(100, progress))) + "%" : "";
   return h_flex().flex_none().items_center().gap(5).h(21).px(7).rounded(6)
     .bg(t[tone] + "1A").text_color(t[tone]).text_size(11.5).font_medium()
-    .child(div().size(6).rounded(3).bg(t[tone])).child(tr(label) + percent);
+    .child(status === "working" ? statusMark(t, "working") : div().size(6).rounded(3).bg(t[tone]))
+    .child(tr(label) + percent);
 }
 
 function tracker(t, { config, roles, visited }, phase, status) {
@@ -105,19 +119,25 @@ function reviewerActivity(t, engine, role) {
     idle: "Client is idle. No matching reply yet.",
     done: "Checking the reply…",
   }[clientStatus];
-  const current = active && acknowledged && latest;
+  const current = active && acknowledged && latest && role.display !== "delayed";
   const task = engine.phase === "review" ? tr("Independent review")
     : [tr(phases[engine.phase] ?? "Findings"), role.findingIds?.join(", ")].filter(Boolean).join(" · ");
-  const detail = active && deliveryLabel ? tr(deliveryLabel)
+  const detail = role.display === "delayed" ? tr(status === "starting"
+      ? "No launch confirmation yet." : "No recent update from Core.")
+    : status === "starting" ? tr(role.address ? "Sending the next request…" : "Opening a terminal in Core…")
+    : active && deliveryLabel ? tr(deliveryLabel)
     : status === "done" && ["assess", "reconsider"].includes(engine.phase) ? tr("Votes received")
     : review ? tr("Findings") + " · " + review.findings.length : task;
   const line = [batch, detail].filter(Boolean).join(" · ");
   return v_flex().flex_none().pl(12).gap(4)
     .child(h_flex().gap(6).items_center()
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(current && clientStatus === "working" ? t.done : t.muted)
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5)
+        .text_color(role.display === "delayed" ? t.blocked : current && clientStatus === "working" ? t.done : t.muted)
         .tooltip(line).child(line))
       .child(button(t, engine, "activity", tr(expanded ? "Hide details" : "Review activity"), { key: stage })))
-    .when(Boolean(current && !expanded), el => el.child(div().text_size(12).child(latest.message)))
+    .when(Boolean(current && !expanded), el => el.child(h_flex().items_start().gap(7)
+      .child(div().flex_none().text_size(11.5).text_color(t.muted).child(duration(latest.elapsed)))
+      .child(div().flex_1().min_w(0).text_size(12).child(latest.message))))
     .when(expanded, el => el
       .when(engine.endedAt == null && engine.phase !== "decide", box => box
         .child(div().text_size(11.5).text_color(t.accent).child(task))
@@ -136,15 +156,14 @@ function reviewerActivity(t, engine, role) {
 }
 
 function agentRow(t, engine, role, canRetry, narrow) {
-  const { stage, status, round, address, message, elapsedMs, labels, model } = role;
+  const { stage, status, display, round, address, message, elapsedMs, labels, model } = role;
   const name = tr(role.role) + (round ? " " + round : "");
   const focus = reviewFocuses.find(item => item.id === role.focus);
   const settings = role.native ? tr("Server launcher controls model and permissions")
     : [tr(labels.effort.label), tr(labels.permission.label)].join(" · ");
-  const detail = usage([role], narrow) || (role.native || focus ? settings : tr("Reasoning") + " · " + tr(labels.effort.label));
-  const attention = status === "error" || status === "blocked";
-  const display = engine.reviewOnly && status === "working" && role.clientStatus !== "working"
-    ? "waiting" : status;
+  const detail = usage([role], narrow || engine.reviewOnly) || (role.native || focus ? settings : tr("Reasoning") + " · " + tr(labels.effort.label));
+  const showTerminalLabel = engine.reviewOnly && !narrow && status !== "error";
+  const attention = status === "error" || status === "blocked" || display === "delayed";
   const color = t[statuses[display][1]];
   const time = elapsedMs || role.startedAt != null ? duration(elapsedMs ?? 0) : "—";
   const modelText = div().truncate().font_medium().text_size(12.5).tooltip(model + " · " + settings).child(model);
@@ -159,16 +178,17 @@ function agentRow(t, engine, role, canRetry, narrow) {
           .child(tr(focus?.label ?? labels?.permission.label ?? "Server"))))
       .when(!narrow, el => el.child(v_flex().flex_1().min_w(0).gap(2).child(modelText).child(detailText)))
       .child(badge(t, display, role.progress))
-      .child(div().w(55).flex_none().text_right().text_size(12).text_color(t.muted).child(time))
+      .child(div().w(59).flex_none().text_right().font_family("Cascadia Mono").text_size(12)
+        .text_color(display === "working" ? t.foreground : t.muted).child(time))
       .when(canRetry && status === "error", el => el.child(button(t, engine, "retry", tr("Retry"), {
         key: stage, hint: tr("Retry") + " · " + name,
       })))
-      .child(address ? button(t, engine, "show", "↗", {
+      .child(address ? button(t, engine, "show", showTerminalLabel ? tr("Terminal") + " ↗" : "↗", {
         key: stage, hint: [tr("Terminal"), name, address].join(" · "),
-      }).w(28) : div().w(28).flex_none()))
+      }).when(!showTerminalLabel, el => el.w(28)) : div().w(28).flex_none()))
     .when(narrow, el => el.child(h_flex().pl(9).gap(6).items_center()
       .child(modelText.flex_1().min_w(0)).child(detailText.flex_1().min_w(0).text_right())))
-    .when(status === "working" && Number.isFinite(role.progress), el =>
+    .when(display === "working" && Number.isFinite(role.progress), el =>
       el.child(meter(t, { value: role.progress, height: 4, color })))
     .when(Boolean(message), el => el.child(div().pl(12).text_size(11.5).text_color(attention ? color : t.muted)
       .when(!attention, line => line.truncate().tooltip(message)).child(message)))
@@ -233,11 +253,14 @@ export function runView(engine, cx, { width, height } = {}) {
   const step = failedTest ? "test" : phase;
   const { reviewOnly } = engine;
   const complete = reviewOnly && phase === "complete";
+  const now = engine.endedAt ?? engine.now?.() ?? Date.now();
+  const states = roles.map(role => displayStatus(role, now));
+  const working = states.filter(state => state === "working").length;
   const status = finished ? (phase === "complete" ? "done" : "cancelled")
     : paused ? "paused" : roles.some(role => role.status === "error") ? "error"
     : deciding || roles.some(role => role.status === "blocked") ? "blocked"
-    : reviewOnly && !roles.some(role => role.status === "working" && role.clientStatus === "working")
-      ? "waiting" : "working";
+    : states.includes("delayed") ? "delayed" : working ? "working" : states.includes("starting") ? "starting"
+    : states.includes("unknown") ? "unknown" : "waiting";
   const strategy = reviewStrategies.find(item => item.id === config.reviewStrategy);
   const subtitle = compact && phases[step] ? phases[step] : reviewOnly ? "Review only" : strategy?.label;
   const { machine, target, folder } = config.project;
@@ -248,7 +271,7 @@ export function runView(engine, cx, { width, height } = {}) {
       .cursor_grab().tooltip(path + " · " + tr("Drag to move")).child(path))
     .when((!narrow || compact) && Boolean(subtitle), el => el.child(div().flex_none().cursor_grab().text_color(t.muted).child(tr(subtitle))))
     .child(badge(t, status))
-    .child(div().flex_none().font_medium().child(duration((engine.endedAt ?? engine.now?.() ?? Date.now()) - engine.startedAt)))
+    .child(div().flex_none().font_family("Cascadia Mono").font_medium().child(duration(now - engine.startedAt)))
     .child(button(t, engine, "toggle", tr(compact ? "Expand" : "Collapse")));
   const view = v_flex().w_full().when(sized, el => el.h_full().min_h(0))
     .p(compact || tight ? 9 : 14).gap(gap).rounded(10).border_1().border_color(t.border)
@@ -257,9 +280,10 @@ export function runView(engine, cx, { width, height } = {}) {
 
   const chosen = decisions.filter(item => item.choice).length;
   const ready = deciding && decisions.length > 0 && chosen === decisions.length;
-  const team = withCodexModels(() => roles.map(role => {
+  const team = withCodexModels(() => roles.map((role, index) => {
     const labels = role.native ? null : agentOptionLabels(role.id, role.options);
-    return { ...role, labels, model: agents[role.id].name + " · " + tr(labels?.model.label ?? "Server") };
+    return { ...role, labels, display: states[index], elapsedMs: elapsedForRole(role, now),
+      model: agents[role.id].name + " · " + tr(labels?.model.label ?? "Server") };
   }));
   if (config.mode === "review-first") {
     const position = role => role.round ? 0 : role.stage === "lead" ? 1 : 2;
@@ -304,10 +328,12 @@ export function runView(engine, cx, { width, height } = {}) {
       .child(div().flex_none().font_medium().text_color(t.accent).child(tr("PR scope")))
       .child(div().flex_1().min_w(0).truncate().tooltip(config.scope).child(config.scope.replace(/\s+/g, " ").trim()))))
     .child(tracker(t, engine, step, status))
-    .when(voting, el => el.child(h_flex().flex_none().items_center().gap(6)
+    .when(reviewOnly && !finished && !deciding, el => el.child(h_flex().flex_none().items_center().gap(10)
+      .child(div().flex_none().font_medium().text_size(12).text_color(working ? t.working : t.muted)
+        .child(tr("Working") + " · " + working + "/" + roles.length))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted)
-        .child(tr("Votes received") + " · " + roles.filter(row => row.status === "done").length + "/" + roles.length))
-      .when(status !== "error" && status !== "blocked", bar => bar.child(button(t, engine, "votes",
+        .child(tr(voting ? "Votes received" : "Reviews received") + " · " + states.filter(state => state === "done").length + "/" + roles.length))
+      .when(voting && status !== "error" && status !== "blocked", bar => bar.child(button(t, engine, "votes",
         votesFirst ? tr("Reviewers") : tr("Findings") + " · " + rows.length)))))
     .child(body)
     .when(deciding && decisions.length > 1, el => el.child(
