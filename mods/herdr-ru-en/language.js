@@ -291,7 +291,6 @@ const russian = {
   "Review only": "Только ревью",
   "Reviewers": "Ревьюеры",
   "Remove reviewer": "Удалить ревьюера",
-  "Configure model, reasoning and focus": "Настроить модель, глубину рассуждений и фокус ревью",
   "Run review": "Запустить ревью",
   "Review → Fix → Test": "Ревью → исправление → тесты",
   "Review → Fix": "Ревью → исправление",

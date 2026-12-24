@@ -1503,38 +1503,91 @@ for (const [preset, clients] of [["consensus", ["codex", "agy"]], ["parallel", [
   });
 }
 
-test("review only locks all client permissions, requires two reviewers and saves only their settings", t => {
+test("review-only permissions follow each reviewer and client across mode changes, reset and reordering", t => {
   const folder = project(t), form = new Orchestration(), cx = taskContext();
   form.init({ folder });
   const click = id => clickOrchestration(form, cx, id);
+  const permissions = () => teamRoles(form).filter(row => row.round).map(row => row.options.permission);
   click("orch-driver-agent");
   click("orch-toggle-review-1");
   click("orch-review-1-agy-permission-full");
   click("review-1-codex");
-  click("orch-review-1-codex-permission-full");
+  click("orch-review-1-codex-permission-workspace");
   click("review-only");
   assert.equal(form.managed, true);
-  assert.deepEqual(teamRoles(form).map(role => role.options.permission), ["read-only", "plan"]);
+  assert.deepEqual(permissions(), ["workspace", "plan"]);
   click("orch-toggle-review-1");
-  assert.equal(renderButtons(form).has("orch-review-1-codex-permission-full"), false);
   click("review-1-agy");
-  assert.equal(teamRoles(form)[0].options.permission, "plan");
+  assert.deepEqual(permissions(), ["full", "plan"]);
+  click("orch-reset-review-1");
+  assert.deepEqual(permissions(), ["plan", "plan"]);
+  click("review-1-codex");
+  assert.deepEqual(permissions(), ["workspace", "plan"]);
+  click("orch-review-1-codex-permission-full");
+  click("review-first");
+  assert.deepEqual(permissions(), ["full", "plan"]);
+  click("review-only");
   click("review-rounds-3");
   click("orch-remove-review-2");
   assert.equal(renderButtons(form).has("orch-remove-review-1"), false);
+  click("orch-down-review-1");
+  assert.deepEqual(permissions(), ["plan", "full"]);
+  click("orch-toggle-review-2");
+  click("orch-reset-review-2");
+  assert.deepEqual(permissions(), ["plan", "read-only"]);
+  form.close();
+});
+
+test("review-only launch plan saves and relaunches explicit full access without changing other reviewers", async t => {
+  const folder = project(t), cx = taskContext(), form = new Orchestration();
+  host.appHomeDir = process.cwd();
+  const previous = host.openOverlay, launches = [];
+  host.openOverlay = spec => { launches.push(spec.props.config); };
+  t.after(() => { host.openOverlay = previous; });
+  form.init({ folder, space: "s1" });
+  const click = id => clickOrchestration(form, cx, id);
+  click("orch-pipelines");
+  click("pipeline-consensus");
+  click("review-rounds-3");
+  click("review-3-codex");
+  click("orch-plan");
+  await cx.drain();
+  click("orch-review-1-codex-permission-full");
+  click("orch-review-2-agy-permission-full");
+  assert.deepEqual(teamRoles(form).map(row => row.options.permission), ["full", "full", "read-only"]);
+  click("orch-plan");
   click("orch-pipelines");
   form.library.name.set_value("Team");
   click("pipeline-save");
   const { settings } = savedPipelines()[0];
   assert.deepEqual(Object.keys(settings).sort(), ["managed", "mode", "reviewStages", "reviewStrategy"]);
-  assert.equal(settings.reviewStages.length, 2);
-  assert.doesNotMatch(JSON.stringify(settings), /full/);
+  assert.deepEqual(settings.reviewStages.map(row => row.options[row.agent].permission), ["full", "full", "read-only"]);
   click("pipeline-quick");
   click("orch-pipelines");
   click("pipeline-saved-0");
-  assert.equal(form.mode, "review-only");
-  assert.equal(teamRoles(form).length, 2);
+  form.task.set_value("Check paging");
+  click("run-orchestration");
+  await cx.drain();
+  assert.equal(form.error, "");
   form.close();
+  const reopened = new Orchestration();
+  reopened.init({ folder, space: "s1" });
+  clickOrchestration(reopened, cx, "run-orchestration");
+  await cx.drain();
+  assert.equal(reopened.error, "");
+  reopened.close();
+  assert.equal(launches.length, 2);
+  for (const { mode, roles } of launches) {
+    assert.equal(mode, "review-only");
+    assert.deepEqual(roles.map(row => [row.id, row.options.permission]), [
+      ["codex", "full"], ["agy", "full"], ["codex", "read-only"],
+    ]);
+    assert.ok(roles[0].argv.includes("--dangerously-bypass-approvals-and-sandbox"));
+    assert.ok(roles[1].argv.includes("--dangerously-skip-permissions"));
+    assert.ok(roles[2].argv.includes("read-only"));
+    assert.doesNotMatch(roles[2].argv.join(" "), /dangerously/);
+  }
+  assert.equal(host.prefs.has("herdr-customs.ru-en.agent-options"), false);
 });
 
 test("legacy live consensus migrates once while named teams and explicit fix choices keep their roles", t => {

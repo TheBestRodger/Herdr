@@ -180,7 +180,11 @@
 
 ### Порядок проверок
 
-Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами. Режим **Только ревью** всегда использует согласование и запрашивает у клиентов права чтения или планирования. При запуске через собственную команду DeepSeek на машине Herdr права определяет сервер. В режимах с исправлениями доступны три стратегии.
+Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами. Режим **Только ревью** всегда использует согласование.
+
+В режиме **Только ревью** откройте **План запуска** или разверните строку модели. В разделе **Уровень разрешений** можно выбрать **Полный доступ** отдельно для каждого ревьюера. По умолчанию у Codex выбрано **Только чтение**, у остальных клиентов — **Только план**. Выбор сохраняется с настройками команды. При любом уровне доступа ревьюеры получают указание оставить код без изменений. Если DeepSeek запускается собственной командой на машине Herdr, права определяет сервер.
+
+В режимах с исправлениями доступны три стратегии.
 
 - **По очереди** — исполнитель проверяет и исправляет замечания между раундами. В режиме монитора выполняются все назначенные раунды.
 - **Параллельно** — одновременно работают до трёх ревьюеров. Исполнитель получает замечания после завершения всех раундов.
@@ -301,7 +305,9 @@ Drag the editor or live monitor by its title bar. Drag the right edge to change 
 
 Press **Ctrl+Alt+O** or choose **Launch → Orchestration**. In **Pipelines**, start from **Quick fix**, **New feature**, **PR consensus · Codex + Neon** or **Parallel review**. To reuse a custom team across projects, enter a name and choose **Save team**. This pins the selected roles, models, reasoning, permissions and review settings. Tasks and context files stay with their project. **Undo selection** restores the previous team while the form is open.
 
-Choose **Review only** for a single report from 2–10 independent reviewers. Both **PR consensus · Codex + Neon** and **Parallel review** use this mode. Herdr coordinates discussion and decisions without an implementer, tester or automatic changes. Clients use read-only or plan permissions where supported. Native DeepSeek launchers on connected machines control their own permissions.
+Choose **Review only** for a single report from 2–10 independent reviewers. Both **PR consensus · Codex + Neon** and **Parallel review** use this mode. Herdr coordinates discussion and decisions without an implementer or tester.
+
+Open **Launch plan** or expand a reviewer's model row to set **Permissions** for each reviewer, including **Full access**. Codex defaults to **Read-only** and the other clients to **Plan only**. Herdr saves your choices with the team. Reviewers are instructed to leave code unchanged at every permission level. Native DeepSeek launchers on connected machines control their own permissions.
 
 Teams that apply changes support 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between rounds. **Parallel** runs up to three reviewers at once and waits for all reviews before fixes. **Consensus** adds a vote and a discussion of disputed findings.
 

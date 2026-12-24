@@ -186,7 +186,6 @@ export default class Orchestration {
   }
 
   setRoleOption(role, slot, field, value, cx) {
-    if (this.mode === "review-only" && field === "permission") return;
     const cur = selectedOptions(role, slot);
     if (!cur || cur[field] === value) return;
     slot.options[slot.agent] = normalizeAgentOptions(
@@ -346,10 +345,16 @@ export default class Orchestration {
           (_e, cx) => onSelect(item.id, cx), { danger: Boolean(item.danger) }))));
   }
 
+  permissionGroup(role, slot, sectionId, permission) {
+    return this.optionGroup(`orch-${sectionId}-${slot.agent}-permission`, "Permissions",
+      AGENT_SCHEMAS[slot.agent].permissions, permission,
+      (value, cx) => this.setRoleOption(role, slot, "permission", value, cx));
+  }
+
   roleSection(role, slot, label, round) {
     const t = theme();
     const reviewOnly = this.mode === "review-only";
-    const configure = tr(reviewOnly ? "Configure model, reasoning and focus" : "Configure model, reasoning and permissions");
+    const configure = tr("Configure model, reasoning and permissions");
     const sectionId = round ? "review-" + round : role;
     const agentId = slot.agent;
     const focus = reviewFocuses.find(item => item.id === slot.focus) ?? reviewFocuses[0];
@@ -419,7 +424,7 @@ export default class Orchestration {
             })))
           .child(options("Model", schema.models, "model"))
           .child(options("Reasoning effort", agentEffortsForModel(agentId, opts.model), "effort"))
-          .when(!reviewOnly, el => el.child(options("Permissions", schema.permissions, "permission")))
+          .child(this.permissionGroup(role, slot, sectionId, opts.permission))
           .child(h_flex().flex_wrap().items_center().gap(6)
             .when(agentId === "codex" && !this.project.machine, el => el.child(chip("orch-models-" + sectionId,
               tr("Load CLI models"), false, (_e, cx) => loadCodexModels(cx))))

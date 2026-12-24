@@ -124,7 +124,7 @@ export function planView(team, roles) {
     .child(div().flex_none().text_size(11.5).text_color(t.muted)
       .child(tr(checkingAgents ? "Checking installed agents…" : !programs ? "Could not check installed agents"
         : "Herdr checks CLI installation only. Account and model access may vary.")))
-    .children(roles.map(({ role, id, options, round, focus, skills }) => {
+    .children(roles.map(({ role, id, stage, options, round, focus, skills }) => {
       const labels = agentOptionLabels(id, options);
       const label = [tr(role) + (round ? " " + round : ""), agents[id].name,
         round && tr(reviewFocuses.find(item => item.id === focus).label)].filter(Boolean).join(" · ");
@@ -132,14 +132,16 @@ export function planView(team, roles) {
         .map(file => file.path)].join(" · ");
       const status = !checkingAgents && programs && cliStatus(id, programs, project.machine);
       const native = status === "Server launcher controls model and permissions";
+      const editable = !native && team.mode === "review-only";
       return v_flex().flex_none().gap(3).px(9).py(7).rounded(7).border_1().border_color(t.border).bg(t.raised)
         .child(h_flex().gap(5).items_center()
           .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().tooltip(label).child(label))
           .when(Boolean(status), el => el.child(div().text_size(11)
             .text_color(native || status === "CLI not detected" ? t.blocked : t.muted).child(tr(status)))))
         .child(h_flex().items_center().gap(10)
-          .when(!native, el => el.child(div().flex_none().text_size(12).text_color(labels.permission.danger ? t.ansi1 : t.foreground)
-            .child([tr(labels.model.label), tr(labels.effort.label), tr(labels.permission.label)].join(" · "))))
-          .child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.muted).tooltip(files).child(files)));
+          .when(!native, el => el.child(div().flex_none().text_size(12).text_color(!editable && labels.permission.danger ? t.ansi1 : t.foreground)
+            .child([tr(labels.model.label), tr(labels.effort.label), ...(!editable ? [tr(labels.permission.label)] : [])].join(" · "))))
+          .child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.muted).tooltip(files).child(files)))
+        .when(editable, el => el.child(team.permissionGroup("review", team.reviewStages[round - 1], stage, options.permission)));
     }));
 }

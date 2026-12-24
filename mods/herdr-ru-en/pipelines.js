@@ -66,17 +66,13 @@ function focusSetting(focus) {
   return focus !== "general" && reviewFocuses.some(item => item.id === focus) ? { focus } : {};
 }
 
-// Switching a configured team to review only must also lock the permissions
-// of inactive clients in case a reviewer switches back to one of them.
+// The mode controls the workflow. Each reviewer's client settings stay independent.
 export function useReviewOnly(team) {
   team.mode = "review-only";
   team.managed = true;
   team.reviewStrategy = "consensus";
   if (team.reviewStages.length === 1) {
     team.reviewStages.push(slot("review", team.reviewStages[0].agent === "codex" ? "agy" : "codex"));
-  }
-  for (const { options } of team.reviewStages) {
-    for (const id of Object.keys(options)) options[id] = roleDefaults("review", id, options[id]);
   }
 }
 
