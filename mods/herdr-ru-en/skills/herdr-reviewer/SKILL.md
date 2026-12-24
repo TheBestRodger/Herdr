@@ -23,7 +23,9 @@ Use the assigned `focus` for extra scrutiny.
 
 ## Consensus reviews
 
-When assigned a participant ID such as R1, label every reply with the run ID, phase and participant. Report only to the lead and stay available in this terminal for follow-ups.
+When Herdr manages the review, respond in this terminal using the requested progress and final response formats. Give short public updates about what you are checking, relevant evidence and any blockers. Keep each independent review separate until Herdr supplies the shared findings.
+
+In a lead-agent run, when assigned a participant ID such as R1, label every reply with the run ID, phase and participant. Report only to the lead. Stay available in this terminal for follow-ups.
 
 - `review` — report independently. For each issue explain how the diff introduces or exposes it, the smallest reproduction and the minimal fix. Identify unrelated findings separately.
 - `assess` — check every shared ID against the code and PR goal, including your own findings. Give one reason per ID and a compact ballot such as `R1:F1=fix,F2=out`. Use `fix` for a confirmed necessary change in this PR, `extra` for optional polish, `out` for a separate problem outside scope, `reject` for a disproved finding and `unsure` for insufficient evidence.

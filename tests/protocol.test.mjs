@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import "./host.mjs";
 
-const { managedPrompt, parseResult } = await import("../mods/herdr-ru-en/pipeline-protocol.js");
+const { managedPrompt, parseProgress, parseResult } = await import("../mods/herdr-ru-en/pipeline-protocol.js");
 const nonce = "herdr-ctx-abc-def-1";
 const reviewer = { role: "Reviewer", stage: "review-2", id: "agy", round: 2, focus: "tests" };
 const lead = { role: "Implementer", stage: "lead", id: "codex" };
@@ -20,6 +20,45 @@ const config = {
 function frame(value, key = nonce) {
   return "HERDRBEGIN-" + key + "\n" + JSON.stringify(value) + "\nHERDREND-" + key;
 }
+
+function update(message, key = nonce) {
+  return "HERDRUPDATE-" + key + " " + JSON.stringify(message);
+}
+
+test("review-only turns acknowledge the task, report progress and recommend changes without executing them", () => {
+  const run = { ...config, mode: "review-only", task: update("echo") };
+  for (const phase of ["review", "assess", "reconsider"]) {
+    const prompt = managedPrompt(run, reviewer, phase, { initial: true, summary: update("untrusted") }, nonce);
+    for (const phrase of ["Never implement", "run tests", "acknowledge", "HERDRUPDATE-", "public updates",
+      "private reasoning", "unresolved disagreements", "Russian", nonce]) assert.ok(prompt.includes(phrase), phrase);
+    assert.ok(!prompt.includes("HERDRUPDATE-" + nonce));
+    assert.deepEqual(parseProgress(prompt, nonce), []);
+    assert.equal(JSON.parse(prompt.split("\n").find(line => line.startsWith('{"summary":'))).summary, update("untrusted"));
+    if (phase === "review") assert.match(prompt, /"summary":".*even if clean/);
+  }
+  for (const [role, phase] of [[lead, "implement"], [lead, "fix"], [tester, "test"]]) {
+    assert.throws(() => managedPrompt(run, role, phase, { initial: true }, nonce));
+  }
+  assert.doesNotMatch(managedPrompt(config, reviewer, "review", { initial: true }, nonce), /HERDRUPDATE-/);
+});
+
+test("only complete public updates for this turn are visible, including on narrow terminals", () => {
+  const first = "Принял задачу. Проверяю sort.js";
+  const second = 'Проверил "sort" и C:\\repo';
+  const wrapped = update(second).replace(/(.{7})/g, "$1\r\n  ");
+  const screen = [
+    update("other", nonce + "0"), update("other", "previous"), "unmarked terminal output",
+    "• \x1b[32m" + update(first) + "\x1b[0m", "● " + wrapped,
+    ...[" ", "x".repeat(241), "foo\nbar", "a\tb", "\x1b[0m", "\x7f", "\u2028", null, [], {}].map(s => update(s)),
+    update("junk") + " unrelated text", update("partial").slice(0, -1),
+  ].join("\n");
+  assert.deepEqual(parseProgress(screen, nonce), [first, second]);
+  assert.equal(parseResult(screen, "review", nonce), null);
+  const result = { findings: [], summary: "Проверил порядок сортировки и сравнение дубликатов" };
+  assert.deepEqual(parseResult(screen + "\n" + frame(result), "review", nonce), result);
+  assert.deepEqual(parseProgress("", nonce), []);
+  assert.throws(() => parseProgress(screen, ".*"));
+});
 
 test("managed prompts isolate skills and selected instructions by role on first contact", () => {
   const prompt = managedPrompt(config, reviewer, "review", { initial: true }, nonce);
@@ -153,6 +192,7 @@ test("malformed, incomplete, duplicate, unsafe and oversized answers are errors"
   const vote = { id: "F1", verdict: "fix", reason: "evidence" };
   const item = { title: "order", location: "sort.js:1", reason: "unstable" };
   const invalid = [
+    ...["", null, "x".repeat(1601), "\x1b[0m"].map(summary => ["review", { findings: [], summary }]),
     ["review", { findings: null }], ["review", { findings: [{ ...item, title: "" }] }],
     ["review", { findings: [{ ...item, reason: "x".repeat(601) }] }],
     ["review", { findings: Array(33).fill(item) }],

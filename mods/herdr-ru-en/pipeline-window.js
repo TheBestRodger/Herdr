@@ -20,12 +20,13 @@ export function dragMarker() {
 // Herdr moves the native window by its title. The mod controls its intrinsic
 // size, so resizing never remounts the form or restarts a running pipeline.
 export class PipelineWindow {
-  constructor(kind) {
+  constructor(kind, defaultHeight = sizes[kind].height) {
     this.kind = kind;
+    this.defaultHeight = defaultHeight;
     this.key = "herdr-customs.ru-en.orchestration.size." + kind;
     const saved = shared(this.key);
     this.width = Number.isFinite(saved?.width) ? saved.width : sizes[kind].width;
-    this.height = Number.isFinite(saved?.height) ? saved.height : sizes[kind].height;
+    this.height = Number.isFinite(saved?.height) ? saved.height : defaultHeight;
   }
 
   bounds() {
@@ -43,7 +44,7 @@ export class PipelineWindow {
     if (event.click_count === 2) {
       this.drag = null;
       this.width = sizes[this.kind].width;
-      this.height = sizes[this.kind].height;
+      this.height = this.defaultHeight;
       this.save();
     } else {
       this.drag = { axis, size, point: event.position, scale: zoom() };

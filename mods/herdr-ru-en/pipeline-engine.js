@@ -1,5 +1,5 @@
 import { tally } from "./consensus-rules.js";
-import { managedPrompt, parseResult } from "./pipeline-protocol.js";
+import { managedPrompt, parseProgress, parseResult } from "./pipeline-protocol.js";
 import { tr } from "./language.js";
 
 const active = role => ["starting", "working", "blocked"].includes(role.status);
@@ -58,6 +58,8 @@ export class PipelineEngine {
     this.cursor = 0;
     this.decisions = [];
     this.approved = [];
+    this.reviewOnly = config.mode === "review-only";
+    this.report = [];
     this.compact = this.paused = false;
     if (config.mode === "implement-first") this.begin("implement", [this.lead]);
     else this.review();
@@ -67,7 +69,7 @@ export class PipelineEngine {
     this.phase = phase;
     this.visited.add(phase);
     this.jobs = roles.map(role => {
-      Object.assign(role, { status: "queued", message: "", progress: null });
+      Object.assign(role, { status: "queued", message: "", progress: null, batch: "", findingIds: [] });
       return { role, payloads, results: [] };
     });
   }
@@ -75,7 +77,7 @@ export class PipelineEngine {
   review() {
     const sequential = this.config.reviewStrategy === "sequential";
     const group = sequential ? [this.reviewers[this.cursor++]] : this.reviewers;
-    this.begin("review", group, [{ summary: this.summary }]);
+    this.begin("review", group, [this.summary ? { summary: this.summary } : {}]);
   }
 
   afterFix() {
@@ -84,7 +86,13 @@ export class PipelineEngine {
     else this.finish("complete");
   }
 
-  fix(findings) {
+  afterReview(findings) {
+    if (this.reviewOnly) {
+      const included = new Set(findings.map(row => row.id));
+      this.included = this.report.filter(row => included.has(row.id));
+      this.excluded = this.report.filter(row => !included.has(row.id));
+      return this.finish("complete");
+    }
     if (findings.length) this.begin("fix", [this.lead], batches(findings));
     else this.afterFix();
   }
@@ -95,9 +103,12 @@ export class PipelineEngine {
     const verdicts = tally(this.reviewers.length, this.pending.map(item => item.id).join(","), ...ballots);
     const votes = this.jobs.flatMap(({ role, results }) =>
       results.flatMap(result => result.votes.map(vote => ({ ...vote, round: role.round }))));
+    for (const row of this.report) {
+      if (verdicts[row.id]) row.verdict = verdicts[row.id];
+    }
     this.approved.push(...this.pending.filter(item => verdicts[item.id] === "fix"));
     this.pending = this.pending.filter(item => ["disputed", "incomplete"].includes(verdicts[item.id]));
-    if (!this.pending.length) return this.fix(this.approved);
+    if (!this.pending.length) return this.afterReview(this.approved);
     if (this.phase === "assess") {
       this.begin("reconsider", this.reviewers, batches(this.pending, votes));
       return;
@@ -105,7 +116,9 @@ export class PipelineEngine {
     this.phase = "decide";
     this.visited.add("decide");
     this.compact = false;
-    this.decisions = this.pending.map(item => ({ ...item, votes: votes.filter(vote => vote.id === item.id) }));
+    this.decisions = this.pending.map(item => this.reviewOnly
+      ? this.report.find(row => row.id === item.id)
+      : { ...item, votes: votes.filter(vote => vote.id === item.id) });
   }
 
   advance() {
@@ -116,7 +129,9 @@ export class PipelineEngine {
         return this.review();
       case "review": {
         const findings = uniqueFindings(results);
-        if (this.config.reviewStrategy !== "consensus" || !findings.length) return this.fix(findings);
+        if (this.config.reviewStrategy !== "consensus" || !findings.length) return this.afterReview(findings);
+        // Keep the live report separate from the anonymized handoff to reviewers.
+        if (this.reviewOnly) this.report = findings.map(row => ({ ...row, assessment: [], votes: [] }));
         this.pending = findings;
         return this.begin("assess", this.reviewers, batches(findings));
       }
@@ -158,7 +173,7 @@ export class PipelineEngine {
       this.begin("fix", [this.lead], [{ testFailure: first.reason }]);
     } else {
       const chosen = new Set(this.decisions.filter(item => item.choice === "accept").map(item => item.id));
-      this.fix(this.approved.concat(this.pending.filter(item => chosen.has(item.id))));
+      this.afterReview(this.approved.concat(this.pending.filter(item => chosen.has(item.id))));
     }
     this.decisions = [];
   }
@@ -192,11 +207,10 @@ export class PipelineEngine {
   fail(job, error) {
     const { role } = job;
     role.status = "error";
-    role.message = error.message || String(error);
+    role.message = error.message || (error.closed ? tr("Terminal closed. Retry to start a new session.") : String(error));
     if (error.closed) {
       role.address = null;
       job.recovery = "resend";
-      role.message = tr("Terminal closed. Retry to start a new session.");
     }
   }
 
@@ -222,7 +236,13 @@ export class PipelineEngine {
     role.status = "starting";
     role.message = "";
     role.progress = null;
+    role.clientStatus = null;
+    role.acknowledged = false;
+    role.delivered = false;
+    role.batch = payloads.length > 1 ? (results.length + 1) + "/" + payloads.length : "";
     job.nonce = this.config.runId + "-" + (++this.serial);
+    job.updatedAt = null;
+    job.messages = new Set();
     job.settledAt = null;
     job.sentAt = role.startedAt = this.now();
     job.previousMs = role.elapsedMs;
@@ -234,6 +254,7 @@ export class PipelineEngine {
       validate();
       const initial = !role.address;
       const payload = { ...payloads[results.length], initial, retry: Boolean(job.retry) };
+      if (this.reviewOnly) role.findingIds = payload.findings?.map(item => item.id) ?? [];
       if (this.phase === "test" && this.requiredChecks) payload.requiredChecks = this.requiredChecks;
       const prompt = managedPrompt(this.config, role, this.phase, payload, job.nonce);
       const reply = initial ? await this.transport.launch(role, prompt, validate)
@@ -244,6 +265,8 @@ export class PipelineEngine {
       job.retry = false;
       role.inputChars += prompt.length;
       role.status = "working";
+      role.clientStatus = "sent";
+      role.delivered = !initial;
       if (initial) this.onLaunch(role);
     } catch (error) {
       if (this.endedAt != null) return;
@@ -254,16 +277,42 @@ export class PipelineEngine {
     }
   }
 
+  recordProgress(job, text) {
+    if (!this.reviewOnly) return;
+    const { role, messages, nonce } = job;
+    for (const message of parseProgress(text, nonce)) {
+      if (messages.has(message) || messages.size >= 100) continue;
+      messages.add(message);
+      role.updates ??= [];
+      role.updates.push({ phase: this.phase, elapsed: this.now() - this.startedAt, message });
+      if (role.updates.length > 30) role.updates.shift();
+    }
+    if (messages.size) role.acknowledged = true;
+  }
+
+  recordReview(role, result) {
+    if (result.findings) role.review = result;
+    if (!result.votes) return;
+    const key = this.phase === "assess" ? "assessment" : "votes";
+    for (const vote of result.votes) {
+      const row = this.report.find(item => item.id === vote.id);
+      row[key].push({ ...vote, round: role.round });
+      row[key].sort((a, b) => a.round - b.round);
+    }
+  }
+
   async poll(job) {
     const { role } = job;
     role.elapsedMs = job.previousMs + this.now() - role.startedAt;
     job.recovery = "watch";
     try {
-      const state = await this.transport.inspect(role.address);
+      const state = await this.transport.inspect(role.address, this.reviewOnly ? job.nonce : undefined);
       if (this.endedAt != null) return;
       role.progress = state.progress;
       role.tokens = state.tokens ?? role.tokens;
       role.message = state.message || "";
+      if (state.delivered) role.delivered = true;
+      role.clientStatus = state.status;
       if (state.status === "finished") {
         return this.fail(job, { closed: true });
       }
@@ -282,12 +331,26 @@ export class PipelineEngine {
       const elapsed = this.now() - job.sentAt;
       const timeout = role.id === "codex" && role.options?.effort === "persistent" ? PERSISTENT_TIMEOUT : RESPONSE_TIMEOUT;
       if (elapsed > timeout) throw Error(tr("Timed out. Retry to check the same terminal."));
-      if (state.status === "working") { job.settledAt = null; return; }
+      if (state.status === "working") {
+        job.settledAt = null;
+        if (this.reviewOnly && (job.updatedAt == null || this.now() - job.updatedAt >= 4000)) {
+          job.updatedAt = this.now();
+          // A transient failure of the optional preview must not fail the turn.
+          try {
+            const text = await this.transport.read(role.address, 40);
+            if (this.endedAt == null) this.recordProgress(job, text);
+          } catch (error) {
+            if (error.closed) throw error;
+          }
+        }
+        return;
+      }
       // Some CLIs do not report status. A complete matching frame is still required.
       if (state.status === "unknown" && elapsed < 5000) return;
       job.settledAt ??= this.now();
       const text = await this.transport.read(role.address);
       if (this.endedAt != null) return;
+      this.recordProgress(job, text);
       job.recovery = "resend";
       const result = parseResult(text, this.phase, job.nonce);
       if (!result) {
@@ -311,6 +374,7 @@ export class PipelineEngine {
           throw Error(tr("The reviewer did not address every finding."));
         }
       }
+      if (this.reviewOnly) this.recordReview(role, result);
       job.results.push(result);
       role.status = job.results.length === job.payloads.length ? "done" : "queued";
       role.message = "";

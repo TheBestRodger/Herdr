@@ -123,6 +123,19 @@ test("Core status, history, stop and peek use only the addressed terminal", asyn
   assert.deepEqual(host.commands.at(-1), { command: "terminal.peek", args: { terminal: address } });
 });
 
+test("the monitor can verify the current task reached the foreground client without exposing argv", async t => {
+  const { calls, responses, transport } = fixture(t);
+  const nonce = "herdr-ctx-test-1";
+  const record = { foreground: { argv: ["dummy", "Herdr: run.review-1\nPrivate task\nTurn key: " + nonce] } };
+  responses.push(ok(record), ok(record), ok({ foreground: { argv: ["powershell.exe", "-LaunchFile", "task.json"] } }),
+    ok({ text: "progress" }));
+  assert.deepEqual(await transport.inspect("t2", nonce), { status: "unknown", turn: 0, delivered: true });
+  assert.deepEqual(await transport.inspect("t2", nonce + "0"), { status: "unknown", turn: 0 });
+  assert.deepEqual(await transport.inspect("t2", nonce), { status: "unknown", turn: 0 });
+  assert.equal(await transport.read("t2", 40), "progress");
+  assert.deepEqual(calls.at(-1), ["read", "--json", "--lines", "40", "--", "t2"]);
+});
+
 test("follow-ups revalidate after the readiness check and never force or repeat delivery", async t => {
   const { calls, responses, transport } = fixture(t);
   const state = state => ok({ status: { state } });

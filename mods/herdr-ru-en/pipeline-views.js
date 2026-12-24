@@ -5,7 +5,7 @@ import { agentOptionLabels } from "./agent-settings.js";
 import { isRoleSkill, selectedFiles } from "./context-files.js";
 import { tr } from "./language.js";
 import { dragMarker } from "./pipeline-window.js";
-import { agents, modes, reviewFocuses, savedPipelines, savePipeline, strategyFor, templates } from "./pipelines.js";
+import { agents, modes, reviewFocuses, reviewOnlyHint, savedPipelines, savePipeline, strategyFor, templates } from "./pipelines.js";
 
 export function chip(id, label, active, onClick, accessibleLabel = label) {
   const t = theme();
@@ -17,9 +17,10 @@ export function chip(id, label, active, onClick, accessibleLabel = label) {
     .on_click(onClick).child(label);
 }
 
-function description({ implement, reviewStages, test, reviewStrategy }) {
+function description({ mode, implement, reviewStages, test, reviewStrategy }) {
   const name = id => typeof id === "string" && Object.hasOwn(agents, id) ? agents[id].name : "—";
   const reviewers = Array.isArray(reviewStages) ? reviewStages.map(stage => name(stage?.agent)) : [];
+  if (mode === "review-only") return tr("Review only") + " · " + reviewers.join(" + ");
   const strategy = strategyFor({ reviewStages, reviewStrategy });
   return [tr(strategy.label), name(implement), reviewers.join(strategy.id === "sequential" ? " → " : " + "),
     test ? name(test) : tr("No tester")].join(" · ");
@@ -115,9 +116,10 @@ export function planView(team, roles) {
   const mode = modes.find(item => item.id === team.mode);
   return v_flex().id("pipeline-plan").flex_1().min_h(0).overflow_y_scrollbar().mode("always").px(16).pb(8).gap(6)
     .child(div().flex_none().text_size(13).font_medium().child([tr(team.managed ? "Herdr · live" : "Lead agent"),
-      tr(team.tester.agent ? mode.label : mode.noTest), tr(strategy.label)].join(" · ")))
+      tr(team.tester.agent || !mode.noTest ? mode.label : mode.noTest), tr(strategy.label)].join(" · ")))
     .when(strategy.id === "consensus", el => el.child(div().flex_none().text_size(12).text_color(t.foreground)
-      .child(tr(team.managed ? "Reviewers revisit disputes once. You decide which remaining changes to accept."
+      .child(tr(team.mode === "review-only" ? reviewOnlyHint
+        : team.managed ? "Reviewers revisit disputes once. You decide which remaining changes to accept."
         : "Reviewers compare findings and revisit disputes once. Unresolved items stay in the report."))))
     .child(div().flex_none().text_size(11.5).text_color(t.muted)
       .child(tr(checkingAgents ? "Checking installed agents…" : !programs ? "Could not check installed agents"

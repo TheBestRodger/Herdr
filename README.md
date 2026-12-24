@@ -135,10 +135,10 @@
 ## Оркестрация агентов
 
 1. Откройте локальный или серверный проект и нажмите **Ctrl+Alt+O** (в русской раскладке **Ctrl+Alt+Щ**) или **Запуск → Оркестрация**.
-2. Откройте **Пайплайны** и выберите шаблон. Можно собрать команду вручную. Для готового кода начните с ревью, для новой задачи — с реализации.
-3. В строке **Раунды ревью** выберите от 1 до 10 проверок. Каждый новый раунд копирует предыдущий. Нажмите строку с моделью, чтобы настроить параметры и фокус ревью. Кнопки **↑** и **↓** меняют порядок, **×** удаляет раунд.
-4. Оставьте **Herdr · монитор** для управления из окна запуска или выберите **Ведущий агент**. Откройте **План запуска**, чтобы сверить модели, права и файлы контекста. Herdr проверит наличие CLI на компьютере, где будут работать агенты. Войти в аккаунт можно при запуске клиента.
-5. Опишите задачу, файлы и критерии приёмки. Нажмите **Запустить команду** или **Ctrl+Enter**.
+2. Для проверки готового кода выберите **Только ревью** или откройте один из двух шаблонов ревью в **Пайплайнах**. В этом режиме работают только ревьюеры. Herdr собирает единый отчёт без исправлений и запуска тестов.
+3. Выберите от 2 до 10 ревьюеров. Нажмите строку с моделью, чтобы настроить параметры и фокус проверки. Кнопки **↑** и **↓** меняют порядок, **×** убирает участника. Для команд с исправлениями доступны от 1 до 10 раундов и выбор между **Herdr · монитор** и **Ведущий агент**.
+4. Откройте **План запуска**, чтобы сверить модели, права и файлы контекста. Herdr проверит наличие CLI на компьютере, где будут работать агенты. Войти в аккаунт можно при запуске клиента.
+5. Опишите задачу и границы проверки. Нажмите **Запустить ревью** или **Ctrl+Enter**. В режиме с исправлениями кнопка называется **Запустить команду**.
 
 Редактор оркестрации и монитор можно перемещать за заголовок. Потяните за правый край, чтобы изменить ширину, за нижний — высоту, за правый нижний угол — оба размера. Herdr запоминает размеры этих окон отдельно. Двойной щелчок по углу возвращает исходный размер.
 
@@ -148,8 +148,8 @@
 | --- | --- |
 | **Быстрая правка** | Две сессии Codex для ревью и исправлений, без отдельного тестировщика. |
 | **Новая функция** | GPT-6.3 Astra пишет код, Claude проверяет корректность, Codex тестирует. |
-| **Согласование PR · Codex + Neon** | Codex и Gemini 4 Neon независимо проверяют PR, затем обсуждают замечания. Astra вносит согласованные исправления, Codex проверяет результат. |
-| **Параллельное ревью** | AGY проверяет корректность, Claude — безопасность, Codex — производительность. GPT-6.3 Astra исправляет подтверждённые проблемы, Codex тестирует. |
+| **Согласование PR · Codex + Neon** | Codex и Gemini 4 Neon независимо проверяют PR, затем обсуждают замечания. Спорные пункты решаете вы. |
+| **Параллельное ревью** | AGY, Claude и Codex независимо проверяют код с фокусом на корректность, безопасность и производительность. После обсуждения вы решаете оставшиеся спорные вопросы. |
 
 Чтобы повторно использовать свои настройки, откройте **Пайплайны**, введите название и нажмите **Сохранить команду**. Сохраняются режим, порядок, фокус ревью, выбранные клиенты, их модели, глубина рассуждений и права. Задача и контекст остаются в текущем проекте. Выбор шаблона применяет настройки без запуска. Вернуть предыдущую конфигурацию можно через **Пайплайны → Отменить выбор** до закрытия формы.
 
@@ -167,16 +167,18 @@
 
 В окне видны текущий этап, модели, состояние и время работы каждой роли. Если клиент сообщает процент выполнения, он виден рядом со статусом и на полосе под ролью. Если Core передаёт расход токенов для всех запущенных ролей, внизу показана сумма. В остальных случаях **Оценка входных токенов** учитывает только длину сообщений, отправленных Herdr. По ней нельзя определить стоимость запуска.
 
+В режиме **Только ревью** монитор отдельно показывает передачу задания в Core и подтверждение от ревьюера. Надпись **Задача принята** появляется после первого сообщения о ходе текущей проверки. **Ход ревью** открывает задачу, последние сообщения с отметками времени и результат независимой проверки. Если клиент не присылает промежуточные сообщения, ориентируйтесь на его статус и терминал **↗**. На этапах сверки и обсуждения нажмите **Замечания**, чтобы поднять список оценок и аргументов над карточками участников.
+
 - **↗** открывает терминал роли. При статусе **Нужно внимание** проверьте запрос на вход или разрешение. При ошибке устраните причину и нажмите **Повторить** у нужной роли. Неполный ответ требует проверки, даже если агент уже ждёт новую задачу.
 - Монитор ждёт ответ на каждом шаге до 30 минут. Для роли Codex с явно выбранным уровнем **Длительная** (`persistent`) этот срок составляет 24 часа. После тайм-аута **Повторить** возобновляет наблюдение за тем же терминалом.
 - **Свернуть** оставляет компактную строку статуса. **Пауза** приостанавливает выдачу новых заданий. Уже запущенные агенты продолжают работу. **Возобновить** возвращает команду к плану.
 - **Отмена** прекращает выдачу заданий и отправляет работающим агентам запрос на прерывание. Внесённые изменения остаются в проекте.
 
-Для повторной отправки клиент должен сообщить Herdr Core, что готов принять запрос. Если клиент не передаёт статус, проверьте его терминал. Монитор хранит состояние в памяти до смены макета или закрытия Herdr. Он не создаёт журналы, отчёты или резервные копии. Обычная история терминалов и настройки проекта сохраняются по правилам Herdr.
+Для повторной отправки клиент должен сообщить Herdr Core, что готов принять запрос. Если клиент не передаёт статус, проверьте его терминал. Монитор хранит состояние и отчёт в памяти. Скопируйте итог перед закрытием окна или сменой макета. Обычная история терминалов и настройки проекта сохраняются по правилам Herdr.
 
 ### Порядок проверок
 
-Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами. Для проверки без изменений укажите в задаче «Только ревью, код не менять». Это указание действует при любой стратегии, в том числе после согласования и при повторной проверке.
+Каждый ревьюер проверяет весь объём задачи. **Фокус ревью** помогает дополнительно проверить корректность, безопасность, производительность или покрытие тестами. Режим **Только ревью** всегда использует согласование и запрашивает у клиентов права чтения или планирования. При запуске через собственную команду DeepSeek на машине Herdr права определяет сервер. В режимах с исправлениями доступны три стратегии.
 
 - **По очереди** — исполнитель проверяет и исправляет замечания между раундами. В режиме монитора выполняются все назначенные раунды.
 - **Параллельно** — одновременно работают до трёх ревьюеров. Исполнитель получает замечания после завершения всех раундов.
@@ -194,14 +196,16 @@
 
 | Решение | Что произойдёт |
 | --- | --- |
-| Все выбрали `fix` | Исполнитель проверяет замечание по коду и исправляет подтверждённый дефект в границах задачи. |
+| Все выбрали `fix` | Замечание входит в итог ревью. В режиме с исправлениями исполнитель проверяет его по коду. |
 | Все выбрали `extra` | Улучшение необязательно для этого PR. |
 | Все выбрали `out` | Задача выходит за границы PR. |
 | Все выбрали `reject` | Ревьюеры опровергли замечание. |
 | Голоса различаются или есть `unsure` | После обсуждения решение остаётся за вами. |
 | Ответ отсутствует или неполон | Herdr ждёт полного ответа от каждого ревьюера. Проверьте терминал участника. |
 
-На этапе **Решения** у каждого спорного замечания видны место в коде и аргументы участников. Выберите **Принять** или **Пропустить** для каждого пункта, затем нажмите **Продолжить**. Исполнитель получит согласованные и принятые вами замечания.
+На этапе **Решения** в режиме **Только ревью** сравните первые оценки и аргументы после обсуждения. Выберите **Включить** или **Пропустить** для каждого спорного пункта и нажмите **Завершить**. Если споров нет, итог появится автоматически. **Скопировать итог** копирует включённые замечания с путями, строками и обоснованиями. **Исключено** показывает остальные пункты. Herdr ничего не публикует.
+
+В режиме с исправлениями выберите **Принять** или **Пропустить**, затем **Продолжить**. Исполнитель получит согласованные и принятые вами замечания.
 
 Режим, число раундов и настройки ролей сохраняются для следующего запуска. При повторном открытии **Оркестрации** в том же проекте поле **Задача** восстанавливает последнее введённое описание, в том числе после ошибки запуска.
 
@@ -295,13 +299,15 @@ Drag the editor or live monitor by its title bar. Drag the right edge to change 
 
 Press **Ctrl+Alt+O** or choose **Launch → Orchestration**. In **Pipelines**, start from **Quick fix**, **New feature**, **PR consensus · Codex + Neon** or **Parallel review**. To reuse a custom team across projects, enter a name and choose **Save team**. This pins the selected roles, models, reasoning, permissions and review settings. Tasks and context files stay with their project. **Undo selection** restores the previous team while the form is open.
 
-Choose 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between rounds. **Parallel** runs up to three reviewers at once and waits for all reviews before fixes. **Consensus** adds a vote and a discussion of disputed findings.
+Choose **Review only** for a single report from 2–10 independent reviewers. Both **PR consensus · Codex + Neon** and **Parallel review** use this mode. Herdr coordinates discussion and decisions without an implementer, tester or automatic changes. Clients use read-only or plan permissions where supported. Native DeepSeek launchers on connected machines control their own permissions.
+
+Teams that apply changes support 1–10 **Review rounds**. Use **↑**, **↓** and **×** to reorder or remove rounds. Click the model summary to configure a role. Each reviewer covers the full scope with optional extra attention to correctness, security, performance or test coverage. **Sequential** applies fixes between rounds. **Parallel** runs up to three reviewers at once and waits for all reviews before fixes. **Consensus** adds a vote and a discussion of disputed findings.
 
 The default **Herdr · live** mode runs up to three agents at once through Core. Herdr opens a terminal for each role and validates each reply. Roles using the same client share its development rules and selected user and project instructions. In both modes Herdr assigns role skills automatically and skips copies in the extra files. Ask for a read-only review in the task to keep every strategy read-only through testing and follow-ups.
 
 Select **Lead agent** to let the implementer coordinate the team through `hc` and follow the run in its terminal. For personal and project files assigned only to helpers, the lead receives just the paths and locations. Each helper reads its own files. On a connected Herdr machine the lead forwards the text of selected built-in rules because the layout files live on the workstation. Filesystem access still depends on the environment. The lead can use the [Node.js helper](mods/herdr-ru-en/review-consensus.cjs) to tally votes in local and SSH projects. On a connected Herdr machine or without Node, the lead counts votes itself.
 
-**Launch plan** shows the team, context and installed CLI checks. Enter the task and choose **Run team** or press **Ctrl+Enter**. In SSH projects the clients run locally and work via SSH. Connected Herdr machines run all roles through their own Herdr Core.
+**Launch plan** shows the team, context and installed CLI checks. Enter the task and choose **Run review** or **Run team**, or press **Ctrl+Enter**. In SSH projects the clients run locally and work via SSH. Connected Herdr machines run all roles through their own Herdr Core.
 
 ### Following a live run
 
@@ -309,15 +315,17 @@ See sample screens for [review progress](layouts/previews/pipeline.png) and [res
 
 The live window shows the phase, model, status and elapsed time for each role. When Core provides token usage for every active role, the footer shows the total. Otherwise **Estimated input tokens** approximates only the messages sent by Herdr. It cannot tell you the cost of the run.
 
+In **Review only**, each card distinguishes submitting the task to Core from the reviewer's acknowledgement. Open **Review activity** for the assignment, recent public updates with timestamps and the independent review. Some clients omit intermediate messages. During cross-check and discussion, choose **Findings** to bring votes and supporting evidence to the top as they arrive.
+
 - Use **↗** to open a terminal for sign-in or approvals. If a reply is incomplete or a step fails, inspect the terminal and choose **Retry** on that role.
 - The monitor waits up to 30 minutes per turn, or 24 hours for a Codex role explicitly set to **Persistent**. After a timeout, **Retry** resumes watching the same terminal.
 - A tester must report a pass for every required check. If a check is blocked, resolve the reported cause and choose **Retry**. Herdr checks that the new report includes all previously listed required checks.
 - **Collapse** keeps a compact status bar. **Pause** holds new assignments while current work continues. **Resume** restarts scheduling. **Cancel** requests interruption of working agents and leaves existing edits in place.
-- The monitor keeps run state in memory. It cannot resume a run after Herdr restarts. It creates no logs, reports or backups.
+- The monitor keeps run state in memory. Copy the report before closing the window or switching layouts.
 
 For **Consensus**, choose at least two reviewers and optionally enter the base and boundaries under **PR scope** for this run. Keep the code unchanged during review. Herdr merges identical findings and sends the same anonymized list to the original reviewers. Each reviewer must explain every vote. They reconsider disagreements once.
 
-Unanimous `fix` items go to the implementer for verification. A unanimous `extra`, `out` or `reject` skips optional, unrelated or disproved findings respectively. For differing votes or any remaining `unsure`, read the reviewers' reasons in **Decisions**. Choose **Accept** or **Skip** for each item, then **Continue**.
+Unanimous `fix` items enter the report. A unanimous `extra`, `out` or `reject` skips optional, unrelated or disproved findings respectively. For differing votes or any remaining `unsure`, compare both rounds of evidence in **Decisions**. In **Review only**, choose **Include** or **Skip** for each dispute and select **Finish**. **Copy report** copies the included findings with locations and reasons. **Excluded** shows the remaining items. Nothing is published automatically. In teams with an implementer, choose **Accept** or **Skip**, then **Continue** to hand off confirmed findings.
 
 The optional tester runs last. On failure, choose **Fix and retest → Continue** to request a repair and another check, or **Stop run → Continue** to cancel the run. If the retest fails, inspect the tester's terminal and use **Retry**.
 

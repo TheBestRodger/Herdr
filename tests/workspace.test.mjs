@@ -1454,8 +1454,125 @@ test("consensus keeps a per-run PR boundary, supports saved teams and falls back
   restored.close();
 });
 
+for (const [preset, clients] of [["consensus", ["codex", "agy"]], ["parallel", ["agy", "claude", "codex"]]]) {
+  test(preset + " review opens only independent reviewers with a shared scope and no developer or tester skills", async t => {
+    const folder = project(t), cx = taskContext(), form = new Orchestration();
+    host.appHomeDir = folder;
+    const skill = join("mods", "herdr-ru-en", "skills", "herdr-reviewer", "SKILL.md");
+    cpSync(join(process.cwd(), skill), join(folder, skill));
+    host.prefs.set("herdr-customs.ru-en.agent-options", Object.fromEntries(clients.map(id => [id, { permission: "full" }])));
+    let overlay;
+    const previous = host.openOverlay;
+    host.openOverlay = spec => { overlay = spec.props; };
+    t.after(() => { host.openOverlay = previous; });
+    form.init({ folder, space: "s1" });
+    const click = id => clickOrchestration(form, cx, id);
+    click("orch-pipelines");
+    click("pipeline-" + preset);
+    assert.ok(renderText(form).includes("Запустить ревью"));
+    assert.equal(form.mode, "review-only");
+    assert.equal(form.reviewStrategy, "consensus");
+    const controls = renderButtons(form);
+    for (const id of ["orch-toggle-implement", "orch-toggle-test", "orch-driver-agent", "orch-sequential", "orch-parallel", "review-rounds-1"]) {
+      assert.equal(controls.has(id), false, id);
+    }
+    form.task.set_value("Review search");
+    form.prScope.set_value("main..HEAD");
+    selectLanguage("en");
+    click("orch-plan");
+    await cx.drain();
+    const preview = renderText(form).join(" ");
+    assert.match(preview, /Review only.*Consensus/);
+    assert.doesNotMatch(preview, /Implementer|Tester|Fix|herdr-developer|herdr-tester/);
+    click("run-orchestration");
+    await cx.drain();
+    assert.equal(form.error, "");
+    assert.equal(overlay.part, "pipelineRun");
+    const { roles, mode, task, scope, reviewStrategy, skills } = overlay.config;
+    assert.deepEqual([mode, task, scope, reviewStrategy], ["review-only", "Review search", "main..HEAD", "consensus"]);
+    assert.deepEqual(Object.keys(skills), ["review"]);
+    assert.deepEqual(roles.map(row => row.id), clients);
+    for (const [index, row] of roles.entries()) {
+      assert.equal(row.stage, "review-" + (index + 1));
+      assert.deepEqual(row.skills, ["herdr-reviewer"]);
+      assert.ok(row.argv.includes(row.id === "codex" ? "read-only" : "plan"));
+    }
+    assert.equal(host.commands.length, 0);
+    form.close();
+  });
+}
+
+test("review only locks all client permissions, requires two reviewers and saves only their settings", t => {
+  const folder = project(t), form = new Orchestration(), cx = taskContext();
+  form.init({ folder });
+  const click = id => clickOrchestration(form, cx, id);
+  click("orch-driver-agent");
+  click("orch-toggle-review-1");
+  click("orch-review-1-agy-permission-full");
+  click("review-1-codex");
+  click("orch-review-1-codex-permission-full");
+  click("review-only");
+  assert.equal(form.managed, true);
+  assert.deepEqual(teamRoles(form).map(role => role.options.permission), ["read-only", "plan"]);
+  click("orch-toggle-review-1");
+  assert.equal(renderButtons(form).has("orch-review-1-codex-permission-full"), false);
+  click("review-1-agy");
+  assert.equal(teamRoles(form)[0].options.permission, "plan");
+  click("review-rounds-3");
+  click("orch-remove-review-2");
+  assert.equal(renderButtons(form).has("orch-remove-review-1"), false);
+  click("orch-pipelines");
+  form.library.name.set_value("Team");
+  click("pipeline-save");
+  const { settings } = savedPipelines()[0];
+  assert.deepEqual(Object.keys(settings).sort(), ["managed", "mode", "reviewStages", "reviewStrategy"]);
+  assert.equal(settings.reviewStages.length, 2);
+  assert.doesNotMatch(JSON.stringify(settings), /full/);
+  click("pipeline-quick");
+  click("orch-pipelines");
+  click("pipeline-saved-0");
+  assert.equal(form.mode, "review-only");
+  assert.equal(teamRoles(form).length, 2);
+  form.close();
+});
+
+test("legacy live consensus migrates once while named teams and explicit fix choices keep their roles", t => {
+  const folder = project(t), cx = taskContext(), key = "herdr-customs.ru-en.orchestration";
+  const legacy = { mode: "review-first", reviewStrategy: "consensus", managed: true, implement: "codex", test: "codex",
+    reviewStages: [{ agent: "agy", focus: "correctness" }, { agent: "claude", focus: "security" }] };
+  host.prefs.set(key, legacy);
+  host.prefs.set(key + ".pipelines", [{ name: "Original", settings: legacy }]);
+  const form = new Orchestration();
+  form.init({ folder });
+  assert.equal(form.mode, "review-only");
+  assert.deepEqual(teamRoles(form).map(({ id, focus }) => [id, focus]), [["agy", "correctness"], ["claude", "security"]]);
+  clickOrchestration(form, cx, "orch-pipelines");
+  clickOrchestration(form, cx, "pipeline-saved-0");
+  assert.equal(form.mode, "review-first");
+  assert.deepEqual(teamRoles(form).map(role => role.stage), ["lead", "review-1", "review-2", "test"]);
+  form.close();
+  const reopened = new Orchestration();
+  reopened.init({ folder });
+  assert.equal(reopened.mode, "review-first");
+  reopened.close();
+});
+
+test("only the unmodified legacy parallel template migrates to review only", t => {
+  const folder = project(t), key = "herdr-customs.ru-en.orchestration";
+  const legacy = { mode: "review-first", reviewStrategy: "parallel", managed: true, implement: "codex", test: "codex",
+    options: { implement: { codex: { model: "gpt-6.3-astra", effort: "high", permission: "workspace" } }, test: {} },
+    reviewStages: [{ agent: "agy", focus: "correctness" }, { agent: "claude", focus: "security" }, { agent: "codex", focus: "performance" }] };
+  for (const [settings, expected] of [[legacy, "review-only"], [{ ...legacy, test: "" }, "review-first"]]) {
+    host.prefs.set(key, settings);
+    const form = new Orchestration();
+    form.init({ folder });
+    assert.equal(form.mode, expected);
+    form.close();
+  }
+});
+
 for (const kind of ["local", "ssh", "machine"]) {
-  test("Codex and Neon consensus sends the correct scope, review permissions and tally command (" + kind + ")", async t => {
+  test("opting into fixes after Codex and Neon review sends the correct scope, permissions and tally command (" + kind + ")", async t => {
     const root = project(t), cx = taskContext(), form = new Orchestration();
     const machine = kind === "machine" ? "build" : null, target = kind === "ssh" ? "dev@build" : null;
     const folder = kind === "local" ? root : "/work/project";
@@ -1474,6 +1591,7 @@ for (const kind of ["local", "ssh", "machine"]) {
     const click = id => clickOrchestration(form, cx, id);
     click("orch-pipelines");
     click("pipeline-consensus");
+    click("review-first");
     click("orch-driver-agent");
     form.task.set_value("Проверить изменения и исправить дефекты");
     const scope = 'main...HEAD, только "поиск" & пагинация';
@@ -1512,7 +1630,7 @@ for (const kind of ["local", "ssh", "machine"]) {
   });
 }
 
-test("parallel review template sends a frozen, reordered plan with per-round focus and matching history", async t => {
+test("opting into parallel fixes sends a frozen, reordered plan with per-round focus and matching history", async t => {
   const folder = project(t), cx = taskContext(), form = new Orchestration();
   host.appHomeDir = folder;
   const skills = join("mods", "herdr-ru-en", "skills");
@@ -1525,6 +1643,8 @@ test("parallel review template sends a frozen, reordered plan with per-round foc
   form.launch(cx);
   assert.equal(form.launching, undefined);
   click("pipeline-parallel");
+  click("review-first");
+  click("orch-parallel");
   click("orch-driver-agent");
   assert.equal(form.reviewStrategy, "parallel");
   assert.equal(form.task.value(), "Проверить изменения");

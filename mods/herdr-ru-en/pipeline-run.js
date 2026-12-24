@@ -20,7 +20,7 @@ function markContext({ config, roles }, id) {
 export default class PipelineRun {
   init({ config, overlay }, cx) {
     this.overlay = overlay;
-    this.frame = new PipelineWindow("monitor");
+    this.frame = new PipelineWindow("monitor", config.mode === "review-only" ? 640 : undefined);
     this.engine = new PipelineEngine(config, createTransport(config), {
       validate: () => checkLaunchProject(config.project, config.project.space),
       onLaunch: role => markContext(this.engine, role.id),
@@ -51,6 +51,14 @@ export default class PipelineRun {
     if (this.closed) return;
     if (name === "close" && engine.endedAt != null) return closeOverlay(this.overlay);
     if (name === "toggle") engine.compact = !engine.compact;
+    if (name === "activity") engine.expandedReviewer = engine.expandedReviewer === key ? null : key;
+    if (name === "votes") engine.votesFirst = !engine.votesFirst;
+    if (name === "excluded") engine.showExcluded = !engine.showExcluded;
+    if (name === "copy" && engine.included?.length) {
+      cx.write_to_clipboard(engine.included.map(row =>
+        row.id + " · " + row.title + "\n" + row.location + "\n" + row.reason).join("\n\n"));
+      engine.copied = true;
+    }
     if (name === "show") {
       const address = engine.roles.find(role => role.stage === key)?.address;
       if (address) engine.transport.show(address);

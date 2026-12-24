@@ -18,8 +18,8 @@ import {
 import { sshTarget } from "./ssh.js";
 import { codexWindowLabel, loadCodexModels, withCodexModels } from "./codex-models.js";
 import {
-  MAX_REVIEW_ROUNDS, agents, cloneReviewStage, initialRoleOptions, loadPipeline, modes, pipelineSettings,
-  preferencesKey, reviewFocuses, reviewStrategies, roleDefaults, selectedOptions, strategyFor, teamRoles,
+  MAX_REVIEW_ROUNDS, agents, cloneReviewStage, initialRoleOptions, lastPipeline, loadPipeline, modes, pipelineSettings,
+  preferencesKey, reviewFocuses, reviewOnlyHint, reviewStrategies, roleDefaults, selectedOptions, strategyFor, teamRoles, useReviewOnly,
 } from "./pipelines.js";
 import { PipelineLibrary, chip, planView } from "./pipeline-views.js";
 import { choice, icon } from "./workspace-ui.js";
@@ -57,11 +57,11 @@ export default class Orchestration {
     const { machine = null, target = null, folder } = options;
     this.draftKey = preferencesKey + ".draft." + JSON.stringify([machine, target, folder]);
     this.savedDraft = shared(this.draftKey) ?? "";
-    Object.assign(this, loadPipeline(shared(preferencesKey)));
+    Object.assign(this, lastPipeline());
     this.expandedRole = null;
     this.preferencesDirty = false;
     // PR boundaries can change within one project. Never put them into reusable settings or a restored draft.
-    this.prScope = InputState.new({ placeholder: tr("For this run only. E.g. compare with main, only fix pagination.") });
+    this.prScope = InputState.new({ placeholder: tr("For this run only. E.g. compare with main, focus on pagination.") });
     this.prScope.on("submit", () => this.task.focus());
     this.task = TextareaState.new({ placeholder: tr("Describe the task, files in scope, and how to verify the result."),
       value: this.savedDraft });
@@ -90,7 +90,7 @@ export default class Orchestration {
 
   savePreferences(snapshot) {
     if (!snapshot && !this.preferencesDirty) return;
-    setShared(preferencesKey, snapshot ?? pipelineSettings(this));
+    setShared(preferencesKey, { version: 2, ...(snapshot ?? pipelineSettings(this)) });
     this.preferencesDirty = false;
   }
 
@@ -128,8 +128,21 @@ export default class Orchestration {
     });
   }
 
+  selectMode(id, cx) {
+    if (this.mode === id) return;
+    if (id === "review-only") useReviewOnly(this);
+    else this.mode = id;
+    this.expandedRole = null;
+    this.preferencesDirty = true;
+    cx.notify();
+  }
+
+  get minReviewers() {
+    return this.mode === "review-only" ? 2 : 1;
+  }
+
   setReviewRounds(count, cx) {
-    if (!Number.isInteger(count) || count < 1 || count > MAX_REVIEW_ROUNDS || count === this.reviewStages.length) return;
+    if (!Number.isInteger(count) || count < this.minReviewers || count > MAX_REVIEW_ROUNDS || count === this.reviewStages.length) return;
     if (count === 1) this.reviewStrategy = "sequential";
     const removed = this.reviewStages.splice(count);
     if (removed.includes(this.expandedRole)) this.expandedRole = null;
@@ -142,7 +155,7 @@ export default class Orchestration {
 
   removeReviewStage(stage, cx) {
     const index = this.reviewStages.indexOf(stage);
-    if (index < 0 || this.reviewStages.length === 1) return;
+    if (index < 0 || this.reviewStages.length <= this.minReviewers) return;
     this.reviewStages.splice(index, 1);
     if (this.reviewStages.length === 1) this.reviewStrategy = "sequential";
     if (this.expandedRole === stage) this.expandedRole = null;
@@ -173,6 +186,7 @@ export default class Orchestration {
   }
 
   setRoleOption(role, slot, field, value, cx) {
+    if (this.mode === "review-only" && field === "permission") return;
     const cur = selectedOptions(role, slot);
     if (!cur || cur[field] === value) return;
     slot.options[slot.agent] = normalizeAgentOptions(
@@ -203,7 +217,7 @@ export default class Orchestration {
     const snapshot = pipelineSettings(this);
     const { mode, reviewStrategy, implement, test, managed } = snapshot;
     const scope = this.prScope.value().trim();
-    const roles = teamRoles(this);
+    const roles = teamRoles(mode === "review-only" ? snapshot : this);
     const chosen = contextSelection(this.project, roles.map(row => row.id));
     this.launching = true;
     this.error = "";
@@ -215,7 +229,9 @@ export default class Orchestration {
         this.saveDraft(task);
         const { folder, overlay, space: spaceId, machine = null, target = null } = this.project;
         const remote = Boolean(machine);
-        const required = [...(managed ? [] : ["orchestration"]), "implement", "review", ...(test ? ["test"] : [])];
+        const required = [
+          ...(managed ? [] : ["orchestration"]), ...(implement ? ["implement"] : []), "review", ...(test ? ["test"] : []),
+        ];
         const skills = Object.fromEntries(required.map(role => [role, bundledPath(bundledFile(roleSkills[role]).path)]));
         const content = Object.fromEntries(await Promise.all(required.map(async role =>
           [role, (await readTextFile(skills[role]))?.trim()])));
@@ -226,7 +242,7 @@ export default class Orchestration {
           return;
         }
         const skillSource = role => remote ? { skillText: content[role] } : { skill: skills[role] };
-        const hasDeepSeekHelper = roles.slice(1).some(choice => choice.id === "deepseek");
+        const hasDeepSeekHelper = roles.some(choice => choice.stage !== "lead" && choice.id === "deepseek");
         const machineDeepSeek = remote && (implement === "deepseek" || hasDeepSeekHelper)
           ? await resolveMachineDeepSeekLauncher(machine, { notifyOnError: false }) : null;
         if (this.closed) return;
@@ -332,6 +348,8 @@ export default class Orchestration {
 
   roleSection(role, slot, label, round) {
     const t = theme();
+    const reviewOnly = this.mode === "review-only";
+    const configure = tr(reviewOnly ? "Configure model, reasoning and focus" : "Configure model, reasoning and permissions");
     const sectionId = round ? "review-" + round : role;
     const agentId = slot.agent;
     const focus = reviewFocuses.find(item => item.id === slot.focus) ?? reviewFocuses[0];
@@ -360,21 +378,22 @@ export default class Orchestration {
           .children(choices.map(({ id, name }) => choice(t, sectionId + "-" + id, name, agentId === id,
             (_e, cx) => this.selectRoleAgent(slot, id, cx), { quiet: true, hint: label + " · " + name }))))
         .when(Boolean(round && this.reviewStages.length > 1), row => {
-          const removeLabel = tr("Remove review round") + " " + round;
+          const removeLabel = tr(reviewOnly ? "Remove reviewer" : "Remove review round") + " " + round;
           for (const [offset, direction, icon, caption] of [[-1, "up", "↑", "Move up"], [1, "down", "↓", "Move down"]]) {
             if (!this.reviewStages[round - 1 + offset]) continue;
             const hint = tr(caption) + " · " + label;
             row.child(chip("orch-" + direction + "-" + sectionId, icon, false,
               (_e, cx) => this.moveReviewStage(slot, offset, cx), hint).tooltip(hint));
           }
+          if (this.reviewStages.length <= this.minReviewers) return row;
           return row.child(chip("orch-remove-" + sectionId, "×", false,
             (_e, cx) => this.removeReviewStage(slot, cx), removeLabel).tooltip(removeLabel));
         }))
       .when(Boolean(agentId && schema && labels), el => el.child(
         Button.new(`orch-toggle-${sectionId}`).tab_index(0).w_full().min_h(24).px(4).py(2).rounded(5)
           .flex().items_center().gap(8).cursor_pointer().hover(s => s.bg(t.hover))
-          .tooltip(tr("Configure model, reasoning and permissions"))
-          .accessibility_label(`${label} · ${tr("Configure model, reasoning and permissions")}`)
+          .tooltip(configure)
+          .accessibility_label(`${label} · ${configure}`)
           .on_click((_e, cx) => this.toggleRole(slot, cx))
           .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6)
             .child(detail("Model", tr(labels.model.label), opts.model !== defaults.model))
@@ -400,7 +419,7 @@ export default class Orchestration {
             })))
           .child(options("Model", schema.models, "model"))
           .child(options("Reasoning effort", agentEffortsForModel(agentId, opts.model), "effort"))
-          .child(options("Permissions", schema.permissions, "permission"))
+          .when(!reviewOnly, el => el.child(options("Permissions", schema.permissions, "permission")))
           .child(h_flex().flex_wrap().items_center().gap(6)
             .when(agentId === "codex" && !this.project.machine, el => el.child(chip("orch-models-" + sectionId,
               tr("Load CLI models"), false, (_e, cx) => loadCodexModels(cx))))
@@ -426,28 +445,31 @@ export default class Orchestration {
 
   editor(narrow) {
     const t = theme();
-    const counts = Array.from({ length: MAX_REVIEW_ROUNDS }, (_, index) => index + 1);
+    const reviewOnly = this.mode === "review-only";
+    const countLabel = tr(reviewOnly ? "Reviewers" : "Review rounds");
+    const counts = Array.from({ length: MAX_REVIEW_ROUNDS - this.minReviewers + 1 }, (_, index) => index + this.minReviewers);
     const strategy = strategyFor(this);
     const hint = this.managed && strategy.id === "sequential" ? "Each round checks the previous fixes."
       : this.managed && strategy.id === "parallel" ? "Wait for all reviews before applying fixes." : strategy.hint;
     return v_flex().id("orchestration-body").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(8).gap(8)
-        .child(h_flex().flex_none().items_center().gap(6).when(narrow, row => row.flex_col().items_start())
+        .child(h_flex().flex_none().flex_wrap().gap(6).children(modes.map(({ id, label, noTest }) =>
+          chip(id, tr(this.tester.agent || !noTest ? label : noTest), this.mode === id, (_e, cx) => this.selectMode(id, cx)))))
+        .when(reviewOnly, el => el.child(div().flex_none().text_size(12).text_color(t.muted).child(tr(reviewOnlyHint))))
+        .when(!reviewOnly, el => el.child(h_flex().flex_none().items_center().gap(6).when(narrow, row => row.flex_col().items_start())
           .child(h_flex().flex_none().gap(6).flex_wrap()
           .children([[true, "Herdr · live"], [false, "Lead agent"]].map(([managed, label]) =>
             chip(managed ? "orch-driver-herdr" : "orch-driver-agent", tr(label), this.managed === managed,
               (_e, cx) => { this.managed = managed; this.preferencesDirty = true; cx.notify(); }))))
           .child(div().when(!narrow, el => el.flex_1()).min_w(0).text_size(11.5).text_color(theme().muted)
             .child(tr(this.managed ? "Live stages, retries and decisions in Herdr." : "The implementer coordinates the team in its terminal."))))
-        .child(h_flex().flex_none().flex_wrap().gap(6).children(modes.map(({ id, label, noTest }) => chip(id, tr(this.tester.agent ? label : noTest), this.mode === id,
-          (_e, cx) => { if (this.mode === id) return; this.mode = id; this.preferencesDirty = true; cx.notify(); }))))
-        .child(this.roleSection("implement", this.implementer, tr("Implementer")))
+        .child(this.roleSection("implement", this.implementer, tr("Implementer"))))
         .child(h_flex().flex_none().items_center().flex_wrap().gap(8)
-          .child(div().text_size(12.5).font_medium().child(tr("Review rounds")))
+          .child(div().text_size(12.5).font_medium().child(countLabel))
           .child(h_flex().flex_wrap().p(2).gap(2).rounded(7).bg(t.chrome)
             .children(counts.map(count => choice(t, "review-rounds-" + count, String(count),
               this.reviewStages.length === count, (_e, cx) => this.setReviewRounds(count, cx),
-              { quiet: true, hint: tr("Review rounds") + " · " + count }).w(28).px(0).h(25)))))
-        .when(this.reviewStages.length > 1, el => el.child(h_flex().flex_none().items_center().gap(6)
+              { quiet: true, hint: countLabel + " · " + count }).w(28).px(0).h(25)))))
+        .when(!reviewOnly && this.reviewStages.length > 1, el => el.child(h_flex().flex_none().items_center().gap(6)
           .when(narrow, row => row.flex_col().items_start())
           .child(h_flex().flex_none().gap(6).flex_wrap()
           .children(reviewStrategies.map(({ id, label }) =>
@@ -459,7 +481,7 @@ export default class Orchestration {
           .child(div().when(!narrow, el => el.flex_1()).min_w(0).text_size(11).text_color(theme().muted).child(tr(hint)))))
         .children(this.reviewStages.map((stage, index) => this.roleSection("review", stage,
           this.reviewStages.length === 1 ? tr("Reviewer") : tr("Reviewer") + " " + (index + 1), index + 1)))
-        .child(this.roleSection("test", this.tester, tr("Tester")));
+        .when(!reviewOnly, el => el.child(this.roleSection("test", this.tester, tr("Tester"))));
   }
 
   render() {
@@ -484,7 +506,10 @@ export default class Orchestration {
     const location = [this.project.machine ?? this.project.target, this.project.folder].filter(Boolean).join(" · ");
     const full = roles.filter(row => row.options.permission === "full");
     const strategy = strategyFor(this);
-    const overview = counted(roles.length, "role", "roles", "роль", "роли", "ролей") +
+    const participants = this.mode === "review-only"
+      ? counted(roles.length, "reviewer", "reviewers", "ревьюер", "ревьюера", "ревьюеров")
+      : counted(roles.length, "role", "roles", "роль", "роли", "ролей");
+    const overview = participants +
       (strategy.id !== "sequential" ? " · " + tr(strategy.label) : "") +
       (full.length ? " · " + tr("Full access") + " × " + full.length : "");
     return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground)
@@ -520,6 +545,7 @@ export default class Orchestration {
         .child(chip("cancel-orchestration", tr("Cancel"), false, () => closeOverlay(this.project.overlay)))
         .child(Button.new("run-orchestration").tab_index(0).h(28).px(12).items_center().justify_center().rounded(6)
           .bg(ready ? t.solid : t.surface).text_color(ready ? t.solid_foreground : t.dim).text_size(12).font_medium()
-          .when(ready, el => el.cursor_pointer()).on_click((_e, cx) => this.launch(cx)).child(tr("Run team"))));
+          .when(ready, el => el.cursor_pointer()).on_click((_e, cx) => this.launch(cx))
+          .child(tr(this.mode === "review-only" ? "Run review" : "Run team"))));
   }
 }

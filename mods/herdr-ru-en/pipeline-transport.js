@@ -40,13 +40,18 @@ function turnOf(record) {
   return turn;
 }
 
-async function inspect(address) {
+async function inspect(address, nonce) {
   const record = await core(["get", "--json", "--", address]);
   const report = record.status ?? {};
   const state = typeof report === "string" ? report : report.state;
   const status = record.state === "finished" ? "finished" :
     ["working", "idle", "done", "blocked", "error"].includes(state) ? state : "unknown";
   const info = { status, turn: turnOf(record) };
+  // On Windows, Core first starts PowerShell, which then passes the task
+  // to the CLI. Never expose the command line or mistake an earlier task for this turn.
+  const argv = record.foreground?.argv;
+  if (nonce && Array.isArray(argv) && argv.some(arg => typeof arg === "string" &&
+      arg.startsWith("Herdr: ") && arg.endsWith("Turn key: " + nonce))) info.delivered = true;
   if (Number.isFinite(report.progress) && report.progress >= 0 && report.progress <= 100) {
     info.progress = report.progress;
   }
@@ -80,9 +85,9 @@ async function send(address, prompt, validate) {
   }
 }
 
-async function read(address) {
+async function read(address, lines = 1000) {
   // Allow for a 24k-character response wrapped in a narrow terminal.
-  const result = await core(["read", "--json", "--lines", "1000", "--", address]);
+  const result = await core(["read", "--json", "--lines", String(lines), "--", address]);
   if (typeof result.text !== "string") throw invalidResponse();
   return result.text;
 }
@@ -97,9 +102,9 @@ export function createTransport({ project, cwd, runId }) {
     pending.delete(address);
   }
 
-  async function observe(address) {
+  async function observe(address, nonce) {
     try {
-      const info = await inspect(address);
+      const info = await inspect(address, nonce);
       if (info.status === "finished") await release(address);
       else if (info.status !== "unknown") pending.delete(address);
       return info;

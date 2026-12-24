@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { host, renderButtons, renderHandlers, taskContext } from "./host.mjs";
+import { host, renderButtons, renderHandlers, renderText, taskContext } from "./host.mjs";
 
 const { default: Orchestration, openOrchestration } = await import("../mods/herdr-ru-en/orchestration.js");
 const { PipelineWindow } = await import("../mods/herdr-ru-en/pipeline-window.js");
 const { default: PipelineRun } = await import("../mods/herdr-ru-en/pipeline-run.js");
 const { PipelineEngine } = await import("../mods/herdr-ru-en/pipeline-engine.js");
+const { tr, selectLanguage, language } = await import("../mods/herdr-ru-en/language.js");
 const { loadPipeline, teamRoles, templates } = await import("../mods/herdr-ru-en/pipelines.js");
 const { bundledFile, selectFile, contextHistory } = await import("../mods/herdr-ru-en/context-files.js");
 
@@ -16,7 +17,7 @@ const keyOf = prompt => prompt.split("Turn key: ").at(-1);
 const answer = (prompt, result) => "HERDRBEGIN-" + keyOf(prompt) + "\n" + JSON.stringify(result) + "\nHERDREND-" + keyOf(prompt);
 
 function session(settings = {}, extra = {}) {
-  const team = loadPipeline({ ...templates.find(row => row.id === "consensus").settings, ...settings });
+  const team = loadPipeline({ ...templates.find(row => row.id === "consensus").settings, mode: "review-first", ...settings });
   const config = {
     project: { folder: "/app" }, task: "Review change", mode: team.mode,
     reviewStrategy: team.reviewStrategy, roles: teamRoles(team), runId: "test-run", language: "en",
@@ -45,6 +46,152 @@ function session(settings = {}, extra = {}) {
   };
   return { engine, calls, transport, terminals, respond, stopped, wait(ms) { time += ms; } };
 }
+
+function monitor(engine) {
+  const cx = taskContext(), panel = new PipelineRun();
+  panel.frame = new PipelineWindow("monitor");
+  panel.engine = engine;
+  engine.action = (name, key, cx) => panel.action(name, key, cx);
+  const buttons = () => renderButtons(panel, cx);
+  return { cx, buttons, click: id => buttons().get("run-" + id)({}, cx), text: () => renderText(panel, cx) };
+}
+
+test("review-only shows delivery and public updates for the current turn even while the reviewer is busy", async t => {
+  const previous = language();
+  t.after(() => selectLanguage(previous));
+  selectLanguage("ru");
+  const { engine, terminals, transport, wait, respond } = session({ mode: "review-only" });
+  const { click, text } = monitor(engine);
+  await engine.tick();
+  assert.ok(text().includes("Передано в Core. Ждём подтверждения от ревьюера."));
+  assert.ok(!text().includes(tr("Working")));
+  const first = terminals["review-1"], second = terminals["review-2"];
+  first.text = "private output\nHERDRUPDATE-" + keyOf(first.prompt) + ' "Смотрю diff"\n';
+  second.status = "unknown";
+  second.text = first.text;
+  const read = transport.read;
+  let previews = 0;
+  transport.read = (address, lines) => {
+    if (lines === 40 && ++previews === 1) throw Error("temporary read failure");
+    return read(address);
+  };
+  await engine.tick();
+  assert.ok(text().includes("Клиент работает. Ждём подтверждения от ревьюера."));
+  assert.ok(text().includes("Нет статуса клиента. Проверьте терминал."));
+  wait(4000);
+  await engine.tick();
+  assert.ok(text().includes("Задача принята"));
+  assert.ok(text().includes("Смотрю diff"));
+  assert.doesNotMatch(text().join(" "), /private output|HERDRUPDATE/);
+  wait(2000);
+  await engine.tick();
+  assert.equal(previews, 2);
+  first.text += 'HERDRUPDATE-' + keyOf(first.prompt) + ' "Проверяю src/paging.js"\n';
+  wait(2000);
+  await engine.tick();
+  assert.equal(engine.reviewers[0].updates.length, 2);
+  assert.equal(engine.reviewers[1].updates, undefined);
+  assert.ok(text().includes("Проверяю src/paging.js"));
+  first.status = "idle";
+  await engine.tick();
+  assert.ok(text().includes(tr("Client is idle. No matching reply yet.")));
+  assert.ok(!text().includes(tr("Working")));
+  first.status = "unknown";
+  await engine.tick();
+  assert.ok(text().includes(tr("Task acknowledged. No client status.")));
+  assert.ok(!text().includes(tr("Working")));
+  click("activity-review-1");
+  assert.ok(text().includes("Смотрю diff"));
+  respond("review-1", { findings: [finding("first issue")], summary: "Проверил поиск" });
+  await engine.tick();
+  assert.ok(text().includes("Проверил поиск"));
+  assert.ok(text().includes("first issue"));
+  click("activity-review-1");
+  respond("review-2", { findings: [] });
+  await engine.tick();
+  assert.equal(engine.phase, "assess");
+  assert.ok(!text().includes("Задача принята"));
+  assert.ok(!text().includes("Проверяю src/paging.js"));
+  assert.doesNotMatch(terminals["review-2"].prompt, /Проверил поиск|Проверяю|private output/);
+});
+
+test("review only shows votes as they arrive, keeps both rounds and copies one report after human decisions", async () => {
+  const { engine, calls, respond } = session({ mode: "review-only" });
+  const { cx, buttons, click, text } = monitor(engine);
+  assert.deepEqual(engine.roles.map(r => r.stage), ["review-1", "review-2"]);
+  await engine.tick();
+  respond("review-2", { findings: [finding("shared"), finding("skip me")] });
+  await engine.tick();
+  assert.equal(calls.length, 2);
+  respond("review-1", { findings: ["shared", "resolved", "keep me", "refuted"].map(finding) });
+  await engine.tick();
+  assert.equal(engine.report.length, 5);
+  assert.ok(buttons().has("run-votes"));
+  click("votes");
+  assert.equal(engine.votesFirst, true);
+  assert.ok(!buttons().has("run-accept-F1"));
+  assert.ok(!text().includes(tr("Fixes")) && !text().includes(tr("Tests")));
+  const first = votes(["F1", "fix"], ["F2", "reject"], ["F3", "fix"], ["F4", "reject"], ["F5", "out"]);
+  first.votes[1].reason = "original argument";
+  respond("review-1", first);
+  await engine.tick();
+  assert.ok(text().includes("original argument"));
+  respond("review-2", votes(["F1", "fix"], ["F2", "fix"], ["F3", "out"], ["F4", "reject"], ["F5", "fix"]));
+  await engine.tick();
+  assert.equal(engine.phase, "reconsider");
+  assert.ok(text().includes(tr("Reviewers")));
+  click("votes");
+  assert.ok(!engine.votesFirst);
+  assert.ok(calls.slice(-2).every(call => call.prompt.includes("original argument")));
+  assert.doesNotMatch(calls.at(-1).prompt, /"assessment"|"shared"|"refuted"/);
+  respond("review-1", votes(["F2", "fix"], ["F3", "fix"], ["F5", "unsure"]));
+  respond("review-2", votes(["F2", "fix"], ["F3", "reject"], ["F5", "unsure"]));
+  await engine.tick();
+  assert.deepEqual(engine.decisions.map(row => row.id), ["F3", "F5"]);
+  assert.ok(!buttons().has("run-votes"));
+  assert.ok(text().includes("F3 out") && text().includes("F3 reject"));
+  assert.ok(!buttons().has("run-accept-F2"));
+  click("accept-F3");
+  assert.ok(!buttons().has("run-continue"));
+  click("skip-F5");
+  click("continue");
+  assert.equal(engine.phase, "complete");
+  assert.deepEqual(engine.included.map(row => row.id), ["F1", "F2", "F3"]);
+  assert.deepEqual(engine.excluded.map(row => row.id), ["F4", "F5"]);
+  assert.ok(text().includes("original argument") && text().includes(tr("Included by you")));
+  assert.ok(!buttons().has("run-accept-F3"));
+  let report;
+  cx.write_to_clipboard = value => { report = value; };
+  click("copy");
+  assert.equal(report.match(/shared/g).length, 1);
+  assert.match(report, /resolved\nsrc\/paging.js:9\nbreaks search/);
+  assert.ok(report.includes("keep me") && !report.includes("refuted") && !report.includes("skip me"));
+  click("excluded");
+  assert.ok(text().includes(tr("Skipped by you")));
+  assert.ok(!buttons().has("run-copy"));
+  assert.deepEqual(calls.map(c => c.address), ["review-1", "review-2", "review-1", "review-2", "review-1", "review-2"]);
+});
+
+test("clean and unanimous reviews finish without any other role or manual decision", async () => {
+  for (const verdict of [null, "fix", "extra", "out", "reject"]) {
+    const { engine, calls, respond } = session({ mode: "review-only" });
+    await engine.tick();
+    respond("review-1", { findings: verdict ? [finding("issue")] : [] });
+    respond("review-2", { findings: [], summary: "Checked pagination" });
+    await engine.tick();
+    if (verdict) {
+      for (const role of engine.reviewers) respond(role.stage, votes(["F1", verdict]));
+      await engine.tick();
+    }
+    assert.equal(engine.phase, "complete");
+    assert.equal(engine.included.length, verdict === "fix" ? 1 : 0);
+    assert.equal(calls.length, verdict ? 4 : 2);
+    const { text, click } = monitor(engine);
+    if (!verdict) assert.ok(text().includes(tr("No findings")));
+    click("activity-review-2");
+    assert.ok(text().includes("Checked pagination"));
+  }
+});
 
 test("consensus only escalates unresolved items and sends the chosen subset to the implementer", async () => {
   const { engine, calls, terminals, respond } = session();
