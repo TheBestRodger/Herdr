@@ -245,7 +245,8 @@ export function buildAgentArgs(agentId, opts = getAgentOptions(agentId), { ssh =
     const args = [...(run ?? ["agy"])];
     const resolvedModel = resolveAgyModel(model, effort);
     if (resolvedModel) args.push("--model", resolvedModel);
-    if (effort !== "default") args.push("--effort", effort);
+    // AGY variants such as gemini-4-neon-high already specify the effort.
+    if (effort !== "default" && (!resolvedModel || resolvedModel === model)) args.push("--effort", effort);
     if (permission === "full") args.push("--dangerously-skip-permissions");
     else if (permission !== "default") args.push("--mode", permission);
     return args;

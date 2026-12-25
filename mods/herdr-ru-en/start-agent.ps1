@@ -63,9 +63,9 @@ if ($agentId -eq 'agy') {
     if ([IO.File]::Exists($localConfig)) {
         $proxy = Get-Content -Raw -Encoding UTF8 -LiteralPath $localConfig | ConvertFrom-Json
     }
-    elseif ($rawArgs.Count -eq 2 -and $rawArgs[0] -eq 'usage' -and $rawArgs[1] -eq '--json') {
-        # A background quota check can run before the optional tunnel starts.
-        # Keep the CLI environment in that case. Never bypass an explicit proxy.
+    else {
+        # All AGY launches inherit the CLI environment when the default tunnel
+        # is offline. An explicit proxy above always takes precedence.
         $port = ([uri]$proxy.url).Port
         $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
         if (-not ($listeners | Where-Object { $_.Port -eq $port -and $_.Address -in @([Net.IPAddress]::Loopback, [Net.IPAddress]::Any) })) {

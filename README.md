@@ -49,11 +49,9 @@
 
 Для **Лимитов** нужен Node.js. Если Windows не находит `node` при запуске Herdr из ярлыка, макет пробует версию по умолчанию из `fnm`. Чтобы повторить проверку, откройте **Лимиты** и нажмите **↻**.
 
-В Windows перед открытием вкладки **AGY** запустите локальный туннель. По умолчанию Herdr задаёт для AGY `HTTP_PROXY` и `HTTPS_PROXY` равными `http://127.0.0.1:10809`, задаёт `NO_PROXY=localhost,127.0.0.1,::1` и удаляет `AG_LS_PROXY`.
+В Windows при запуске **AGY** и проверке лимитов Herdr проверяет, слушает ли локальный туннель `127.0.0.1:10809`. Если порт свободен, AGY наследует сетевые настройки Herdr. Когда туннель запущен, Herdr задаёт для AGY `HTTP_PROXY` и `HTTPS_PROXY` равными `http://127.0.0.1:10809`, задаёт `NO_PROXY=localhost,127.0.0.1,::1` и удаляет `AG_LS_PROXY`.
 
-Если на порту `10809` нет локального сервиса, для проверки лимитов Herdr запускает `agy usage --json` с унаследованными сетевыми настройками. Если вы указали прокси в `agy-proxy.local.json`, Herdr всегда использует его и для вкладок, и для лимитов.
-
-Для своих настроек создайте `agy-proxy.local.json` рядом со скриптами в `mods/herdr-ru-en/` установленного профиля. Укажите адрес прокси в `url`, исключения в `noProxy` и при необходимости путь к программе запуска AGY в `launcher`. При обновлении макета локальный файл сохраняется.
+Чтобы всегда использовать определённый прокси, создайте `agy-proxy.local.json` в `mods/herdr-ru-en/` установленного профиля. Укажите адрес прокси в `url`, исключения в `noProxy` и при необходимости путь к программе запуска AGY в `launcher`. Эти настройки имеют приоритет для вкладок, оркестрации и лимитов. При обновлении макета локальный файл сохраняется. Чтобы применить изменения к открытому чату, возобновите его из **Истории** в новой вкладке.
 
 При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. В меню **Запуск** есть действие **Заменить API-ключ DeepSeek**. **Shift + щелчок по DeepSeek** тоже позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
@@ -295,11 +293,9 @@ New **Codex** tabs, including orchestration roles, request the model’s maximum
 
 **Limits** requires Node.js. If Windows cannot find `node` when you open Herdr from a shortcut, the layout tries the default version from `fnm`. Open **Limits** and click **↻** to retry.
 
-On Windows, start your local tunnel before opening an **AGY** tab. By default, Herdr sets the AGY process's HTTP and HTTPS proxy to `http://127.0.0.1:10809`, bypasses the proxy for `localhost,127.0.0.1,::1` and clears `AG_LS_PROXY`.
+On Windows, Herdr checks for a listener on `127.0.0.1:10809` when launching **AGY** or checking limits. If the port is free, AGY inherits Herdr’s network settings. When the tunnel is running, Herdr sets the AGY process's HTTP and HTTPS proxy to `http://127.0.0.1:10809`, bypasses the proxy for `localhost,127.0.0.1,::1` and clears `AG_LS_PROXY`.
 
-If nothing is listening on local port `10809`, Herdr checks limits by running `agy usage --json` with the inherited network settings. If you specify a proxy in `agy-proxy.local.json`, Herdr always uses it for both tabs and quota checks.
-
-To customize these settings, create `agy-proxy.local.json` inside `mods/herdr-ru-en/` of the installed profile. Set `url` to the proxy address, `noProxy` to the exceptions and optionally `launcher` to the path of your AGY launcher. Layout updates preserve this local file.
+To always use a specific proxy, create `agy-proxy.local.json` inside `mods/herdr-ru-en/` of the installed profile. Set `url` to the proxy address, `noProxy` to the exceptions and optionally `launcher` to the path of your AGY launcher. These settings take priority for tabs, orchestration and quota checks. Layout updates preserve this local file. To apply changes to an open chat, resume it from **History** in a new tab.
 
 **Changes** shows the Git index and working tree separately. Click **+** to stage files and **−** to unstage them. **Total** counts lines relative to the last commit, including new text files. The staged and unstaged groups show their own totals. A partially staged file contributes only its final changes to the overall total. The bars compare added and deleted lines across files. Open a file to compare revisions, use the arrows to move between files in its group, and press `Esc` to return. You can collapse the graph to make room. On small screens the selected side panel can fill the work area. Click the tab to return.
 

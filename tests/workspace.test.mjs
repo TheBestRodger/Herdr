@@ -830,7 +830,7 @@ test("the plus menu applies saved Claude and AGY options and preserves discovere
     ["wrapper", "claude", "--model", "sonnet", "--effort", "high", "--permission-mode", "plan"],
     [...(process.platform === "win32" ? ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
       host.appHomeDir + "/mods/herdr-ru-en/start-agent.ps1", "agy"] : []),
-      "custom-agy", "--profile", "work", "--model", "gemini-4-neon-low", "--effort", "low", "--mode", "plan"],
+      "custom-agy", "--profile", "work", "--model", "gemini-4-neon-low", "--mode", "plan"],
     buildAgentArgs("codex"),
     ["wrapper", "custom"],
   ]);
@@ -1014,16 +1014,22 @@ test("AGY on a connected Herdr machine uses the machine's own command", async t 
   const cx = taskContext();
   startAgent("agy", false, cx);
   await cx.drain();
-  assert.deepEqual(host.commands[0].args.argv, ["agy", "--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]);
+  assert.deepEqual(host.commands[0].args.argv, ["agy", "--model", "gemini-4-neon-xhigh"]);
   assert.deepEqual(await prepareAgentLaunchArgs("agy", ["agy"], "task", { local: false }),
     ["agy", "--prompt-interactive", "task"]);
 });
 
-test("AGY option filtering and buildAgentArgs keep model suffix and effort in sync", () => {
+test("AGY encodes effort once, in the model variant or the standalone flag", () => {
   const opusEfforts = agentEffortsForModel("agy", "claude-opus-5-5").map(e => e.id);
   assert.deepEqual(opusEfforts, ["default", "low", "medium", "high"]);
   const neonEfforts = agentEffortsForModel("agy", "gemini-4-neon").map(e => e.id);
   assert.deepEqual(neonEfforts, ["default", "low", "medium", "high", "xhigh"]);
+  assert.deepEqual(buildAgentArgs("agy", { model: "gemini-4-neon", effort: "high" }),
+    ["agy", "--model", "gemini-4-neon-high"]);
+  assert.deepEqual(buildAgentArgs("agy", { model: "claude-opus-5-5", effort: "low" }),
+    ["agy", "--model", "claude-opus-5-5-low"]);
+  assert.deepEqual(buildAgentArgs("agy", { model: "default", effort: "high" }),
+    ["agy", "--effort", "high"]);
   // Stale/unsupported effort ("max") must normalize to default, not emit mismatched --effort max.
   const args = buildAgentArgs("agy", { model: "claude-opus-5-5", effort: "max", permission: "default" });
   assert.deepEqual(args, ["agy", "--model", "claude-opus-5-5-medium"]);
@@ -1155,7 +1161,7 @@ test("all four launchers hand off only their selected files and retain each tab'
   selectFile(location, "agy", skill, false);
   startAgent("agy", false, cx); await cx.drain();
   assert.deepEqual(host.commands.at(-1).args.argv, interactiveAgentArgs("agy",
-    ["agy", "--model", "gemini-4-neon-xhigh", "--effort", "xhigh"]));
+    ["agy", "--model", "gemini-4-neon-xhigh"]));
   assert.deepEqual(contextHistory(location, "agy")[0].files, []);
 });
 
@@ -1667,7 +1673,7 @@ for (const kind of ["local", "ssh", "machine"]) {
     }, { ssh: Boolean(target) }));
     assert.equal(plan.additionalReviewers[0].id, "agy");
     assert.deepEqual(plan.additionalReviewers[0].argv, interactiveAgentArgs("agy",
-      ["agy", "--model", "gemini-4-neon-high", "--effort", "high", "--mode", "plan"], { local: !machine }));
+      ["agy", "--model", "gemini-4-neon-high", "--mode", "plan"], { local: !machine }));
     if (machine) {
       assert.equal(plan.consensus.tallyArgv, undefined);
       assert.ok(plan.orchestrationSkill.includes("consensus.participants"));
@@ -2225,11 +2231,11 @@ if (process.platform === "win32") {
     assert.deepEqual(read(), { state: "missing" });
   });
 
-  test("Windows AGY usage preserves the CLI environment when the default tunnel is offline", t => {
+  test("Windows AGY tabs, resumed chats and limits inherit the CLI environment when the tunnel is offline", t => {
     const root = project(t);
     const script = join(root, "start-agent.ps1");
     cpSync(join(process.cwd(), "mods", "herdr-ru-en", "start-agent.ps1"), script);
-    // Run Node in place of AGY. No real client, credentials or proxy requests.
+    // Name the Node probe "usage" so the limits check has the real argv.
     writeFileSync(join(root, "usage"), `
       const { HTTP_PROXY, HTTPS_PROXY, NO_PROXY, AG_LS_PROXY } = process.env;
       console.log(JSON.stringify({ HTTP_PROXY, HTTPS_PROXY, NO_PROXY, AG_LS_PROXY, args: process.argv.slice(2) }));
@@ -2240,14 +2246,20 @@ if (process.platform === "win32") {
       $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
       if ($listeners.Port -contains 10809) { exit 77 }
       & $env:TEST_SCRIPT agy $env:TEST_CLIENT usage --json
+      & $env:TEST_SCRIPT agy $env:TEST_CLIENT usage --model gemini-4-neon-high
+      & $env:TEST_SCRIPT agy $env:TEST_CLIENT usage --conversation previous
     `], { env: { ...process.env, ...routing, TEST_SCRIPT: script, TEST_CLIENT: process.execPath },
       cwd: root, encoding: "utf8", windowsHide: true });
     if (result.status === 77) return t.skip("A local service is already listening on port 10809");
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), { ...routing, args: ["--json"] });
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)), [
+      { ...routing, args: ["--json"] },
+      { ...routing, args: ["--model", "gemini-4-neon-high"] },
+      { ...routing, args: ["--conversation", "previous"] },
+    ]);
   });
 
-  test("Windows AGY sessions and orchestration pass the proxy, cwd and literal client arguments to the child", async t => {
+  test("Windows AGY sessions and orchestration pass the explicit proxy, cwd and literal client arguments to the child", async t => {
     const root = project(t);
     host.appHomeDir = join(root, "Herdr profile");
     const installed = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-File", join(process.cwd(), "install.ps1"), "-AppHome", host.appHomeDir]);
@@ -2259,8 +2271,9 @@ if (process.platform === "win32") {
     const flags = ["--model", "some model", "--mode", "plan"];
     const command = [process.execPath, probe, ...flags];
     const prompt = 'Проверь "кавычки" & $env:PATH и C:\\work dir\\';
-    const expected = { HTTP_PROXY: "http://127.0.0.1:10809", HTTPS_PROXY: "http://127.0.0.1:10809",
-      NO_PROXY: "localhost,127.0.0.1,::1", cwd: root };
+    const proxy = { url: "http://localhost:9000", noProxy: "localhost,example.test" };
+    writeFileSync(join(host.appHomeDir, "mods", "herdr-ru-en", "agy-proxy.local.json"), JSON.stringify(proxy));
+    const expected = { HTTP_PROXY: proxy.url, HTTPS_PROXY: proxy.url, NO_PROXY: proxy.noProxy, cwd: root };
     const run = ([program, ...args]) => {
       const result = spawnSync(program, args, { env, cwd: root, encoding: "utf8", windowsHide: true });
       assert.equal(result.status, 0, result.stderr);
@@ -2270,7 +2283,7 @@ if (process.platform === "win32") {
     const cx = taskContext();
     startAgent({ key: "antigravity", name: "AGY", run: command }, false, cx);
     await cx.drain();
-    assert.deepEqual(run(host.commands[0].args.argv), { ...expected, args: [...flags, "--model", "gemini-4-neon-xhigh", "--effort", "xhigh"] });
+    assert.deepEqual(run(host.commands[0].args.argv), { ...expected, args: [...flags, "--model", "gemini-4-neon-xhigh"] });
 
     const helper = interactiveAgentArgs("agy", command);
     assert.deepEqual(run([...helper, "--prompt-interactive", prompt]), { ...expected, args: [...flags, "--prompt-interactive", prompt] });
