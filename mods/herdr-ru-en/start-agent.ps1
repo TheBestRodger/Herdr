@@ -63,10 +63,21 @@ if ($agentId -eq 'agy') {
     if ([IO.File]::Exists($localConfig)) {
         $proxy = Get-Content -Raw -Encoding UTF8 -LiteralPath $localConfig | ConvertFrom-Json
     }
-    $env:HTTP_PROXY = $proxy.url
-    $env:HTTPS_PROXY = $env:HTTP_PROXY
-    $env:NO_PROXY = $proxy.noProxy
-    Remove-Item Env:AG_LS_PROXY -ErrorAction SilentlyContinue
+    elseif ($rawArgs.Count -eq 2 -and $rawArgs[0] -eq 'usage' -and $rawArgs[1] -eq '--json') {
+        # A background quota check can run before the optional tunnel starts.
+        # Keep the CLI environment in that case. Never bypass an explicit proxy.
+        $port = ([uri]$proxy.url).Port
+        $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+        if (-not ($listeners | Where-Object { $_.Port -eq $port -and $_.Address -in @([Net.IPAddress]::Loopback, [Net.IPAddress]::Any) })) {
+            $proxy = $null
+        }
+    }
+    if ($proxy) {
+        $env:HTTP_PROXY = $proxy.url
+        $env:HTTPS_PROXY = $env:HTTP_PROXY
+        $env:NO_PROXY = $proxy.noProxy
+        Remove-Item Env:AG_LS_PROXY -ErrorAction SilentlyContinue
+    }
     $installedAgy = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
     if ($proxy.launcher -and $executable -in @('agy', 'agy.exe', $installedAgy)) {
         $launcher = [Environment]::ExpandEnvironmentVariables($proxy.launcher)

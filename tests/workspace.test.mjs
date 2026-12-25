@@ -2225,6 +2225,28 @@ if (process.platform === "win32") {
     assert.deepEqual(read(), { state: "missing" });
   });
 
+  test("Windows AGY usage preserves the CLI environment when the default tunnel is offline", t => {
+    const root = project(t);
+    const script = join(root, "start-agent.ps1");
+    cpSync(join(process.cwd(), "mods", "herdr-ru-en", "start-agent.ps1"), script);
+    // Run Node in place of AGY. No real client, credentials or proxy requests.
+    writeFileSync(join(root, "usage"), `
+      const { HTTP_PROXY, HTTPS_PROXY, NO_PROXY, AG_LS_PROXY } = process.env;
+      console.log(JSON.stringify({ HTTP_PROXY, HTTPS_PROXY, NO_PROXY, AG_LS_PROXY, args: process.argv.slice(2) }));
+    `);
+    const routing = { HTTP_PROXY: "http://localhost:9001", HTTPS_PROXY: "http://localhost:9002",
+      NO_PROXY: "localhost,example.test", AG_LS_PROXY: "http://localhost:9003" };
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+      $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+      if ($listeners.Port -contains 10809) { exit 77 }
+      & $env:TEST_SCRIPT agy $env:TEST_CLIENT usage --json
+    `], { env: { ...process.env, ...routing, TEST_SCRIPT: script, TEST_CLIENT: process.execPath },
+      cwd: root, encoding: "utf8", windowsHide: true });
+    if (result.status === 77) return t.skip("A local service is already listening on port 10809");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { ...routing, args: ["--json"] });
+  });
+
   test("Windows AGY sessions and orchestration pass the proxy, cwd and literal client arguments to the child", async t => {
     const root = project(t);
     host.appHomeDir = join(root, "Herdr profile");
