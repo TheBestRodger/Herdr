@@ -7,16 +7,14 @@ const { default: Tabs, PanelMenu } = await import("../mods/herdr-ru-en/tabs.js")
 const { default: Welcome } = await import("../mods/herdr-ru-en/welcome.js");
 const { default: Agents, activityGroups } = await import("../mods/herdr-ru-en/agents.js");
 const { default: Spaces, markInk } = await import("../mods/herdr-ru-en/spaces.js");
-const { default: Status, statusLayout } = await import("../mods/herdr-ru-en/workspace-status.js");
+const { default: Status, Subscriptions, quotaSummary, resetQuotaCache, statusLayout } = await import("../mods/herdr-ru-en/workspace-status.js");
 const { default: NewMenu } = await import("../mods/herdr-ru-en/new-menu.js");
 const { diffScale, diffTotals, diffWidths, levelColor, windowLeft, projectActivity } = await import("../mods/herdr-ru-en/infographics.js");
-const { quotaSummary, resetQuotaCache, Subscriptions } = await import("../mods/herdr-ru-en/subscriptions.js");
-const { findBlock, toggleSidebar } = await import("../mods/herdr-ru-en/workspace-ui.js");
+const { agentTitle, findBlock, isPanelVisible, leadPanes, toggleSidebar } = await import("../mods/herdr-ru-en/workspace-ui.js");
 const { selectLanguage, language, tr } = await import("../mods/herdr-ru-en/language.js");
-const { agentLaunchCatalog } = await import("../mods/herdr-ru-en/agent-catalog.js");
-const { agentTitle, leadPanes } = await import("../mods/herdr-ru-en/tab-labels.js");
+const { agentLaunchCatalog } = await import("../mods/herdr-ru-en/agent-settings.js");
 const { formatShortcut, globalShortcut, shortcut } = await import("../mods/herdr-ru-en/shortcuts.js");
-const { inspectCheckout, openWorktree } = await import("../mods/herdr-ru-en/worktrees.js");
+const { inspectCheckout, openWorktree } = await import("../mods/herdr-ru-en/projects.js");
 const { sourceState, syncSyntax } = await import("../mods/herdr-ru-en/source-view.js");
 
 const json = path => JSON.parse(readFileSync(new URL("../" + path, import.meta.url), "utf8"));
@@ -525,7 +523,7 @@ test("Windows limits use fnm's default Node only when the executable is missing"
   bar.init({}, cx);
   bar.quotas.width = 1000;
   await cx.drain();
-  const args = ["C:/Herdr profile/mods/herdr-ru-en/quota-reader.cjs", "all", "codex", "agy", "deepseek", "claude"];
+  const args = ["C:/Herdr profile/mods/herdr-ru-en/node-helper.cjs", "quota", "all", "codex", "agy", "deepseek", "claude"];
   assert.deepEqual(host.calls, [
     { program: "node", args }, { program: "fnm", args: ["exec", "--using=default", "node", ...args] },
   ]);
@@ -720,4 +718,17 @@ test("cancelling a manual refresh in the popup still refreshes on the footer and
   assert.equal(footer.quotas.loading, false);
   assert.ok(renderText(footer, footerCx).includes("31%"));
   footer.close();
+});
+
+test("isPanelVisible reports false when the side panel is hidden or shows another tab", () => {
+  const layout = json("layouts/herdr-ru-en.json");
+  assert.equal(isPanelVisible("files", null), true);
+  assert.equal(isPanelVisible("files", layout), false);
+  const panel = findBlock(layout, "panel");
+  panel.hidden = false;
+  assert.equal(isPanelVisible("files", layout), true);
+  assert.equal(isPanelVisible("changes", layout), false);
+  findBlock(panel, "panel-body").active = "changes";
+  assert.equal(isPanelVisible("files", layout), false);
+  assert.equal(isPanelVisible("changes", layout), true);
 });

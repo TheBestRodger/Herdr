@@ -11,7 +11,7 @@ const { default: ContextPanel } = await import("../mods/herdr-ru-en/context-pane
 const { default: Servers } = await import("../mods/herdr-ru-en/servers.js");
 const { startAgent } = await import("../mods/herdr-ru-en/launchers.js");
 const { selectLanguage } = await import("../mods/herdr-ru-en/language.js");
-const { languageSwitch } = await import("../mods/herdr-ru-en/switch.js");
+const { languageSwitch } = await import("../mods/herdr-ru-en/tabs.js");
 const sshProjectsKey = "herdr-customs.ru-en.ssh-projects";
 
 function workspace(t) {

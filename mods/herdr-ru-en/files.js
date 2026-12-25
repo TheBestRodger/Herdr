@@ -1,7 +1,7 @@
 // Derived from Herdr App 0.1.18, defaults/mods/files/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr } from "./language.js";
-import { closePanel, icon, iconButton, panelHeader } from "./workspace-ui.js";
+import { closePanel, icon, iconButton, isPanelVisible, panelHeader } from "./workspace-ui.js";
 // A lazy file browser for the selected project's folder, with bounded read-only previews.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -75,7 +75,7 @@ export default class Files {
     this.windowActive = active;
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
-    if (!active || this.loading) return;
+    if (!active || !isPanelVisible("files") || this.loading) return;
     const now = Date.now();
     if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
   }

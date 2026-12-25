@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { tally } from "../mods/herdr-ru-en/review-consensus.cjs";
+import { tally } from "../mods/herdr-ru-en/node-helper.cjs";
 
 test("consensus requires unanimity, keeps each reason and never counts uncertainty as approval", () => {
   const votes = "F1=fix,F2=extra,F3=out,F4=reject,F5=unsure,F6=fix";
@@ -30,8 +30,8 @@ test("consensus rejects malformed, repeated or unexpected inputs", () => {
 });
 
 test("consensus CLI emits only JSON on success and no partial decisions on error", () => {
-  const script = fileURLToPath(new URL("../mods/herdr-ru-en/review-consensus.cjs", import.meta.url));
-  const run = ballot => spawnSync(process.execPath, [script, "2", "F1,F2", "R1:F1=fix,F2=extra", ballot],
+  const script = fileURLToPath(new URL("../mods/herdr-ru-en/node-helper.cjs", import.meta.url));
+  const run = ballot => spawnSync(process.execPath, [script, "tally", "2", "F1,F2", "R1:F1=fix,F2=extra", ballot],
     { encoding: "utf8", windowsHide: true });
   const valid = run("R2:F1=fix,F2=out");
   assert.equal(valid.status, 0, valid.stderr);

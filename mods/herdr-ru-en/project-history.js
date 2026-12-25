@@ -1,5 +1,5 @@
 import { checking, home, openOverlay, run, setShared, shared, spaces } from "herdr";
-import { folderName, localPath, openServerFolder, sshProject, sshProjects, sshWorkspacePath } from "./projects.js";
+import { folderName, localPath, openServerFolder, sshProject, sshProjects, sshWorkspaceKey, sshWorkspacePath } from "./projects.js";
 
 const key = "herdr-customs.ru-en.workspace-history";
 function savedProjects() {
@@ -76,8 +76,11 @@ export function historyEntries(chats, recent = []) {
   const roots = new Map();
   const register = project => {
     const entry = add(project);
-    if (project.target && Array.isArray(project.sshSpaces)) {
-      for (const id of project.sshSpaces) roots.set(localPath(sshWorkspacePath(id)), entry);
+    if (project.target) {
+      if (project.folder) roots.set(localPath(sshWorkspacePath(sshWorkspaceKey(project))), entry);
+      if (Array.isArray(project.sshSpaces)) {
+        for (const id of project.sshSpaces) roots.set(localPath(sshWorkspacePath(id)), entry);
+      }
     }
     return entry;
   };
@@ -89,7 +92,7 @@ export function historyEntries(chats, recent = []) {
   for (const project of saved) register(project);
   const sshRoot = localPath(sshWorkspacePath("")) + "/";
   // Sessions can also belong to a different Herdr profile on this computer.
-  const isSsh = path => path.startsWith(sshRoot) || /\/data\/ssh-workspaces\/sp[a-f0-9]{32}$/i.test(path);
+  const isSsh = path => path.startsWith(sshRoot) || /\/data\/ssh-workspaces\/(?:sp[a-f0-9]{32}|p-[a-f0-9]{8})$/i.test(path);
   const hints = new Map();
   for (const { folder, ssh } of chats) {
     if (!ssh || !isSsh(localPath(folder))) continue;

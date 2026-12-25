@@ -1,17 +1,53 @@
 // Derived from Herdr App 0.1.18, defaults/mods/tabs/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
-import { tr } from "./language.js";
+import { language, selectLanguage, tr } from "./language.js";
 import { editorInfo, requestClose } from "./editor-tabs.js";
-import { deepSeekColor, deepSeekIconPath, isDeepSeek, rememberSshSpaces } from "./projects.js";
-import { rememberWorkspaces } from "./project-history.js";
-import { openLaunchMenu } from "./launch-menu-entry.js";
-import { watchWorkspaceCommands } from "./workspace-commands.js";
-import { languageSwitch } from "./switch.js";
+import { chooseProject, deepSeekColor, deepSeekIconPath, isDeepSeek, openLaunchMenu, rememberSshSpaces } from "./projects.js";
+import { openHistory, rememberWorkspaces } from "./project-history.js";
+import { openFileSearch } from "./file-search.js";
+import { chooseServer } from "./servers.js";
+import { openOrchestration } from "./orchestration.js";
+import { openCopyView } from "./copy-view.js";
 import { div, svg, image } from "gpui-kit";
-import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, machines, run, openOverlay, closeOverlay, props, theme, window, layout, settings } from "herdr";
-import { leadPanes, agentTitle } from "./tab-labels.js";
-import { findBlock, icon, iconButton, isRail, sidebarWidth, stopPress } from "./workspace-ui.js";
+import { Button, h_flex, Radio, v_flex, ScrollHandle } from "gpui-base";
+import { checking, nextCommand, spaces, panes, machines, run, openOverlay, closeOverlay, props, theme, window, layout, settings } from "herdr";
+import { agentTitle, findBlock, icon, iconButton, isRail, leadPanes, sidebarWidth, stopPress } from "./workspace-ui.js";
+
+const languageChoices = [["ru", "RU", "Русский"], ["en", "EN", "English"]];
+
+export function languageSwitch(t) {
+  const current = language();
+  return h_flex().id("layout-language").role("radio_group").accessibility_label("Русский / English")
+    .tooltip("Русский / English").flex_none().h(30).mx(3).p(2).gap(1).items_center().rounded(7).bg(t.canvas)
+    .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+    .children(languageChoices.map(([code, label, name]) => {
+      const active = code === current;
+      return Radio.new(`language-${code}`).checked(active).tab_index(0)
+        .accessibility_label(name).w(30).h(26).flex_none()
+        .flex().items_center().justify_center().rounded(5).text_size(11).font_semibold()
+        .bg(active ? t.selected : t.canvas).text_color(active ? t.accent : t.dim)
+        .when(!active, el => el.cursor_pointer().hover(style => style.bg(t.hover).text_color(t.foreground)))
+        .on_change(() => selectLanguage(code)).child(label);
+    }));
+}
+
+// The tabs instance owns the single subscription for the lifetime of the layout.
+function watchWorkspaceCommands(cx) {
+  if (!cx?.spawn || checking()) return;
+  cx.spawn(async task => {
+    for (;;) {
+      const command = await nextCommand();
+      if (!command) return;
+      if (command === "launch") openLaunchMenu();
+      if (command === "open-project") chooseProject(task);
+      if (command === "history") openHistory();
+      if (command === "search-files") openFileSearch();
+      if (command === "choose-server") chooseServer();
+      if (command === "orchestration") openOrchestration(task);
+      if (command === "copy-view") openCopyView();
+    }
+  });
+}
 
 const panels = [
   ["files", "Files", "folder"],

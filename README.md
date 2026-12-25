@@ -2,7 +2,7 @@
 
 Двуязычный макет для настольного Herdr. В правой части верхней панели выберите **RU** или **EN**. Язык меняется сразу и сохраняется при следующем запуске. При первом открытии включён русский.
 
-![Herdr RU/EN в теме Night Run с индикаторами агентов и панелью изменений, демонстрационный проект](preview.png)
+![Herdr RU/EN в теме Night Run с индикаторами агентов и панелью изменений, демонстрационный проект](layouts/herdr-ru-en.png)
 
 Переключаются подписи вкладок и панелей, боковая панель с проектами и агентами, строка состояния, меню **Запуск** и контекстные меню макета. Имена проектов, названия программ и вывод терминала принадлежат самим проектам и программам. Поиск вкладок, общие настройки и системные диалоги открывает сам Herdr.
 
@@ -51,7 +51,7 @@
 
 В Windows включите рабочий туннель перед запуском **AGY**. Для вкладок и проверки лимитов Herdr использует один скрипт запуска. По умолчанию он задаёт `HTTP_PROXY` и `HTTPS_PROXY` равными `http://127.0.0.1:10809`, задаёт `NO_PROXY=localhost,127.0.0.1,::1` и удаляет `AG_LS_PROXY`.
 
-Для своих настроек скопируйте `mods/herdr-ru-en/agy-proxy.json` в `agy-proxy.local.json` рядом с ним в установленном профиле. Укажите адрес прокси в `url`, исключения в `noProxy` и при необходимости путь к программе запуска AGY в `launcher`. При обновлении макета локальный файл сохраняется.
+Для своих настроек создайте `agy-proxy.local.json` рядом со скриптами в `mods/herdr-ru-en/` установленного профиля. Укажите адрес прокси в `url`, исключения в `noProxy` и при необходимости путь к программе запуска AGY в `launcher`. При обновлении макета локальный файл сохраняется.
 
 При первом нажатии **DeepSeek** в Windows вставьте свой ключ API в скрытое поле в открывшейся вкладке и нажмите **Enter**. Сохранённый ключ зашифрован Windows для вашей учётной записи в `%LOCALAPPDATA%\HerdrCustoms\DeepSeek\api-key.dpapi`. При следующих запусках вкладка открывается сразу. В меню **Запуск** есть действие **Заменить API-ключ DeepSeek**. **Shift + щелчок по DeepSeek** тоже позволяет заменить ключ. Если ключ уже задан через `DEEPSEEK_API_KEY`, кнопка использует его до первого сохранения через интерфейс.
 
@@ -157,7 +157,7 @@
 
 По умолчанию выбран **Herdr · монитор**. Herdr через Core запускает каждую роль в отдельном терминале, проверяет ответы и переключает этапы. Одновременно работают до трёх агентов. В первом сообщении каждый получает задачу, выбранные правила разработки, личные и проектные инструкции и навык своей роли. Для обсуждения и повторных проверок Herdr возвращается в те же терминалы. Ревьюеры получают указание работать только на чтение. Код меняет исполнитель.
 
-В режиме **Ведущий агент** исполнитель сам запускает помощников через `hc` по [инструкции](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md). Для личных и проектных файлов, выбранных только для помощников, Herdr передаёт ведущему лишь пути и расположение. Каждый помощник читает назначенные ему файлы сам. На машине Herdr ведущий передаёт помощникам текст выбранных встроенных правил, поскольку файлы макета находятся на вашем компьютере. Права доступа к файловой системе задаёт среда запуска. Для подсчёта голосов в локальных и SSH-проектах ведущий может использовать [скрипт Node.js](mods/herdr-ru-en/review-consensus.cjs). На машине Herdr или без Node.js ведущий считает голоса сам.
+В режиме **Ведущий агент** исполнитель сам запускает помощников через `hc` по [инструкции](mods/herdr-ru-en/skills/herdr-orchestration/SKILL.md). Для личных и проектных файлов, выбранных только для помощников, Herdr передаёт ведущему лишь пути и расположение. Каждый помощник читает назначенные ему файлы сам. На машине Herdr ведущий передаёт помощникам текст выбранных встроенных правил, поскольку файлы макета находятся на вашем компьютере. Права доступа к файловой системе задаёт среда запуска. Для подсчёта голосов в локальных и SSH-проектах ведущий может использовать [скрипт Node.js](mods/herdr-ru-en/node-helper.cjs). На машине Herdr или без Node.js ведущий считает голоса сам.
 
 ### Как пользоваться монитором
 
@@ -251,7 +251,7 @@ Herdr запускает локальный Codex. Подключение Тре
 [mcp_servers.tracker]
 url = "https://mcp.tracker.yandex.net/mcp"
 http_headers = { "X-Cloud-Org-ID" = "<organization-id>", Accept = "application/json, text/event-stream" }
-http_headers_helper = 'powershell.exe -NoProfile -NonInteractive -File "C:\Users\<user>\.config\herdr-app\mods\herdr-ru-en\tracker-headers.ps1" -YcProfile default'
+http_headers_helper = 'powershell.exe -NoProfile -NonInteractive -File "<путь-к-репозиторию>\\scripts\\tracker-headers.ps1" -YcProfile default'
 enabled_tools = ["get_issue", "search_issues", "list_comments", "get_comment", "get_issue_changelog", "list_issue_links", "get_attachment"]
 ```
 
@@ -295,7 +295,7 @@ New **Codex** tabs, including orchestration roles, request the model’s maximum
 
 On Windows, start your local tunnel before opening **AGY**. Tabs and quota checks use the same launcher. By default, it sets the AGY process's HTTP and HTTPS proxy to `http://127.0.0.1:10809`, bypasses the proxy for `localhost,127.0.0.1,::1` and clears `AG_LS_PROXY`.
 
-To customize these settings, copy `mods/herdr-ru-en/agy-proxy.json` to `agy-proxy.local.json` in the same folder of the installed profile. Set `url` to the proxy address, `noProxy` to the exceptions and optionally `launcher` to the path of your AGY launcher. Layout updates preserve this local file.
+To customize these settings, create `agy-proxy.local.json` inside `mods/herdr-ru-en/` of the installed profile. Set `url` to the proxy address, `noProxy` to the exceptions and optionally `launcher` to the path of your AGY launcher. Layout updates preserve this local file.
 
 **Changes** shows the Git index and working tree separately. Click **+** to stage files and **−** to unstage them. **Total** counts lines relative to the last commit, including new text files. The staged and unstaged groups show their own totals. A partially staged file contributes only its final changes to the overall total. The bars compare added and deleted lines across files. Open a file to compare revisions, use the arrows to move between files in its group, and press `Esc` to return. You can collapse the graph to make room. On small screens the selected side panel can fill the work area. Click the tab to return.
 
@@ -313,7 +313,7 @@ Teams that apply changes support 1–10 **Review rounds**. Use **↑**, **↓** 
 
 The default **Herdr · live** mode runs up to three agents at once through Core. Herdr opens a terminal for each role and validates each reply. Roles using the same client share its development rules and selected user and project instructions. In both modes Herdr assigns role skills automatically and skips copies in the extra files. Ask for a read-only review in the task to keep every strategy read-only through testing and follow-ups.
 
-Select **Lead agent** to let the implementer coordinate the team through `hc` and follow the run in its terminal. For personal and project files assigned only to helpers, the lead receives just the paths and locations. Each helper reads its own files. On a connected Herdr machine the lead forwards the text of selected built-in rules because the layout files live on the workstation. Filesystem access still depends on the environment. The lead can use the [Node.js helper](mods/herdr-ru-en/review-consensus.cjs) to tally votes in local and SSH projects. On a connected Herdr machine or without Node, the lead counts votes itself.
+Select **Lead agent** to let the implementer coordinate the team through `hc` and follow the run in its terminal. For personal and project files assigned only to helpers, the lead receives just the paths and locations. Each helper reads its own files. On a connected Herdr machine the lead forwards the text of selected built-in rules because the layout files live on the workstation. Filesystem access still depends on the environment. The lead can use the [Node.js helper](mods/herdr-ru-en/node-helper.cjs) to tally votes in local and SSH projects. On a connected Herdr machine or without Node, the lead counts votes itself.
 
 **Launch plan** shows the team, context and installed CLI checks. Enter the task and choose **Run review** or **Run team**, or press **Ctrl+Enter**. In SSH projects the clients run locally and work via SSH. Connected Herdr machines run all roles through their own Herdr Core.
 
@@ -351,8 +351,8 @@ Install the current layout, sign in with `yc init --username=<work email>` and v
 
 Полный релиз Windows собирается командой `.\scripts\package-windows.ps1` из Git-ревизии `HEAD` в папку `releases`. Для сборки нужны Inno Setup 6.4.3, Git, Windows PowerShell, системные tar и curl. Через `-IsccPath` можно указать путь к `ISCC.exe`, через `-Revision` — тег или коммит. Параметр `-AssetDirectory` принимает папку с заранее скачанными `herdr-app-windows-x86_64.tar.gz` и `herdr-core-windows-x86_64.zip`. Сборщик сверяет SHA-256 обоих архивов с зафиксированными значениями. [Версии и контрольные суммы](scripts/windows/release.psd1)
 
-В клоне репозитория запустите `node --test tests/workspace.test.mjs` для проверки панелей и операций Git (Node.js 22.15+). После коммита выполните `.\scripts\package-portable.ps1`, чтобы собрать оба portable-архива из `HEAD`. Параметр `-Revision` принимает тег или хеш коммита. Под обоими именами поставляется один комплект с поддержкой локальных и SSH-проектов.
+В клоне репозитория запустите `node --test tests/*.test.mjs` для проверки всех панелей, оркестрации и операций Git (Node.js 22.15+). После коммита выполните `.\scripts\package-portable.ps1`, чтобы собрать portable-архив `Herdr-RU-EN-portable.zip` из `HEAD`. Параметр `-Revision` принимает тег или хеш коммита. Комплект поддерживает локальные и SSH-проекты.
 
-Для галереи опубликуйте проект на GitHub вместе с `RECIPE.md` и `preview.png`, затем добавьте к репозиторию тему `herdr-layout`. [Галерея Herdr](https://herdr.dev/gallery/)
+Для галереи опубликуйте проект на GitHub вместе с `RECIPE.md` и `layouts/herdr-ru-en.png`, затем добавьте к репозиторию тему `herdr-layout`. [Галерея Herdr](https://herdr.dev/gallery/)
 
 Макет основан на Herdr App 0.1.18 и распространяется по лицензии Apache 2.0. [Лицензия](LICENSE) · [Происхождение файлов](NOTICE)

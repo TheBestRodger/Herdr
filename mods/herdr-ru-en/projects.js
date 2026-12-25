@@ -1,4 +1,4 @@
-import { appHome, exec, home, notify, pickFolder, run, setShared, shared, spaces, window, writeTextFile } from "herdr";
+import { appHome, exec, home, notify, openOverlay, panes, pickFolder, run, setShared, shared, spaces, window, writeTextFile } from "herdr";
 import { tr } from "./language.js";
 import { sshLocation, sshShell, sshTarget } from "./ssh.js";
 
@@ -66,17 +66,75 @@ export function sshProjectInstructions({ target, folder }) {
     "Read applicable project instructions on the server when starting a task. Use the local working directory for temporary files.";
 }
 
+export function sshWorkspaceKey({ target, folder }) {
+  const raw = `${sshTarget(target) ?? target}\0${folder}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return "p-" + hash.toString(16).padStart(8, "0");
+}
+
 export const sshWorkspacePath = spaceId => appHome() + "/data/ssh-workspaces/" + encodeURIComponent(spaceId);
 
-export async function sshAgentWorkspace(spaceId) {
-  const folder = sshWorkspacePath(spaceId);
-  const result = window()?.platform === "windows"
-    ? await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+export async function sshAgentWorkspace(spaceId, project) {
+  const key = project?.target && project?.folder ? sshWorkspaceKey(project) : spaceId;
+  const folder = sshWorkspacePath(key);
+  let result;
+  if (window()?.platform === "windows") {
+    result = await exec("node", ["-e", "require('node:fs').mkdirSync(process.argv[1],{recursive:true})", folder]).catch(() => null);
+    if (!result || result.code !== 0) {
+      result = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
         "$ErrorActionPreference='Stop'; [IO.Directory]::CreateDirectory('" +
-        folder.replaceAll("'", "''") + "') | Out-Null"])
-    : await exec("mkdir", ["-p", "--", folder]);
+        folder.replaceAll("'", "''") + "') | Out-Null"]);
+    }
+  } else {
+    result = await exec("mkdir", ["-p", "--", folder]);
+  }
   if (result.code !== 0) throw new Error(result.stderr.trim() || tr("Could not open the local agent folder."));
   return folder;
+}
+
+export function launchMenuScope(space = activeSpace()) {
+  const ssh = sshProject(space);
+  return JSON.stringify([space?.id, space?.machine, ssh?.target, ssh?.folder]);
+}
+
+export function openLaunchMenu() {
+  openOverlay({ mod: "herdr-ru-en", kind: "popup", width: 370, height: 512, props: { part: "newMenu" } });
+}
+
+function projectRoot(space) {
+  if (!space || sshProject(space)) return null;
+  if (space.folder) return space.folder;
+  const tabs = new Set((space.tabs ?? []).map(tab => tab.id));
+  return panes().find(p => tabs.has(p.tab) && p.cwd)?.cwd;
+}
+
+// Use the same checkout and host for both menus, even if a terminal has cd'd
+// away from the project. Plain SSH spaces do not have a Core worktree dialog.
+export async function inspectCheckout(space) {
+  const folder = projectRoot(space);
+  if (!folder) return null;
+  const on = space.machine;
+  try {
+    const result = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
+      { cwd: folder, on, timeout: 5000 });
+    if (result.code !== 0) return null;
+    const [root, common] = result.stdout.trimEnd().split(/\r?\n/);
+    if (!root || !common) return null;
+    return { space: space.id, folder, on, linked: common !== root + "/.git" };
+  } catch { return null; }
+}
+
+export function openWorktree(checkout, action) {
+  if (!checkout || (action === "remove" && !checkout.linked)) return;
+  const space = spaces().find(s => s.id === checkout.space);
+  if (!space || space.machine !== checkout.on || projectRoot(space) !== checkout.folder) return;
+  const opening = action === "open";
+  openOverlay({ mod: "worktree", kind: "dialog", width: opening ? 560 : 460, height: opening ? 480 : 280,
+    props: { space: space.id, folder: checkout.folder, action } });
 }
 
 export function interactiveAgentArgs(id, argv, { local = true } = {}) {
@@ -95,7 +153,7 @@ function launchPayload(id, argv, prompt) {
   return { ...(id === "agy" ? { agent: id } : {}), command: argv[0], args: [...argv.slice(1), ...prefix, prompt] };
 }
 
-export function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
+function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
   const payload = launchPayload(id, argv, prompt);
   if (!local || window()?.platform !== "windows") return [payload.command, ...payload.args];
 
@@ -103,7 +161,7 @@ export function agentLaunchArgs(id, argv, prompt, { local = true } = {}) {
   const bytes = encodeURIComponent(JSON.stringify(payload))
     .replace(/%([a-f0-9]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
   const launch = ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
-    appHome() + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchData", btoa(bytes)];
+    appHome() + "/mods/herdr-ru-en/start-agent.ps1", "-LaunchData", btoa(bytes)];
   // If writing the launch file failed, do not open a tab with an unusable
   // Base64 command. Reserve space for the resolved executable and quoting.
   if (launch.join(" ").length > 32_000) {
@@ -123,7 +181,7 @@ export async function prepareAgentLaunchArgs(id, argv, prompt, { local = true, r
       const file = homeDir + "/.herdr-launch-" + token + ".json";
       await writeTextFile(file, JSON.stringify(payload), null);
       return ["powershell.exe", "-NoLogo", "-NoProfile", "-File",
-        homeDir + "/mods/herdr-ru-en/start-orchestration.ps1", "-LaunchFile", file];
+        homeDir + "/mods/herdr-ru-en/start-agent.ps1", "-LaunchFile", file];
     } catch {}
   }
   return agentLaunchArgs(id, argv, prompt, { local });
@@ -131,8 +189,11 @@ export async function prepareAgentLaunchArgs(id, argv, prompt, { local = true, r
 
 // The launcher consumes its file unless dispatch was cancelled after preparation.
 export async function cleanupAgentLaunch(launch) {
-  if (launch[4] !== appHome() + "/mods/herdr-ru-en/start-orchestration.ps1" || launch[5] !== "-LaunchFile") return;
-  const literal = launch[6].replace(/['‘’‚‛]/g, "$&$&");
+  if (launch[4] !== appHome() + "/mods/herdr-ru-en/start-agent.ps1" || launch[5] !== "-LaunchFile") return;
+  const file = launch[6];
+  const deleted = await exec("node", ["-e", "try{require('node:fs').unlinkSync(process.argv[1])}catch{}", file]).catch(() => null);
+  if (deleted?.code === 0) return;
+  const literal = file.replace(/['‘’‚‛]/g, "$&$&");
   await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[IO.File]::Delete('" + literal + "')"]);
 }
 

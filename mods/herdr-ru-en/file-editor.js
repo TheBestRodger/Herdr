@@ -1,12 +1,93 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { layout, settings, theme, window } from "herdr";
+import { layout, settings, theme, window, writeTextFile } from "herdr";
 import { tr } from "./language.js";
+import { projectRead } from "./ssh.js";
 import { fileHeading, findBlock, icon } from "./workspace-ui.js";
 import { FindInFile } from "./file-search.js";
 import { sourceEditor, sourceState, syncSyntax } from "./source-view.js";
-import { loadDocument, recoverDocument, saveDocument } from "./file-document.js";
 import { attachEditor, bindEditor, checkOwner, detachEditor, finishClose, markDocumentSaved, markEdited, ownsDocument, requestClose } from "./editor-tabs.js";
+
+const byteLimit = 1 << 20;
+
+function documentTarget({ cwd, on, path }) {
+  const windows = /^(?:[a-z]:[/\\]|\\\\|\/\/)/i.test(cwd);
+  if (typeof cwd !== "string" || (!windows && !cwd.startsWith("/")) || cwd.includes("\0") ||
+      typeof path !== "string" || path.includes("\0") || path.split("/").some(part => !part || part === "." || part === "..") ||
+      (windows && /[\\:]/.test(path)) || (on != null && (typeof on !== "string" || !on || on === "ssh:"))) {
+    throw new Error(tr("Invalid file path"));
+  }
+  const separator = cwd.endsWith("/") || (windows && cwd.endsWith("\\")) ? "" : "/";
+  return { file: cwd + separator + path, identity: JSON.stringify([cwd, on ?? null, path]) };
+}
+
+function invalidText() {
+  return new Error(tr("Only UTF-8 text files up to 1 MiB can be edited"));
+}
+
+function checkText(raw) {
+  if (typeof raw !== "string" || raw.length > byteLimit || /[\0\uFFFD\uD800-\uDFFF]/u.test(raw)) throw invalidText();
+  if (raw.length <= byteLimit / 3) return;
+  let bytes = 0;
+  for (const char of raw) {
+    const cp = char.codePointAt(0);
+    bytes += cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+    if (bytes > byteLimit) throw invalidText();
+  }
+}
+
+function snapshot(raw, identity, readOnly, defaultEol = "\n") {
+  checkText(raw);
+  const bom = raw.startsWith("\uFEFF");
+  const eol = raw.match(/\r\n?|\n/)?.[0] ?? defaultEol;
+  const text = raw.slice(bom ? 1 : 0).replace(/\r\n?/g, "\n");
+  return { identity, raw, text, bom, eol, readOnly };
+}
+
+export async function loadDocument(location) {
+  const { file, identity } = documentTarget(location);
+  let raw;
+  try { raw = await projectRead(file, { on: location.on }); }
+  catch { throw new Error(tr("Cannot preview this file (binary, too large, or unreadable)")); }
+  if (raw == null) throw new Error(tr("This file is no longer available"));
+  return snapshot(raw, identity, location.on != null);
+}
+
+function encodeDocument(document, text) {
+  if (typeof text !== "string" || text.length > byteLimit) throw invalidText();
+  let body = text.replace(/\r\n?/g, "\n");
+  if (document.raw.includes("\r") && /[\r\n]/.test(document.raw.replaceAll(document.eol, ""))) {
+    const endings = document.raw.matchAll(/\r\n?|\n/g);
+    body = body.replace(/\n/g, () => endings.next().value?.[0] ?? document.eol);
+  } else if (document.eol !== "\n") body = body.replaceAll("\n", document.eol);
+  return (document.bom ? "\uFEFF" : "") + body;
+}
+
+export async function recoverDocument(location, draft) {
+  if (draft.pending !== undefined) {
+    try {
+      const current = await loadDocument(location);
+      if (current.raw === encodeDocument(draft.document, draft.pending)) return current;
+    } catch {}
+  }
+  return draft.document;
+}
+
+export async function saveDocument(location, document, text) {
+  const { file, identity } = documentTarget(location);
+  if (location.on != null || document?.readOnly) throw new Error(tr("Remote files are read-only"));
+  if (identity !== document?.identity || typeof document.raw !== "string") throw new Error(tr("Invalid file path"));
+  const next = snapshot(encodeDocument(document, text), identity, false, document.eol);
+  if (next.raw === document.raw) return document;
+  try {
+    await writeTextFile(file, next.raw, document.raw);
+  } catch {
+    const current = await projectRead(file).catch(() => document.raw);
+    if (current !== document.raw) throw Object.assign(new Error(tr("File changed on disk")), { conflict: true });
+    throw new Error(tr("Could not save file"));
+  }
+  return next;
+}
 
 let bound = false;
 function bindKeys(cx) {

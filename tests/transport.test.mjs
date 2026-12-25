@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { host } from "./host.mjs";
 
-const { createTransport } = await import("../mods/herdr-ru-en/pipeline-transport.js");
+const { createTransport } = await import("../mods/herdr-ru-en/pipeline-run.js");
 const runId = "herdr-ctx-mxnjyalh-3v53ad0w";
 const lead = { id: "codex", stage: "lead", argv: ["codex", "--no-daemon"] };
 const prompt = "-- Задача & $(вывод) '🎯'\n\"Вторая строка\"";

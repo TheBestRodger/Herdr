@@ -1,4 +1,4 @@
-import { window } from "herdr";
+import { appHome, window } from "herdr";
 import { projectExec } from "./ssh.js";
 import { tr } from "./language.js";
 
@@ -51,8 +51,14 @@ export async function listDirectories(paths, { cwd, on }) {
     return projectExec("powershell", ["-NoProfile", "-Command", "$folders = @(" + literals.join(",") + ")\n" + windowsList], { cwd, on });
   };
   let result;
-  if (!on && window()?.platform === "windows") result = await listWindows();
-  else {
+  if (!on && window()?.platform === "windows") {
+    const homeDir = appHome();
+    if (homeDir) {
+      const fast = await projectExec("node", [homeDir + "/mods/herdr-ru-en/node-helper.cjs", "list", ...folders], { cwd, on }).catch(() => null);
+      if (fast?.code === 0) result = fast;
+    }
+    if (!result) result = await listWindows();
+  } else {
     try { result = await projectExec("sh", ["-c", posixList, "files", ...folders], { cwd, on }); }
     catch (error) {
       if (!on || !String(error).includes("cannot start sh: program not found")) throw error;

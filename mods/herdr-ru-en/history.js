@@ -78,7 +78,7 @@ export default class History {
         const recent = await recentFolders();
         if (this.closed) return;
         this.recent = recent;
-        const result = await exec("node", [appHome() + "/mods/herdr-ru-en/history-reader.cjs"], { timeout: 15000 });
+        const result = await exec("node", [appHome() + "/mods/herdr-ru-en/node-helper.cjs", "history"], { timeout: 15000 });
         if (this.closed) return;
         if (result.code !== 0) throw new Error();
         const { chats, failed } = JSON.parse(result.stdout);

@@ -1,17 +1,17 @@
 // Derived from Herdr App 0.1.18, defaults/mods/new-menu/main.js (Apache-2.0).
 // Modified for the Herdr RU/EN layout and its live interface translations.
-import { deepSeekColor, deepSeekIconPath, setSshAgentAccess, sshAgentAccessGranted, sshProject, terminalTabOptions } from "./projects.js";
+import {
+  deepSeekColor, deepSeekIconPath, inspectCheckout, launchMenuScope, openWorktree,
+  setSshAgentAccess, sshAgentAccessGranted, sshProject, terminalTabOptions,
+} from "./projects.js";
 import { globalShortcut, shortcut } from "./shortcuts.js";
-import { inspectCheckout, openWorktree } from "./worktrees.js";
-import { icon, iconButton } from "./workspace-ui.js";
+import { icon, iconButton, programIcon } from "./workspace-ui.js";
 import { tr } from "./language.js";
-import { agentLaunchCatalog, agentLaunchId } from "./agent-catalog.js";
-import { launchMenuScope } from "./launch-menu-entry.js";
 import { withCodexModels } from "./codex-models.js";
 import { openOptions, startAgent as startPreset } from "./launchers.js";
-import { CONFIGURABLE_AGENTS, describeAgentOptions } from "./agent-settings.js";
+import { CONFIGURABLE_AGENTS, agentLaunchCatalog, agentLaunchId, describeAgentOptions } from "./agent-settings.js";
 import { openOrchestration } from "./orchestration.js";
-import { div, svg, image } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { Button, Checkbox, h_flex, v_flex } from "gpui-base";
 import { theme, spaces, knownAgents, run, closeOverlay, props, window, shared, setShared } from "herdr";
 
@@ -127,8 +127,7 @@ export default class NewMenu {
         const summary = configurable ? describeAgentOptions(id, undefined, { includeDefaults: id === "codex" || id === "agy" }) : "";
         const glyph = id === "deepseek"
           ? svg(deepSeekIconPath).size(16).flex_none().text_color(deepSeekColor)
-          : !agent.icon ? icon("terminal", 16) : agent.tint
-            ? svg(agent.icon).size(16).flex_none().text_color(t.foreground) : image(agent.icon).size(16).flex_none();
+          : programIcon(agent, 16, t.foreground) ?? icon("terminal", 16);
         const launch = this.row(key, glyph, agent.name, (cx, event) => startAgent(agent, cx, event),
           index < 9 ? String(index + 1) : "", summary);
         const options = afterClose(() => openOptions(id, { fromLaunch: true, launchScope: menuScope,

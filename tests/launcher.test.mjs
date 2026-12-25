@@ -16,7 +16,7 @@ if (process.platform === "win32") {
       host.appHomeDir = previous;
       rmSync(root, { recursive: true, force: true });
     });
-    const script = join(process.cwd(), "mods", "herdr-ru-en", "start-orchestration.ps1");
+    const script = join(process.cwd(), "mods", "herdr-ru-en", "start-agent.ps1");
     const capture = join(root, "agent stub.cjs");
     writeFileSync(capture, `
       const path = process.env.HERDR_INITIAL_PROMPT_FILE;

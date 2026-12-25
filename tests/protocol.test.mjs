@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import "./host.mjs";
 
-const { managedPrompt, parseProgress, parseResult } = await import("../mods/herdr-ru-en/pipeline-protocol.js");
+const { managedPrompt, parseProgress, parseResult } = await import("../mods/herdr-ru-en/pipeline-engine.js");
 const nonce = "herdr-ctx-abc-def-1";
 const reviewer = { role: "Reviewer", stage: "review-2", id: "agy", round: 2, focus: "tests" };
 const lead = { role: "Implementer", stage: "lead", id: "codex" };

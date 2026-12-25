@@ -9,8 +9,7 @@ perm=${5:-}
 initial_prompt=${6:-}
 resume_id=${7:-}
 if [[ -z "$settings" ]]; then
-    script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-    settings="$script_dir/deepseek-settings.json"
+    settings='{"model":"deepseek-flash[1m]","env":{"ANTHROPIC_BASE_URL":"https://api.deepseek.com/anthropic","ANTHROPIC_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_OPUS_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_SONNET_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_HAIKU_MODEL":"deepseek-flash","CLAUDE_CODE_SUBAGENT_MODEL":"deepseek-flash"}}'
 fi
 if ! command -v claude >/dev/null 2>&1; then
     printf '%s\n' 'DeepSeek requires Claude Code (https://claude.com/download).' >&2

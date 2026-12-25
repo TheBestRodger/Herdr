@@ -1,17 +1,68 @@
-param([switch]$WithPrompt)
-
-# The first two arguments are the agent ID and executable. Everything after
-# them belongs to the client, including switches and empty arguments.
+# Accepts either (-LaunchFile | -LaunchData) JSON payload or direct positional
+# arguments: [-WithPrompt] <agentId> <executable> [client args...].
+# Avoid PowerShell param() binding so client flags or positional args are never misbound.
 $ErrorActionPreference = 'Stop'
-$agentId = $args[0]
-$executable = $args[1]
-$rawArgs = @($args | Select-Object -Skip 2)
+$WithPrompt = $false
+$LaunchFile = ''
+$LaunchData = ''
+if ($args.Count -ge 2 -and $args[0] -ieq '-LaunchFile') {
+    $LaunchFile = [string]$args[1]
+}
+elseif ($args.Count -ge 2 -and $args[0] -ieq '-LaunchData') {
+    $LaunchData = [string]$args[1]
+}
+
+if ($LaunchFile) {
+    $launchDir = Split-Path -Parent $LaunchFile
+    try {
+        $json = [IO.File]::ReadAllText($LaunchFile, [Text.Encoding]::UTF8)
+    }
+    finally {
+        if ([IO.File]::Exists($LaunchFile)) {
+            [IO.File]::Delete($LaunchFile)
+        }
+    }
+    # Quietly prune stale orphaned launch files left behind by interrupted starts.
+    if ($launchDir -and [IO.Directory]::Exists($launchDir)) {
+        $cutoff = [DateTime]::UtcNow.AddHours(-1)
+        foreach ($stale in [IO.Directory]::EnumerateFiles($launchDir, '.herdr-launch-*.json')) {
+            try {
+                if ([IO.File]::GetLastWriteTimeUtc($stale) -lt $cutoff) { [IO.File]::Delete($stale) }
+            } catch {}
+        }
+    }
+    $launch = ConvertFrom-Json -InputObject $json
+    $WithPrompt = $true
+    $agentId = [string]$launch.agent
+    $executable = [string]$launch.command
+    $rawArgs = @($launch.args | ForEach-Object { [string]$_ })
+}
+elseif ($LaunchData) {
+    $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($LaunchData))
+    $launch = ConvertFrom-Json -InputObject $json
+    $WithPrompt = $true
+    $agentId = [string]$launch.agent
+    $executable = [string]$launch.command
+    $rawArgs = @($launch.args | ForEach-Object { [string]$_ })
+}
+else {
+    $index = 0
+    if ($args.Count -ge 1 -and $args[0] -ieq '-WithPrompt') {
+        $WithPrompt = $true
+        $index = 1
+    }
+    $agentId = [string]$args[$index]
+    $executable = [string]$args[$index + 1]
+    $rawArgs = @($args | Select-Object -Skip ($index + 2))
+}
 
 if ($agentId -eq 'agy') {
     # Workstation-specific routing stays outside the files replaced by install.ps1.
-    $config = Join-Path $PSScriptRoot 'agy-proxy.local.json'
-    if (-not [IO.File]::Exists($config)) { $config = Join-Path $PSScriptRoot 'agy-proxy.json' }
-    $proxy = Get-Content -Raw -Encoding UTF8 -LiteralPath $config | ConvertFrom-Json
+    $proxy = [PSCustomObject]@{ url = 'http://127.0.0.1:10809'; noProxy = 'localhost,127.0.0.1,::1'; launcher = $null }
+    $localConfig = Join-Path $PSScriptRoot 'agy-proxy.local.json'
+    if ([IO.File]::Exists($localConfig)) {
+        $proxy = Get-Content -Raw -Encoding UTF8 -LiteralPath $localConfig | ConvertFrom-Json
+    }
     $env:HTTP_PROXY = $proxy.url
     $env:HTTPS_PROXY = $env:HTTP_PROXY
     $env:NO_PROXY = $proxy.noProxy

@@ -1,8 +1,58 @@
 import { appHome, setShared, shared, spaces, terminals, window } from "herdr";
-import { instructionPaths } from "./context-search.js";
 import { tr } from "./language.js";
 import { activeSpace, isHomeSession, sshAgentAccessGranted, sshProject } from "./projects.js";
 import { projectExec, projectRead, sshLocation } from "./ssh.js";
+
+const instructions = `\\( -iname AGENTS.md -o -iname AGENTS.override.md -o -iname SKILL.md \\) \\( -type f -o -type l \\) -print0`;
+export const currentFolderInstructions = "find . -maxdepth 1 " + instructions;
+const walkInstructions = `find . \\( -type d \\( -name .git -o -name node_modules -o -name .venv \\) -prune \\) -o ` + instructions;
+const profileInstructions = `
+  base=$HOME
+  codex=$CODEX_HOME
+  if [ -z "$codex" ]; then codex=$base/.codex; fi
+  if command -v cygpath >/dev/null 2>&1; then
+    base=$(cygpath -am "$base") && codex=$(cygpath -am "$codex") || exit 1
+  fi
+  for path in "$base/AGENTS.md" "$base/.agents/AGENTS.md" "$codex/AGENTS.md" "$codex/AGENTS.override.md"; do
+    if [ -f "$path" ]; then printf '%s\\0' "$path"; fi
+  done
+  set --
+  for dir in "$base/.agents/skills" "$codex/skills" "$base/.claude/skills" "$base/.gemini/antigravity/skills" \\
+      "$codex"/plugins/cache/*/*/*/skills "$base"/.claude/plugins/cache/*/*/*/skills; do
+    if [ -d "$dir" ]; then set -- "$@" "$dir"; fi
+  done
+  if [ "$#" -gt 0 ]; then find -L "$@" -maxdepth 3 -type f -iname SKILL.md -print0; fi`;
+const parentInstructions = `
+  dir=$PWD
+  if command -v cygpath >/dev/null 2>&1; then dir=$(cygpath -am "$dir") || exit 1; fi
+  while [ "$dir" != "\${dir%/*}" ]; do
+    dir=\${dir%/*}
+    case "$dir" in ""|?:) break;; esac
+    if [ -r "$dir" ]; then
+      find "$dir" -maxdepth 1 \\( -iname AGENTS.md -o -iname AGENTS.override.md \\) \\( -type f -o -type l \\) -print0
+    fi
+    for sub in .agents/skills .codex/skills .claude/skills .agent/skills; do
+      if [ -d "$dir/$sub" ]; then find "$dir/$sub" -maxdepth 3 -type f -iname SKILL.md -print0; fi
+    done
+  done`;
+
+async function instructionPaths(project, source, folder) {
+  const personal = source === "user" || source === "server";
+  const cwd = personal ? undefined : folder ?? project.folder;
+  const root = cwd && /^(?:[a-z]:)?[/\\]+$/i.test(cwd);
+  const script = personal ? profileInstructions : source === "parents" ? parentInstructions : root ? currentFolderInstructions : walkInstructions;
+  const remote = project.target && source !== "user";
+  const result = remote
+    ? await projectExec("sh", ["-c", script], { cwd, on: sshLocation(project.target) })
+    : await projectExec("git", ["-c", 'alias.herdr-context=!f() { cd "./$GIT_PREFIX" || exit 1\n' + script + "\n}; f", "herdr-context"],
+        { cwd, on: project.machine });
+  const records = result.stdout.split("\0"), truncated = records.pop() !== "";
+  const paths = [...new Set(records.filter(Boolean))].sort();
+  const warning = result.code !== 0 || truncated
+    ? result.stderr.trim() || tr("Could not list instruction files.") : "";
+  if (warning && !paths.length) throw new Error(warning);
+  return { paths, warning };
+}
 
 export const roleSkills = {
   orchestration: "herdr-orchestration", implement: "herdr-developer",

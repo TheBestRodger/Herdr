@@ -35,21 +35,22 @@ function Get-ReleaseArchive([string]$Product, [string]$Version, [string]$Name, [
 }
 
 try {
-    $sourceZip = Join-Path $stage.FullName 'source.zip'
-    $source = Join-Path $stage.FullName 'source'
-    $files = @('install.ps1', 'layouts', 'mods', 'LICENSE', 'NOTICE', 'INSTALL-RU.txt', 'scripts/windows')
+    $source = [IO.Directory]::CreateDirectory((Join-Path $stage.FullName 'source')).FullName
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    $files = @('install.ps1', 'layouts/herdr-ru-en.json', 'layouts/herdr-ru-en.png', 'mods', 'LICENSE', 'NOTICE', 'INSTALL-RU.txt', 'scripts/windows')
     # Keep revisions from before layout themes buildable.
     $files += @(git -C $root ls-tree --name-only $tree -- themes)
     if ($LASTEXITCODE -ne 0) { throw "Cannot list the themes in $Revision" }
-    git -C $root -c core.autocrlf=false archive --format=zip "--output=$sourceZip" $tree -- @files
+    # Stream git archive directly into tar without writing an intermediate source.zip.
+    $archiveCmd = 'git -C "' + $root + '" -c core.autocrlf=false archive --format=tar ' + $tree + ' -- ' +
+        (($files | ForEach-Object { '"' + $_ + '"' }) -join ' ') + ' | "' + $tar + '" -xf - -C "' + $source + '"'
+    & cmd.exe /d /c $archiveCmd
     if ($LASTEXITCODE) { throw "Cannot archive release sources from $Revision" }
-    Expand-Archive -LiteralPath $sourceZip -DestinationPath $source
     $windows = Join-Path $source 'scripts\windows'
     $release = Import-PowerShellDataFile -LiteralPath (Join-Path $windows 'release.psd1')
 
     $app = Get-ReleaseArchive 'app' $release.AppVersion 'herdr-app-windows-x86_64.tar.gz' $release.AppSHA256
     $core = Get-ReleaseArchive 'core' $release.CoreVersion 'herdr-core-windows-x86_64.zip' $release.CoreSHA256
-    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
     & $tar -xf $app -C $stage.FullName
     if ($LASTEXITCODE) { throw 'Cannot unpack Herdr App' }
     $coreDir = [IO.Directory]::CreateDirectory((Join-Path $stage.FullName 'herdr-core'))

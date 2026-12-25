@@ -2,7 +2,7 @@
 
 A bilingual version of Herdr's standard workspace. A two-segment language control sits between the side-panel buttons and the window controls. Select Русский or English to translate the workspace in place. The selected language survives a restart. The first launch uses Russian.
 
-![Night Run with a demonstration project, status counters and the Changes panel](preview.png)
+![Night Run with a demonstration project, status counters and the Changes panel](layouts/herdr-ru-en.png)
 
 ## What you see
 

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { host } from "./host.mjs";
 
-const { loadDocument, recoverDocument, saveDocument } = await import("../mods/herdr-ru-en/file-document.js");
+const { loadDocument, recoverDocument, saveDocument } = await import("../mods/herdr-ru-en/file-editor.js");
 const { tr } = await import("../mods/herdr-ru-en/language.js");
 
 function fixture(t, raw = "") {

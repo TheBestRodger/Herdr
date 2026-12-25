@@ -116,7 +116,7 @@ export default class Spaces {
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
-    cx.timer.every(250, (cx) => this.checkNew(cx));
+    cx.timer.every(750, (cx) => this.checkNew(cx));
   }
 
   close() {

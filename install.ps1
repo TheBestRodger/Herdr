@@ -56,11 +56,9 @@ function Install-File([string]$Source, [string]$Target) {
 Install-File $themeSource $themeTarget
 Install-File (Join-Path $modSource 'mod.json') $manifest
 foreach ($file in @(
-    'deepseek.ps1', 'deepseek.sh', 'deepseek-settings.json', 'deepseek-balance.ps1', 'deepseek.svg',
+    'deepseek.ps1', 'deepseek.sh', 'deepseek.svg',
     'copy.svg', 'paste.svg', 'select-all.svg', 'night-run.svg', 'night-route.svg',
-    'agy-proxy.json', 'start-agent.ps1',
-    'tracker-headers.ps1',
-    'quota-reader.cjs', 'history-reader.cjs', 'review-consensus.cjs', 'start-orchestration.ps1'
+    'start-agent.ps1', 'node-helper.cjs'
 )) {
     Install-File (Join-Path $modSource $file) (Join-Path $modTarget $file)
 }

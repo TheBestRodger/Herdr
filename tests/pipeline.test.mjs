@@ -3,11 +3,10 @@ import test from "node:test";
 import { host, renderButtons, renderHandlers, renderText, taskContext } from "./host.mjs";
 
 const { default: Orchestration, openOrchestration } = await import("../mods/herdr-ru-en/orchestration.js");
-const { PipelineWindow } = await import("../mods/herdr-ru-en/pipeline-window.js");
 const { default: PipelineRun } = await import("../mods/herdr-ru-en/pipeline-run.js");
 const { PipelineEngine } = await import("../mods/herdr-ru-en/pipeline-engine.js");
 const { tr, selectLanguage, language } = await import("../mods/herdr-ru-en/language.js");
-const { loadPipeline, teamRoles, templates } = await import("../mods/herdr-ru-en/pipelines.js");
+const { PipelineWindow, loadPipeline, teamRoles, templates } = await import("../mods/herdr-ru-en/pipelines.js");
 const { bundledFile, selectFile, contextHistory } = await import("../mods/herdr-ru-en/context-files.js");
 
 const finding = title => ({ location: "src/paging.js:9", title, reason: "breaks search" });

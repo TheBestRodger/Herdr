@@ -1,8 +1,7 @@
 ﻿import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Button, Input, InputState } from "gpui-base";
 import { checking, closeOverlay, home, machines, openOverlay, props, readTextFile, run, spaces, theme } from "herdr";
-import { setSearchFolder } from "./context-files.js";
-import { currentFolderInstructions } from "./context-search.js";
+import { currentFolderInstructions, setSearchFolder } from "./context-files.js";
 import { tr } from "./language.js";
 import { icon, iconButton, searchField } from "./workspace-ui.js";
 import { openServerFolder } from "./projects.js";

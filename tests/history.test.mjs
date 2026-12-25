@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { host, renderButtons, renderText, taskContext } from "./host.mjs";
-import { readHistory } from "../mods/herdr-ru-en/history-reader.cjs";
+import { readHistory } from "../mods/herdr-ru-en/node-helper.cjs";
 
 const { default: History, resumeChat } = await import("../mods/herdr-ru-en/history.js");
 const { historyEntries, openWorkspace, rememberWorkspaces } = await import("../mods/herdr-ru-en/project-history.js");
@@ -188,7 +188,7 @@ test("History sidebar entry, search and project filters work in both languages a
   ];
   const mod = join(root, "mods", "herdr-ru-en");
   mkdirSync(mod, { recursive: true });
-  writeFileSync(join(mod, "history-reader.cjs"), "console.log(JSON.stringify(" + JSON.stringify({ chats, failed: [] }) + "));");
+  writeFileSync(join(mod, "node-helper.cjs"), "console.log(JSON.stringify(" + JSON.stringify({ chats, failed: [] }) + "));");
   host.props = { footer: true };
   let overlay;
   host.openOverlay = spec => { overlay = spec; };

@@ -3,13 +3,11 @@
 import { tr, language } from "./language.js";
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
-import { div, image, svg } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { Button, ScrollHandle, v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, settings, layout } from "herdr";
-import { deepSeekColor, deepSeekIconPath, isDeepSeek, projectName, unreportedAgentTabs } from "./projects.js";
-import { leadPanes, agentTitle } from "./tab-labels.js";
-import { findBlock, iconButton, isRail, sectionTitle, sidebarWidth, toggleSidebar } from "./workspace-ui.js";
-import { openLaunchMenu } from "./launch-menu-entry.js";
+import { deepSeekColor, deepSeekIconPath, isDeepSeek, openLaunchMenu, projectName, unreportedAgentTabs } from "./projects.js";
+import { agentTitle, findBlock, iconButton, isRail, leadPanes, programIcon as icon, sectionTitle, sidebarWidth, toggleSidebar } from "./workspace-ui.js";
 import { STATUS_ORDER, agentDot, statusBar, statusLabel, statusMark, statusOf } from "./infographics.js";
 
 // A named launcher can be waiting at a login prompt. Keep it separate from
@@ -75,12 +73,6 @@ function duration(ms) {
   if (m < 60) return ru ? `${m} мин` : `${m}m`;
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}${ru ? " ч" : "h"}` : `${Math.floor(h / 24)}${ru ? " д" : "d"}`;
-}
-
-// The agent's icon from the app's program table: a one-color glyph or a picture.
-function icon(p, size, color) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
 export default class Agents {

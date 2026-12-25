@@ -38,8 +38,7 @@ const { bundledFile, contextHistory, contextProject, discoverFiles, fileKey, sel
   await import("../mods/herdr-ru-en/context-files.js");
 const { startAgent } = await import("../mods/herdr-ru-en/launchers.js");
 const { interactiveAgentArgs, isDeepSeek, prepareAgentLaunchArgs, rememberSshSpaces, unreportedAgentTabs } = await import("../mods/herdr-ru-en/projects.js");
-const { terminalSelection } = await import("../mods/herdr-ru-en/terminal-copy.js");
-const { default: CopyView } = await import("../mods/herdr-ru-en/copy-view.js");
+const { default: CopyView, terminalSelection } = await import("../mods/herdr-ru-en/copy-view.js");
 const { default: Servers, savedHosts } = await import("../mods/herdr-ru-en/servers.js");
 
 function project(t) {
@@ -1254,7 +1253,7 @@ test("a remote team receives its selected Herdr rules while helper-only files st
   host.openOverlay = spec => { config = spec.props.config; };
   form.launch(cx); await cx.drain();
   assert.equal(form.error, "");
-  const { managedPrompt } = await import("../mods/herdr-ru-en/pipeline-protocol.js");
+  const { managedPrompt } = await import("../mods/herdr-ru-en/pipeline-engine.js");
   const implement = managedPrompt(config, config.roles[0], "implement", { initial: true }, "dev");
   const review = managedPrompt(config, config.roles[1], "review", { initial: true }, "rev");
   assert.match(implement, /name: software-engineering/);
@@ -1344,7 +1343,7 @@ test("both drivers assign role skills once even with project, personal and renam
     ]);
     if (managed) {
       assert.deepEqual(run.selection.codex, files.slice(-2));
-      const { managedPrompt } = await import("../mods/herdr-ru-en/pipeline-protocol.js");
+      const { managedPrompt } = await import("../mods/herdr-ru-en/pipeline-engine.js");
       const prompt = managedPrompt(run, run.roles[1], "review", { initial: true }, "review1");
       assert.match(prompt, /name: herdr-reviewer/);
       assert.doesNotMatch(prompt, /WRONG ROLE|name: herdr-(developer|tester|orchestration)/);
@@ -1635,7 +1634,7 @@ for (const kind of ["local", "ssh", "machine"]) {
     if (machine) host.space.folder = folder;
     if (target) host.prefs.set("herdr-customs.ru-en.ssh-projects", [{ space: "s1", target, folder, allowAgentSsh: true }]);
     const mod = join("mods", "herdr-ru-en");
-    for (const name of ["skills", "review-consensus.cjs", "consensus-rules.js"]) {
+    for (const name of ["skills", "node-helper.cjs", "consensus-rules.js"]) {
       cpSync(join(process.cwd(), mod, name), join(root, mod, name), { recursive: true });
     }
     host.prefs.set("herdr-customs.ru-en.agent-options", {
@@ -2148,7 +2147,7 @@ test("Servers parses SSH hosts and releases inputs on close", t => {
 if (process.platform === "win32") {
   test("Tracker headers use the chosen yc profile and never forward failed or malformed output", t => {
     const root = project(t);
-    const script = join(process.cwd(), "mods", "herdr-ru-en", "tracker-headers.ps1");
+    const script = join(process.cwd(), "scripts", "tracker-headers.ps1");
     const yc = join(root, "mock yc.cmd");
     const run = (output, code) => {
       writeFileSync(yc, [
@@ -2175,7 +2174,7 @@ if (process.platform === "win32") {
   test("a Windows batch launcher receives the literal instruction text through a temporary file", async t => {
     const root = project(t);
     host.appHomeDir = root;
-    const script = join(process.cwd(), "mods", "herdr-ru-en", "start-orchestration.ps1");
+    const script = join(process.cwd(), "mods", "herdr-ru-en", "start-agent.ps1");
     const batch = join(root, "client.cmd"), capture = join(root, "read.cjs");
     writeFileSync(batch, '@echo off\r\n"' + process.execPath + '" "%~dp0read.cjs" %*\r\n');
     writeFileSync(capture, 'const path = process.env.HERDR_INITIAL_PROMPT_FILE; process.stdout.write(JSON.stringify({path, text:require("node:fs").readFileSync(path,"utf8"), args:process.argv.slice(2)}));');
@@ -2217,7 +2216,7 @@ if (process.platform === "win32") {
     for (const key of Object.keys(env)) if (key.toLowerCase() === "path") delete env[key];
     env.PATH = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0");
     const read = () => {
-      const result = spawnSync(process.execPath, [join(mod, "quota-reader.cjs"), "agy"], { env, cwd: root, encoding: "utf8", windowsHide: true });
+      const result = spawnSync(process.execPath, [join(mod, "node-helper.cjs"), "quota", "agy"], { env, cwd: root, encoding: "utf8", windowsHide: true });
       assert.equal(result.status, 0, result.stderr);
       return JSON.parse(result.stdout);
     };
@@ -2260,14 +2259,14 @@ if (process.platform === "win32") {
       cwd: root, args: [...flags, "--", prompt] });
   });
 
-  test("prepareAgentLaunchArgs + start-orchestration.ps1 safely forwards JSON, quotes, backslashes and metacharacters and cleans up", async t => {
+  test("prepareAgentLaunchArgs + start-agent.ps1 safely forwards JSON, quotes, backslashes and metacharacters and cleans up", async t => {
     const root = project(t);
     host.appHomeDir = root;
     const prompt = JSON.stringify({
       task: 'Check "quotes", path C:\\dir\\, symbols & | > %PATH% and кириллица',
       size: "x".repeat(9000),
     });
-    const script = join(process.cwd(), "mods", "herdr-ru-en", "start-orchestration.ps1");
+    const script = join(process.cwd(), "mods", "herdr-ru-en", "start-agent.ps1");
     const argv = await prepareAgentLaunchArgs("claude", [process.execPath, "-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))"], prompt);
     const fileIdx = argv.indexOf("-LaunchFile");
     assert.ok(fileIdx >= 0, "expected -LaunchFile transport on Windows");
@@ -2291,21 +2290,23 @@ if (process.platform === "win32") {
     }
     assert.equal(existsSync(join(appHome, "AGENTS.md")), false);
     const fonts = join("mods", "herdr-ru-en", "fonts");
-    for (const name of ["CascadiaMono.ttf", "CascadiaMonoItalic.ttf", "OFL.txt"]) {
+    for (const name of ["CascadiaMono.ttf", "OFL.txt"]) {
       assert.ok(readFileSync(join(appHome, fonts, name)).equals(readFileSync(join(fonts, name))), name);
     }
+    assert.equal(existsSync(join(appHome, fonts, "CascadiaMonoItalic.ttf")), false);
     const keysPath = join(appHome, "keys.json");
     const mod = join("mods", "herdr-ru-en");
     const layout = JSON.parse(readFileSync(join(appHome, "layouts", "herdr-ru-en.json"), "utf8"));
     assert.equal(layout.theme, "herdr-night-run");
     const theme = join("themes", layout.theme + ".json");
     assert.deepEqual(readFileSync(join(appHome, theme)), readFileSync(theme));
-    for (const file of ["history.js", "history-reader.cjs", "project-history.js", "tracker-headers.ps1",
+    for (const file of ["history.js", "node-helper.cjs", "project-history.js",
       "night-run.svg", "night-route.svg"]) {
       assert.deepEqual(readFileSync(join(appHome, mod, file)), readFileSync(join(mod, file)), file);
     }
-    assert.equal(existsSync(join(appHome, "mods", "herdr-ru-en", "review-consensus.cjs")), true);
-    for (const obsolete of ["voice.js", "voice-state.cjs", "voice-menu.js", "voice.svg", "voice"]) {
+    for (const obsolete of ["voice.js", "voice-state.cjs", "voice-menu.js", "voice.svg", "voice",
+      "review-consensus.cjs", "quota-reader.cjs", "history-reader.cjs", "start-orchestration.ps1",
+      "deepseek-balance.ps1", "deepseek-settings.json", "agy-proxy.json", "tracker-headers.ps1"]) {
       assert.equal(existsSync(join(appHome, mod, obsolete)), false, obsolete);
     }
     assert.equal(existsSync(keysPath), true);

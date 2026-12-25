@@ -2,19 +2,14 @@
 // Modified for the Herdr RU/EN layout and its live interface translations.
 import { tr } from "./language.js";
 import { shortcut } from "./shortcuts.js";
-import { fileHeading, findBlock, iconButton } from "./workspace-ui.js";
+import { fileHeading, findBlock, iconButton, programIcon as icon } from "./workspace-ui.js";
 import { statusMark, statusLabel } from "./infographics.js";
 import { editorInfo, requestClose } from "./editor-tabs.js";
 import { deepSeekColor, deepSeekIconPath, isDeepSeek } from "./projects.js";
-import { copyTerminalSelection, focusAndPaste, openCopyView, terminalSelection } from "./terminal-copy.js";
-import { div, svg, image } from "gpui-kit";
+import { copyTerminalSelection, focusAndPaste, openCopyView, terminalSelection } from "./copy-view.js";
+import { div, svg } from "gpui-kit";
 import { Button, h_flex } from "gpui-base";
 import { panes, props, run, notify, spaces, theme, keys, layout, window, settings, openOverlay } from "herdr";
-
-function icon(p, size, color) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
-}
 
 function terminalHints() {
   const bindings = keys();

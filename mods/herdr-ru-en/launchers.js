@@ -6,12 +6,24 @@ import {
   requireSshAgentAccess,
   sshAgentWorkspace, sshProject, sshProjectInstructions,
 } from "./projects.js";
-import { agentLaunchId } from "./agent-catalog.js";
 import {
   CONFIGURABLE_AGENTS,
+  agentLaunchId,
   buildAgentArgs,
   getAgentOptions,
 } from "./agent-settings.js";
+
+const DEEPSEEK_SETTINGS = JSON.stringify({
+  model: "deepseek-flash[1m]",
+  env: {
+    ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+    ANTHROPIC_MODEL: "deepseek-flash[1m]",
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-flash[1m]",
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-flash[1m]",
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+    CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-flash",
+  },
+});
 
 export function openOptions(agentId, source = {}) {
   openOverlay({
@@ -41,25 +53,16 @@ export function localDeepSeekArgs(opts, replaceKey = false) {
 }
 
 async function scriptDeepSeekLauncher() {
-  const dir = appHome() + "/mods/herdr-ru-en";
-  const [script, config] = await Promise.all([
-    readTextFile(dir + "/deepseek.sh"),
-    readTextFile(dir + "/deepseek-settings.json"),
-  ]);
-  if (!script || !config) throw new Error("DeepSeek launcher files");
+  const script = await readTextFile(appHome() + "/mods/herdr-ru-en/deepseek.sh");
+  if (!script) throw new Error("DeepSeek launcher files");
   return {
-    prefix: ["bash", "-c", script.replace(/\r\n/g, "\n"), "deepseek", language(), JSON.stringify(JSON.parse(config))],
+    prefix: ["bash", "-c", script.replace(/\r\n/g, "\n"), "deepseek", language(), DEEPSEEK_SETTINGS],
     argsFor: opts => [
       opts.model || "deepseek-flash[1m]",
       opts.effort === "default" ? "" : opts.effort ?? "",
       opts.permission === "default" ? "" : opts.permission ?? "",
     ],
   };
-}
-
-export async function remoteDeepSeekArgs(opts) {
-  const launcher = await scriptDeepSeekLauncher();
-  return launcher.prefix.concat(launcher.argsFor(opts));
 }
 
 export async function resolveMachineDeepSeekLauncher(machine, { notifyOnError = true } = {}) {
@@ -80,7 +83,7 @@ export async function resolveMachineDeepSeekLauncher(machine, { notifyOnError = 
   return null;
 }
 
-export async function machineDeepSeekArgs(opts, machine, options) {
+async function machineDeepSeekArgs(opts, machine, options) {
   const launcher = await resolveMachineDeepSeekLauncher(machine, options);
   return launcher && launcher.prefix.concat(launcher.argsFor(opts));
 }
@@ -108,7 +111,7 @@ export function startAgent(agentOrId, replaceKey, cx, dismiss) {
         argv = buildAgentArgs(id, getAgentOptions(id), { ssh: Boolean(ssh), run: agent.run });
       }
       if (!argv) return;
-      const folder = ssh ? await sshAgentWorkspace(project.space.id) : project.folder;
+      const folder = ssh ? await sshAgentWorkspace(project.space.id, ssh) : project.folder;
       if (location) checkLaunchProject(location, project.space?.id);
       const context = await resolveContext(location, selection);
       const runId = context ? newContextRun() : null;

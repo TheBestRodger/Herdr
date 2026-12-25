@@ -71,18 +71,19 @@ try {
     $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
     $apiKey = $null
     if ([string]::IsNullOrWhiteSpace($Model)) { $Model = 'deepseek-flash[1m]' }
-    $cliArgs = @('--setting-sources', 'user', '--settings', (Join-Path $PSScriptRoot 'deepseek-settings.json'), '--model', $Model, '--name', 'DeepSeek')
+    $settingsJson = '{"model":"deepseek-flash[1m]","env":{"ANTHROPIC_BASE_URL":"https://api.deepseek.com/anthropic","ANTHROPIC_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_OPUS_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_SONNET_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_HAIKU_MODEL":"deepseek-flash","CLAUDE_CODE_SUBAGENT_MODEL":"deepseek-flash"}}'
+    $cliArgs = @('--setting-sources', 'user', '--settings', $settingsJson, '--model', $Model, '--name', 'DeepSeek')
     if (-not [string]::IsNullOrWhiteSpace($Effort)) { $cliArgs += @('--effort', $Effort) }
     if ($SkipPermissions) { $cliArgs += '--dangerously-skip-permissions' }
     elseif (-not [string]::IsNullOrWhiteSpace($PermissionMode)) { $cliArgs += @('--permission-mode', $PermissionMode) }
     if ($ResumeId) { $cliArgs += @('--resume', $ResumeId) }
     Write-Host (Message "Открываю DeepSeek ($Model)…" "Opening DeepSeek ($Model)…")
     if ($InitialPrompt) {
-        # Recheck the final client command after adding the settings path and flags.
+        # Recheck the final client command after adding the settings and flags.
         $cliArgs += @('--', $InitialPrompt)
         $payload = ConvertTo-Json -Compress -InputObject @{ command = $client; args = $cliArgs }
         $data = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
-        & (Join-Path $PSScriptRoot 'start-orchestration.ps1') -LaunchData $data
+        & (Join-Path $PSScriptRoot 'start-agent.ps1') -LaunchData $data
         exit $LASTEXITCODE
     }
     & $client @cliArgs

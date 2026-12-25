@@ -3,15 +3,14 @@
 import { shortcut } from "./shortcuts.js";
 import { tr, language } from "./language.js";
 import { requestClose } from "./editor-tabs.js";
-import { terminalTabOptions } from "./projects.js";
-import { inspectCheckout, openWorktree } from "./worktrees.js";
+import { inspectCheckout, openWorktree, terminalTabOptions } from "./projects.js";
 import {
   copyTerminalSelection,
   focusAndPaste,
   openCopyView,
   terminalDisplayTitle,
   terminalSelection,
-} from "./terminal-copy.js";
+} from "./copy-view.js";
 // Context menus (Herdr's items). Opened as a popup with
 // props { tab: "pane" | "tab" | "space" | "global", target }.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args, options?];

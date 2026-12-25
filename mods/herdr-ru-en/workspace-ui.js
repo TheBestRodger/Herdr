@@ -1,4 +1,4 @@
-import { div, svg } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { Button, h_flex, Input } from "gpui-base";
 import { layout, run, shared, setShared, window } from "herdr";
 import { tr } from "./language.js";
@@ -10,6 +10,42 @@ export function findBlock(node, id) {
     if (found) return found;
   }
   return null;
+}
+
+export function isPanelVisible(panelId, root = layout()) {
+  if (!root) return true;
+  const panel = findBlock(root, "panel");
+  if (!panel) return true;
+  if (panel.hidden) return false;
+  const body = findBlock(panel, "panel-body");
+  return !body || body.active === panelId;
+}
+
+export function programIcon(p, size, color) {
+  if (!p?.icon) return null;
+  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
+}
+
+// Derived from Herdr App 0.1.18, defaults/mods/agents/main.js (Apache-2.0).
+// Drops status glyphs/spinners before an agent title while keeping brackets and regular emoji.
+const cleanAgentTitle = (s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+
+export function leadPanes(all) {
+  const leads = new Map();
+  for (const p of all) {
+    if (!p.terminal && !p.program) continue;
+    const current = leads.get(p.tab);
+    if (!current || (!current.program?.agent && (p.program?.agent || (!current.focused && p.focused)))) leads.set(p.tab, p);
+  }
+  return leads;
+}
+
+export function agentTitle(tab, l) {
+  const prog = l?.program?.name;
+  const live = cleanAgentTitle(l?.title);
+  const path = /^[~/]|^[A-Za-z]:\\/.test((l?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+  const telling = live && live !== (l?.terminal ?? l?.address) && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
+  return (tab.name === prog || !tab.named) && telling ? live : tab.named ? tab.name : prog || tab.name;
 }
 
 export const sidebarWidth = (root = layout()) => findBlock(root, "sidebar")?.size?.px ?? 268;

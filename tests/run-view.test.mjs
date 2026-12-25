@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { renderButtons, renderHandlers, renderText, taskContext } from "./host.mjs";
 
-const { runView } = await import("../mods/herdr-ru-en/run-view.js");
+const { runView } = await import("../mods/herdr-ru-en/pipeline-run.js");
 const { language, selectLanguage, tr } = await import("../mods/herdr-ru-en/language.js");
 
 function dashboard(overrides = {}, size) {
