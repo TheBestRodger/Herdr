@@ -13,18 +13,6 @@ import {
   getAgentOptions,
 } from "./agent-settings.js";
 
-const DEEPSEEK_SETTINGS = JSON.stringify({
-  model: "deepseek-flash[1m]",
-  env: {
-    ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
-    ANTHROPIC_MODEL: "deepseek-flash[1m]",
-    ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-flash[1m]",
-    ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-flash[1m]",
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
-    CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-flash",
-  },
-});
-
 export function openOptions(agentId, source = {}) {
   openOverlay({
     mod: "herdr-ru-en",
@@ -56,7 +44,7 @@ async function scriptDeepSeekLauncher() {
   const script = await readTextFile(appHome() + "/mods/herdr-ru-en/deepseek.sh");
   if (!script) throw new Error("DeepSeek launcher files");
   return {
-    prefix: ["bash", "-c", script.replace(/\r\n/g, "\n"), "deepseek", language(), DEEPSEEK_SETTINGS],
+    prefix: ["bash", "-c", script.replace(/\r\n/g, "\n"), "deepseek", language(), ""],
     argsFor: opts => [
       opts.model || "deepseek-flash[1m]",
       opts.effort === "default" ? "" : opts.effort ?? "",

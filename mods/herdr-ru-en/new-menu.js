@@ -8,6 +8,7 @@ import { globalShortcut, shortcut } from "./shortcuts.js";
 import { icon, iconButton, programIcon } from "./workspace-ui.js";
 import { tr } from "./language.js";
 import { withCodexModels } from "./codex-models.js";
+import { withDeepSeekModels } from "./deepseek-models.js";
 import { openOptions, startAgent as startPreset } from "./launchers.js";
 import { CONFIGURABLE_AGENTS, agentLaunchCatalog, agentLaunchId, describeAgentOptions } from "./agent-settings.js";
 import { openOrchestration } from "./orchestration.js";
@@ -70,7 +71,7 @@ export default class NewMenu {
         .text_size(11).text_color(t.muted).child(key)));
   }
 
-  render() { return withCodexModels(() => this.renderMenu()); }
+  render() { return withCodexModels(() => withDeepSeekModels(() => this.renderMenu())); }
 
   renderMenu() {
     const t = theme();
@@ -124,7 +125,7 @@ export default class NewMenu {
       .children(launchable.map((agent, index) => {
         const key = agent.key ?? agent.id, id = agentLaunchId(agent);
         const configurable = CONFIGURABLE_AGENTS.has(id);
-        const summary = configurable ? describeAgentOptions(id, undefined, { includeDefaults: id === "codex" || id === "agy" }) : "";
+        const summary = configurable ? describeAgentOptions(id, undefined, { includeDefaults: id === "codex" || id === "agy" || id === "deepseek" }) : "";
         const glyph = id === "deepseek"
           ? svg(deepSeekIconPath).size(16).flex_none().text_color(deepSeekColor)
           : programIcon(agent, 16, t.foreground) ?? icon("terminal", 16);

@@ -17,6 +17,7 @@ import {
 } from "./projects.js";
 import { sshTarget } from "./ssh.js";
 import { codexWindowLabel, loadCodexModels, withCodexModels } from "./codex-models.js";
+import { deepSeekModelSummary, loadDeepSeekModels, withDeepSeekModels } from "./deepseek-models.js";
 import {
   MAX_REVIEW_ROUNDS, PipelineWindow, agents, cloneReviewStage, dragMarker, initialRoleOptions, lastPipeline,
   loadPipeline, modes, pipelineSettings, preferencesKey, reviewFocuses, reviewOnlyHint, reviewStrategies,
@@ -539,7 +540,8 @@ export default class Orchestration {
           .accessibility_label(`${label} · ${configure}`)
           .on_click((_e, cx) => this.toggleRole(slot, cx))
           .child(h_flex().flex_1().min_w(0).flex_wrap().items_center().gap(6)
-            .child(detail("Model", tr(labels.model.label), opts.model !== defaults.model))
+            .child(detail("Model", tr(labels.model.label), opts.model !== defaults.model)
+              .when(agentId === "deepseek", el => el.tooltip(tr("Model") + " · " + deepSeekModelSummary(opts.model))))
             .when(agentId === "codex", row => row.child(dot())
               .child(h_flex().flex_none().items_center().gap(3)
                 .child(detail("Max context window", codexWindowLabel(opts.model)))
@@ -566,6 +568,8 @@ export default class Orchestration {
           .child(h_flex().flex_wrap().items_center().gap(6)
             .when(agentId === "codex" && !this.project.machine, el => el.child(chip("orch-models-" + sectionId,
               tr("Load CLI models"), false, (_e, cx) => loadCodexModels(cx))))
+            .when(agentId === "deepseek" && !this.project.machine, el => el.child(chip("orch-models-" + sectionId,
+              tr("Load API models"), false, (_e, cx) => loadDeepSeekModels(cx))))
             .child(chip("orch-context-" + sectionId, tr("Agent context"), false,
               () => openContextDialog(this.project, agentId, { team: true })))
             .child(div().flex_1().min_w(0).text_size(11).text_color(t.muted)
@@ -628,7 +632,8 @@ export default class Orchestration {
   }
 
   render() {
-    return this.frame.render(size => this.library ? this.library.render() : withCodexModels(() => this.teamView(size)))
+    return this.frame.render(size => this.library ? this.library.render()
+      : withCodexModels(() => withDeepSeekModels(() => this.teamView(size))))
       .when(Boolean(this.handle), el => el.track_focus(this.handle))
       .on_key_down((e, cx) => {
         if (e.key === "escape") {

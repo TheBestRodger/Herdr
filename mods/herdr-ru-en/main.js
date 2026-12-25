@@ -18,6 +18,7 @@ import Changes from "./changes.js";
 import NewMenu from "./new-menu.js";
 import Menu from "./menu.js";
 import CopyView from "./copy-view.js";
+import SubagentView from "./subagent-view.js";
 import ContextPanel from "./context-panel.js";
 
 const panels = {
@@ -25,7 +26,7 @@ const panels = {
   chrome: Chrome, status: Status, spaces: Spaces, agents: Agents,
   pane: Pane, files: Files, fileEditor: FileEditor, changes: Changes, context: ContextPanel,
   newMenu: NewMenu, menu: Menu, agentOptions: AgentOptionsPopup, servers: Servers,
-  orchestration: Orchestration, pipelineRun: PipelineRun, copyView: CopyView, history: History,
+  orchestration: Orchestration, pipelineRun: PipelineRun, copyView: CopyView, subagentView: SubagentView, history: History,
 };
 
 export default class BilingualWorkspace extends View {

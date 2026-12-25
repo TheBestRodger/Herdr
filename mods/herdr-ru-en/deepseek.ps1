@@ -24,10 +24,23 @@ if (-not [IO.File]::Exists($client)) {
 
 $stateDir = Join-Path $env:LOCALAPPDATA 'HerdrCustoms\DeepSeek'
 $keyFile = Join-Path $stateDir 'api-key.dpapi'
+$settingsFile = $null
 $secret = $null
 $apiKey = $null
 
 try {
+    if ([string]::IsNullOrWhiteSpace($Model)) { $Model = 'deepseek-flash[1m]' }
+    if ($Model -notmatch '^deepseek-[0-9a-z]+([.-][0-9a-z]+)*(\[1m\])?$') {
+        throw (Message "Некорректная модель DeepSeek: $Model" "Invalid DeepSeek model: $Model")
+    }
+    $apiModel = $Model -replace '\[1m\]$', ''
+    $modelVersion = switch ($apiModel) {
+        'deepseek-flash' { 'DeepSeek-V4.1-Flash' }
+        'deepseek-v4-pro' { 'DeepSeek-V4-Pro' }
+        default { '' }
+    }
+    $displayModel = if ($modelVersion) { "$Model · $modelVersion" } else { $Model }
+
     if (-not $ReplaceKey) {
         if ([IO.File]::Exists($keyFile)) {
             try { $secret = ConvertTo-SecureString -String ([IO.File]::ReadAllText($keyFile)) }
@@ -40,7 +53,7 @@ try {
     }
 
     if (-not $secret -and [string]::IsNullOrWhiteSpace($apiKey)) {
-        Write-Host "DeepSeek ($Model)"
+        Write-Host "DeepSeek ($displayModel)"
         Write-Host (Message 'Вставьте ключ DeepSeek API и нажмите Enter. Windows сохранит его для следующих запусков.' 'Paste your DeepSeek API key and press Enter. Windows will save it for your next session.')
         $secret = Read-Host -Prompt 'DeepSeek API key' -AsSecureString
         if (-not $secret -or $secret.Length -eq 0) { return }
@@ -70,14 +83,34 @@ try {
     $env:ANTHROPIC_AUTH_TOKEN = $apiKey.Trim()
     $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
     $apiKey = $null
-    if ([string]::IsNullOrWhiteSpace($Model)) { $Model = 'deepseek-flash[1m]' }
-    $settingsJson = '{"model":"deepseek-flash[1m]","env":{"ANTHROPIC_BASE_URL":"https://api.deepseek.com/anthropic","ANTHROPIC_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_OPUS_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_SONNET_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_HAIKU_MODEL":"deepseek-flash","CLAUDE_CODE_SUBAGENT_MODEL":"deepseek-flash"}}'
-    $cliArgs = @('--setting-sources', 'user', '--settings', $settingsJson, '--model', $Model, '--name', 'DeepSeek')
+    $settingsEnv = [ordered]@{
+        ANTHROPIC_BASE_URL = 'https://api.deepseek.com/anthropic'
+        ANTHROPIC_MODEL = $Model
+        ANTHROPIC_DEFAULT_OPUS_MODEL = 'deepseek-v4-pro[1m]'
+        ANTHROPIC_DEFAULT_SONNET_MODEL = 'deepseek-flash[1m]'
+        ANTHROPIC_DEFAULT_HAIKU_MODEL = 'deepseek-flash'
+        CLAUDE_CODE_SUBAGENT_MODEL = 'deepseek-flash'
+    }
+    if ($Model.EndsWith('[1m]')) {
+        $settingsEnv.CLAUDE_CODE_AUTO_COMPACT_WINDOW = '786432'
+    }
+    $settingsJson = ConvertTo-Json -Compress -Depth 4 -InputObject ([ordered]@{
+        model = $Model
+        env = $settingsEnv
+    })
+    [IO.Directory]::CreateDirectory($stateDir) | Out-Null
+    $cutoff = [DateTime]::UtcNow.AddHours(-24)
+    foreach ($stale in [IO.Directory]::EnumerateFiles($stateDir, 'settings-*.json')) {
+        try { if ([IO.File]::GetLastWriteTimeUtc($stale) -lt $cutoff) { [IO.File]::Delete($stale) } } catch {}
+    }
+    $settingsFile = Join-Path $stateDir ('settings-' + [Guid]::NewGuid().ToString('N') + '.json')
+    [IO.File]::WriteAllText($settingsFile, $settingsJson, [Text.UTF8Encoding]::new($false))
+    $cliArgs = @('--setting-sources', 'user', '--settings', $settingsFile, '--model', $Model, '--name', 'DeepSeek')
     if (-not [string]::IsNullOrWhiteSpace($Effort)) { $cliArgs += @('--effort', $Effort) }
     if ($SkipPermissions) { $cliArgs += '--dangerously-skip-permissions' }
     elseif (-not [string]::IsNullOrWhiteSpace($PermissionMode)) { $cliArgs += @('--permission-mode', $PermissionMode) }
     if ($ResumeId) { $cliArgs += @('--resume', $ResumeId) }
-    Write-Host (Message "Открываю DeepSeek ($Model)…" "Opening DeepSeek ($Model)…")
+    Write-Host (Message "Открываю DeepSeek ($displayModel)…" "Opening DeepSeek ($displayModel)…")
     if ($InitialPrompt) {
         # Recheck the final client command after adding the settings and flags.
         $cliArgs += @('--', $InitialPrompt)
@@ -92,5 +125,8 @@ try {
 finally {
     if ($secret) { $secret.Dispose() }
     $apiKey = $null
+    if ($settingsFile -and [IO.File]::Exists($settingsFile)) {
+        try { [IO.File]::Delete($settingsFile) } catch {}
+    }
     [Environment]::SetEnvironmentVariable('ANTHROPIC_AUTH_TOKEN', $null, 'Process')
 }

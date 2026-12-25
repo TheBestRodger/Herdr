@@ -106,13 +106,13 @@ test("the dashboard distinguishes estimated input from measured tokens and freez
 
   selectLanguage("en");
   engine.roles[1].tokens = 450;
-  Object.assign(engine.roles[3], { id: "deepseek", native: true, options: { model: "deepseek-chat" } });
+  Object.assign(engine.roles[3], { id: "deepseek", native: true, options: { model: "deepseek-v4-pro[1m]" } });
   Object.assign(engine, { phase: "cancelled", endedAt: 92_000 });
   const en = renderText(view, cx);
   assert.ok(en.includes("01:31") && en.includes("Cancelled"));
   assert.ok(en.includes("Tokens 801") && !en.some(label => label.includes("≈")));
   assert.ok(en.includes("Server launcher controls model and permissions"));
-  assert.ok(!en.some(label => label.includes("Chat")));
+  assert.ok(!en.some(label => label.includes("V4 Pro")));
   assert.ok(en.includes("D:/проекты/Herdr") && en.includes("Terminal lost"));
 });
 

@@ -8,8 +8,19 @@ effort=${4:-}
 perm=${5:-}
 initial_prompt=${6:-}
 resume_id=${7:-}
+if [[ -z "$model" ]]; then
+    model='deepseek-flash[1m]'
+fi
+if [[ ! "$model" =~ ^deepseek-[0-9a-z]+([.-][0-9a-z]+)*(\[1m\])?$ ]]; then
+    printf '%s\n' "Invalid DeepSeek model: $model" >&2
+    exit 1
+fi
 if [[ -z "$settings" ]]; then
-    settings='{"model":"deepseek-flash[1m]","env":{"ANTHROPIC_BASE_URL":"https://api.deepseek.com/anthropic","ANTHROPIC_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_OPUS_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_SONNET_MODEL":"deepseek-flash[1m]","ANTHROPIC_DEFAULT_HAIKU_MODEL":"deepseek-flash","CLAUDE_CODE_SUBAGENT_MODEL":"deepseek-flash"}}'
+    compact=""
+    if [[ "$model" == *"[1m]" ]]; then
+        compact=',"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"786432"'
+    fi
+    settings="{\"model\":\"$model\",\"env\":{\"ANTHROPIC_BASE_URL\":\"https://api.deepseek.com/anthropic\",\"ANTHROPIC_MODEL\":\"$model\",\"ANTHROPIC_DEFAULT_OPUS_MODEL\":\"deepseek-v4-pro[1m]\",\"ANTHROPIC_DEFAULT_SONNET_MODEL\":\"deepseek-flash[1m]\",\"ANTHROPIC_DEFAULT_HAIKU_MODEL\":\"deepseek-flash\",\"CLAUDE_CODE_SUBAGENT_MODEL\":\"deepseek-flash\"$compact}}"
 fi
 if ! command -v claude >/dev/null 2>&1; then
     printf '%s\n' 'DeepSeek requires Claude Code (https://claude.com/download).' >&2

@@ -2012,7 +2012,7 @@ test("ten machine DeepSeek rounds resolve one launcher and carry its script once
   clickOrchestration(form, cx, "orch-driver-agent");
   clickOrchestration(form, cx, "review-rounds-10");
   clickOrchestration(form, cx, "orch-toggle-review-4");
-  clickOrchestration(form, cx, "orch-review-4-deepseek-model-deepseek-chat");
+  clickOrchestration(form, cx, "orch-review-4-deepseek-model-deepseek-v4-pro[1m]");
   clickOrchestration(form, cx, "run-orchestration");
   await cx.drain();
   assert.equal(form.error, "");
@@ -2026,7 +2026,7 @@ test("ten machine DeepSeek rounds resolve one launcher and carry its script once
   assert.equal(reviewers.length, 10);
   for (const [index, round] of reviewers.entries()) {
     assert.equal(round.round, index + 1);
-    assert.deepEqual(round.argv, [index === 3 ? "deepseek-chat" : "deepseek-flash[1m]", "", "plan"]);
+    assert.deepEqual(round.argv, [index === 3 ? "deepseek-v4-pro[1m]" : "deepseek-flash[1m]", "", "plan"]);
   }
   assert.equal(lookup.mock.callCount(), 1);
   assert.equal(probe.mock.callCount(), 1);

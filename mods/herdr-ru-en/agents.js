@@ -5,8 +5,10 @@ import { tr, language } from "./language.js";
 
 import { div, svg } from "gpui-kit";
 import { Button, ScrollHandle, v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, settings, layout } from "herdr";
+import { agents, appHome, checking, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, settings, layout } from "herdr";
 import { deepSeekColor, deepSeekIconPath, isDeepSeek, openLaunchMenu, projectName, unreportedAgentTabs } from "./projects.js";
+import { attachImplicitSubagents, fetchSubagents, hasImplicitCandidates, terminalClient } from "./subagents.js";
+import { openSubagentView } from "./subagent-view.js";
 import { agentTitle, findBlock, iconButton, isRail, leadPanes, programIcon as icon, sectionTitle, sidebarWidth, toggleSidebar } from "./workspace-ui.js";
 import { STATUS_ORDER, agentDot, statusBar, statusLabel, statusMark, statusOf } from "./infographics.js";
 
@@ -78,8 +80,13 @@ function duration(ms) {
 export default class Agents {
   init(_props, cx) {
     if (props()?.sortMenu) return;
+    this.closed = false;
     this.folded = new Set();
     this.scroll = ScrollHandle.new();
+    this.implicitSnapshot = null;
+    this.implicitKey = "";
+    this.implicitLoading = false;
+    this.implicitCandidateKey = "";
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
@@ -87,11 +94,50 @@ export default class Agents {
     if (!Array.isArray(this.pendingPins)) this.pendingPins = [];
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
-    cx.timer.every(30000, (cx) => cx.notify());
+    this.clockTimer = cx.timer.every(30000, (cx) => cx.notify());
+    if (!checking()) {
+      this.subagentTimer = cx.timer.every(2500, (taskCx) => this.pollSubagents(taskCx));
+      this.pollSubagents(cx);
+    }
   }
 
   close() {
+    this.closed = true;
+    this.subagentTimer?.cancel?.();
+    this.subagentTimer = null;
+    this.clockTimer?.cancel?.();
+    this.clockTimer = null;
     this.scroll?.release();
+  }
+
+  pollSubagents(cx) {
+    if (this.closed || this.implicitLoading || checking() || !appHome() || window()?.visible === false) return;
+    const space = spaces().find(s => s.active);
+    const reports = agents().filter(a => a.space === space?.id);
+    const all = terminals();
+    if (!hasImplicitCandidates(reports, all)) {
+      if (this.implicitSnapshot) {
+        this.implicitSnapshot = null;
+        this.implicitKey = "";
+        cx?.notify?.();
+      }
+      return;
+    }
+    this.implicitLoading = true;
+    cx.spawn(async (taskCx) => {
+      try {
+        const next = await fetchSubagents();
+        if (this.closed || !next) return;
+        const key = JSON.stringify(next);
+        if (key !== this.implicitKey) {
+          this.implicitKey = key;
+          this.implicitSnapshot = next;
+          taskCx.notify();
+        }
+      } finally {
+        this.implicitLoading = false;
+      }
+    });
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -191,8 +237,14 @@ export default class Agents {
       ? svg(deepSeekIconPath).size(14).flex_none().text_color(deepSeekColor)
       : icon(k.program, 14, t.foreground);
     const on = k.address === shown;
+    const title = k.name || k.template || k.program?.name || k.address;
+    const hint = k.implicit
+      ? [title, statusLabel(st), tr("Inspect subagent log")].filter(Boolean).join(" · ")
+      : [title, statusLabel(st)].filter(Boolean).join(" · ");
     return h_flex()
       .id(`sub-${k.address}`)
+      .tooltip(hint)
+      .accessibility_label(hint)
       .pl(39)
       .pr(8)
       .rounded(8)
@@ -201,14 +253,19 @@ export default class Agents {
       .gap(0)
       .items_center()
       .text_size(12.5)
+      .cursor_pointer()
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
-      .on_click(() => (this.listed.has(k.address) ? focusAgent({ terminal: k.address }) : this.peek(k.address)))
+      .on_click(() => {
+        if (k.implicit) openSubagentView(k, st);
+        else if (this.listed.has(k.address)) focusAgent({ terminal: k.address });
+        else this.peek(k.address);
+      })
       .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
+      .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(title))
       .child(statusMark(t, st));
   }
 
@@ -235,8 +292,18 @@ export default class Agents {
     const revealSelection = selected && selected !== this.selected;
     this.selected = selected;
     const pinnedRoots = new Set(reports.filter(a => a.pinned).map(a => a.address));
+    const termByAddr = new Map(all.map(t => [t.address, t]));
+    const candidateKey = reports.filter(a => terminalClient(a, termByAddr.get(a.address)) !== null)
+      .map(a => `${a.address}:${a.status}`).join(",");
+    if (candidateKey && candidateKey !== this.implicitCandidateKey && !this.implicitLoading && !checking() && appHome()) {
+      this.implicitCandidateKey = candidateKey;
+      cx?.timer?.after?.(0, (taskCx) => this.pollSubagents(taskCx));
+    } else if (!candidateKey) {
+      this.implicitCandidateKey = "";
+    }
+    const implicitSubs = attachImplicitSubagents(reports, all, this.implicitSnapshot);
     const childrenByParent = new Map();
-    for (const term of all) {
+    for (const term of [...all, ...implicitSubs]) {
       // Pinned helpers are already top-level rows, including their subtree.
       if (term.state !== "live" || !term.parent || pinnedRoots.has(term.address)) continue;
       let bucket = childrenByParent.get(term.parent);

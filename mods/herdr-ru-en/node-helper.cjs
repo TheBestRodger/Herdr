@@ -235,6 +235,48 @@ async function quotaDeepseek() {
   return balances.length ? { state: "ok", balances } : { state: "unknown" };
 }
 
+function parseDeepSeekModels(payload) {
+  const rows = Array.isArray(payload?.data) ? payload.data : [];
+  const seen = new Set();
+  const models = [];
+  for (const row of rows) {
+    const id = typeof row?.id === "string" ? row.id.trim().toLowerCase() : "";
+    if (!id || id.length > 64 || !/^deepseek-[0-9a-z]+(?:[.-][0-9a-z]+)*$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const rawName = typeof row?.name === "string" ? row.name.trim()
+      : typeof row?.version === "string" ? row.version.trim() : "";
+    const name = rawName && /^[A-Za-z0-9 ._/+()-]{1,64}$/.test(rawName) ? rawName : undefined;
+    const contextWindow = Number.isSafeInteger(row?.context_window) && row.context_window > 0
+      ? row.context_window : undefined;
+    models.push({ id, ...(name ? { name } : {}), ...(contextWindow ? { contextWindow } : {}) });
+  }
+  return models;
+}
+
+async function modelsDeepSeek() {
+  const key = windows ? await readWindowsDeepSeekKey() : (process.env.DEEPSEEK_API_KEY || "").trim();
+  if (!key) return { state: "key" };
+  const response = await fetch("https://api.deepseek.com/models", {
+    headers: { Authorization: "Bearer " + key }, redirect: "error", signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) return { state: response.status === 401 ? "badKey" : "unknown" };
+  const payload = await response.json();
+  return { state: "ok", models: parseDeepSeekModels(payload) };
+}
+
+async function runModels(args) {
+  const target = args[0];
+  let result;
+  try {
+    result = target === "deepseek" ? await modelsDeepSeek() : { state: "unknown" };
+  } catch (error) {
+    result = { state: error?.name === "TimeoutError" ? "timeout" : "unknown" };
+  }
+  await new Promise(resolve => process.stdout.write(JSON.stringify(result) + "\n", resolve));
+  await cleanupChildren();
+  process.exit(0);
+}
+
 async function readOneQuota(readers, id) {
   let timer;
   try {
@@ -434,6 +476,443 @@ async function readHistory(dirs = clientDirs()) {
   return { chats: chats.sort((a, b) => b.updated - a.updated), failed };
 }
 
+// --- Subagent discovery and activity log readers (Codex & AGY) ---
+const normalizeLocalPath = folder => {
+  if (typeof folder !== "string" || !folder || folder.includes("\0")) return "";
+  return windows ? folder.replace(/^\\\\\?\\([A-Za-z]:\\)/, "$1") : folder;
+};
+
+function latestCodexStateFile(dir) {
+  return dirEntries(dir).map(entry => entry.name).filter(name => /^state_\d+\.sqlite$/.test(name))
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))[0] || null;
+}
+
+function isCodexLockHeld(lockPath, verifyOsLock) {
+  if (!verifyOsLock) return true;
+  let fd;
+  try {
+    fd = fs.openSync(lockPath, "r");
+    fs.readSync(fd, Buffer.alloc(1), 0, 1, 0);
+    return false;
+  } catch (error) {
+    return error?.code === "EBUSY" || error?.code === "EACCES" || error?.code === "EPERM";
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+  }
+}
+
+function readTailText(filePath, maxBytes) {
+  if (!filePath || !fs.existsSync(filePath)) return "";
+  const stat = fs.statSync(filePath);
+  if (stat.size <= 0) return "";
+  const len = Math.min(maxBytes, stat.size);
+  const buf = Buffer.alloc(len);
+  const fd = fs.openSync(filePath, "r");
+  try { fs.readSync(fd, buf, 0, len, Math.max(0, stat.size - len)); }
+  finally { fs.closeSync(fd); }
+  let text = buf.toString("utf8");
+  if (stat.size > len) {
+    const firstNl = text.indexOf("\n");
+    if (firstNl >= 0) text = text.slice(firstNl + 1);
+  }
+  return text;
+}
+
+function codexRolloutStatus(rolloutPath) {
+  try {
+    const text = readTailText(rolloutPath, 32768);
+    if (!text) return "working";
+    const lines = text.trim().split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let row;
+      try { row = JSON.parse(lines[i]); } catch { continue; }
+      if (!row || typeof row !== "object") continue;
+      if (row.type === "event_msg") {
+        const pt = row.payload?.type;
+        if (pt === "task_complete" || pt === "turn_aborted") return "idle";
+        if (pt === "exec_approval_request" || pt === "apply_patch_approval_request" || pt === "request_user_input") return "blocked";
+        if (pt === "task_started" || pt === "agent_reasoning" || pt === "item_started" || pt === "item_completed") return "working";
+      } else if (row.type === "response_item") {
+        return "working";
+      }
+    }
+  } catch {}
+  return "working";
+}
+
+function codexSubagentLabel(nickname, agentPath, role, name, id) {
+  const leaf = typeof agentPath === "string"
+    ? agentPath.split("/").filter(Boolean).filter(part => part !== "root").at(-1) || ""
+    : "";
+  const nick = clean(nickname || "");
+  const cleanLeaf = clean(leaf);
+  const cleanRole = clean(role || "");
+  if (nick && cleanLeaf && cleanLeaf.toLowerCase() !== nick.toLowerCase()) return `${nick} · ${cleanLeaf}`;
+  if (nick && cleanRole && cleanRole.toLowerCase() !== nick.toLowerCase()) return `${nick} · ${cleanRole}`;
+  return nick || cleanLeaf || cleanRole || clean(name || "") || id.slice(-8);
+}
+
+function extractReceipt(text) {
+  if (typeof text !== "string" || !text) return null;
+  const match = /^Herdr:\s+(herdr-ctx-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)?)/.exec(text.trimStart());
+  return match ? match[1] : null;
+}
+
+function parseCodexSpawn(source) {
+  if (typeof source !== "string" || !source.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(source);
+    const spawn = parsed?.subagent?.thread_spawn;
+    if (spawn && typeof spawn === "object") return spawn;
+  } catch {}
+  return null;
+}
+
+function subagentsCodex(dir, { verifyLocks = windows, now = Date.now() } = {}) {
+  const file = latestCodexStateFile(dir);
+  if (!file) return { roots: [], subagents: [] };
+  const lockDir = path.join(dir, "thread-writer-locks");
+  const hasLockDir = fs.existsSync(lockDir);
+  const liveLockIds = new Set();
+  if (hasLockDir) {
+    for (const entry of dirEntries(lockDir)) {
+      if (!entry.isFile() || !entry.name.endsWith(".lock") || entry.name.startsWith(".")) continue;
+      const id = entry.name.slice(0, -5);
+      if (!uuid.test(id)) continue;
+      if (isCodexLockHeld(path.join(lockDir, entry.name), verifyLocks)) liveLockIds.add(id);
+    }
+  }
+  const dbPath = path.join(dir, file);
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  let rows = [];
+  const edgeParents = new Map();
+  try {
+    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name));
+    if (!tables.has("threads")) return { roots: [], subagents: [] };
+    const fields = new Set(db.prepare("PRAGMA table_info(threads)").all().map(r => r.name));
+    const col = (name, fallback = "NULL") => fields.has(name) ? name : `${fallback} AS ${name}`;
+    const updatedExpr = fields.has("updated_at_ms") ? "coalesce(updated_at_ms, updated_at * 1000)" : "updated_at * 1000";
+    const createdExpr = fields.has("created_at_ms") ? "coalesce(created_at_ms, created_at * 1000)"
+      : fields.has("created_at") ? "created_at * 1000" : "0";
+    const firstMsgExpr = fields.has("first_user_message") ? "substr(first_user_message, 1, 256)" : "NULL";
+    const sqlBase = `SELECT id, cwd, source, ${updatedExpr} AS updated_ms, ${createdExpr} AS created_ms,
+      ${col("name")}, substr(${col("title", "''")}, 1, 256) AS title, ${firstMsgExpr} AS first_msg,
+      ${col("agent_nickname")}, ${col("agent_role")}, ${col("agent_path")}, ${col("rollout_path")}
+      FROM threads WHERE archived = 0`;
+    if (hasLockDir) {
+      if (!liveLockIds.size) return { roots: [], subagents: [] };
+      const ids = [...liveLockIds];
+      const placeholders = ids.map(() => "?").join(",");
+      rows = db.prepare(`${sqlBase} AND id IN (${placeholders})`).all(...ids);
+      const seen = new Set(rows.map(r => r.id));
+      const missingParents = new Set();
+      for (const row of rows) {
+        const pid = parseCodexSpawn(row.source)?.parent_thread_id;
+        if (pid && uuid.test(pid) && !seen.has(pid)) missingParents.add(pid);
+      }
+      if (missingParents.size) {
+        const extra = [...missingParents];
+        const ph = extra.map(() => "?").join(",");
+        rows.push(...db.prepare(`${sqlBase} AND id IN (${ph})`).all(...extra));
+      }
+    } else {
+      const cutoffSec = Math.floor((now - 10 * 60 * 1000) / 1000);
+      rows = db.prepare(`${sqlBase} AND updated_at >= ? ORDER BY updated_at DESC LIMIT 200`).all(cutoffSec);
+    }
+    if (tables.has("thread_spawn_edges") && rows.length) {
+      const ids = rows.map(r => r.id);
+      const placeholders = ids.map(() => "?").join(",");
+      const edges = db.prepare(`SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges WHERE child_thread_id IN (${placeholders})`).all(...ids);
+      for (const edge of edges) {
+        if (uuid.test(edge.parent_thread_id) && uuid.test(edge.child_thread_id)) {
+          edgeParents.set(edge.child_thread_id, edge.parent_thread_id);
+        }
+      }
+    }
+  } finally {
+    db.close();
+  }
+
+  const roots = [], subagents = [];
+  for (const row of rows) {
+    if (!uuid.test(row.id)) continue;
+    const cwd = normalizeLocalPath(row.cwd);
+    const createdAt = Number(row.created_ms) || 0;
+    const updatedAt = Number(row.updated_ms) || 0;
+    const spawn = parseCodexSpawn(row.source);
+    const parentId = (spawn && uuid.test(spawn.parent_thread_id) ? spawn.parent_thread_id : null)
+      || edgeParents.get(row.id) || null;
+    if (parentId) {
+      const status = codexRolloutStatus(row.rollout_path);
+      if (!hasLockDir && status === "idle") continue;
+      const nickname = row.agent_nickname || spawn?.agent_nickname || "";
+      const role = row.agent_role || spawn?.agent_role || "";
+      const agentPath = row.agent_path || spawn?.agent_path || "";
+      subagents.push({
+        id: row.id,
+        parentId,
+        depth: Number(spawn?.depth) || 1,
+        name: codexSubagentLabel(nickname, agentPath, role, row.name, row.id),
+        nickname: clean(nickname),
+        role: clean(role),
+        agentPath: clean(agentPath),
+        title: clean(row.name || ""),
+        cwd,
+        status,
+        createdAt,
+        updatedAt,
+      });
+    } else if (row.source === "cli" || row.source === "vscode") {
+      roots.push({
+        id: row.id,
+        cwd,
+        name: clean(row.name || ""),
+        title: clean(row.title || ""),
+        receipt: extractReceipt(row.first_msg) || extractReceipt(row.title),
+        createdAt,
+        updatedAt,
+      });
+    }
+  }
+  subagents.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  return { roots, subagents };
+}
+
+function agyFolderFromUris(raw) {
+  if (typeof raw !== "string" || !raw) return "";
+  try {
+    const uris = JSON.parse(raw);
+    if (Array.isArray(uris) && typeof uris[0] === "string") return normalizeLocalPath(fileURLToPath(uris[0]));
+  } catch {}
+  return "";
+}
+
+function agyStatus(row) {
+  if (row.has_waiting_steps) return "blocked";
+  if (row.status === "CASCADE_RUN_STATUS_RUNNING" || row.not_fully_idle) return "working";
+  return "idle";
+}
+
+function agySubagentLabel(agentName, title, id) {
+  const role = clean(agentName || "");
+  const cleanTitle = clean(title || "");
+  if (role && cleanTitle && !cleanTitle.toLowerCase().includes(role.toLowerCase())) return `${role} · ${cleanTitle}`;
+  return cleanTitle || role || id.slice(-8);
+}
+
+function subagentsAgy(dir, { now = Date.now() } = {}) {
+  const index = path.join(dir, "conversation_summaries.db");
+  if (!fs.existsSync(index)) return { roots: [], subagents: [] };
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(index, { readOnly: true });
+  let rows = [];
+  try {
+    const fields = new Set(db.prepare("PRAGMA table_info(conversation_summaries)").all().map(r => r.name));
+    if (!fields.has("conversation_id")) return { roots: [], subagents: [] };
+    const col = (name, fallback = "NULL") => fields.has(name) ? name : `${fallback} AS ${name}`;
+    const killedFilter = fields.has("killed") ? "coalesce(killed, 0) = 0" : "1 = 1";
+    rows = db.prepare(`
+      SELECT conversation_id AS id, ${col("parent_conversation_id", "''")} AS parent_id,
+        ${col("spawner_conversation_id", "''")} AS spawner_id,
+        ${col("nesting_depth", "0")} AS nesting_depth,
+        ${col("agent_name", "''")} AS agent_name,
+        substr(${col("title", "''")}, 1, 200) AS title,
+        ${col("status", "''")} AS status,
+        ${col("not_fully_idle", "0")} AS not_fully_idle,
+        ${col("has_waiting_steps", "0")} AS has_waiting_steps,
+        ${col("workspace_uris", "''")} AS workspace_uris,
+        unixepoch(last_modified_time) * 1000 AS updated_ms
+      FROM conversation_summaries
+      WHERE ${killedFilter}
+    `).all();
+  } finally {
+    db.close();
+  }
+
+  const byId = new Map();
+  const childRows = [];
+  for (const row of rows) {
+    if (!uuid.test(row.id)) continue;
+    byId.set(row.id, row);
+    const parentId = (uuid.test(row.parent_id) ? row.parent_id : "")
+      || (uuid.test(row.spawner_id) ? row.spawner_id : "");
+    if (parentId) childRows.push({ row, parentId });
+  }
+  if (!childRows.length) return { roots: [], subagents: [] };
+
+  // Include all roots that have at least one non-killed descendant, plus active/recent roots
+  // so multi-tab disambiguation in the same folder stays accurate.
+  const rootIds = new Set();
+  for (const { parentId } of childRows) {
+    let cur = parentId;
+    const seen = new Set();
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const node = byId.get(cur);
+      if (!node) break;
+      const next = (uuid.test(node.parent_id) ? node.parent_id : "")
+        || (uuid.test(node.spawner_id) ? node.spawner_id : "");
+      if (!next) { rootIds.add(cur); break; }
+      cur = next;
+    }
+  }
+  const cutoff = now - 24 * 60 * 60 * 1000;
+  for (const [id, row] of byId) {
+    const hasParent = uuid.test(row.parent_id) || uuid.test(row.spawner_id);
+    if (hasParent) continue;
+    if (rootIds.has(id) || agyStatus(row) !== "idle" || (Number(row.updated_ms) || 0) >= cutoff) {
+      rootIds.add(id);
+    }
+  }
+
+  const positiveMs = value => {
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  };
+
+  const roots = [...rootIds].map(id => byId.get(id)).filter(Boolean).map(row => ({
+    id: row.id,
+    cwd: agyFolderFromUris(row.workspace_uris),
+    title: clean(row.title || ""),
+    status: agyStatus(row),
+    updatedAt: positiveMs(row.updated_ms),
+  }));
+
+  const subagents = childRows.map(({ row, parentId }) => ({
+    id: row.id,
+    parentId,
+    depth: Number(row.nesting_depth) || 1,
+    name: agySubagentLabel(row.agent_name, row.title, row.id),
+    role: clean(row.agent_name || ""),
+    title: clean(row.title || ""),
+    cwd: agyFolderFromUris(row.workspace_uris),
+    status: agyStatus(row),
+    updatedAt: positiveMs(row.updated_ms),
+  }));
+  subagents.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  return { roots, subagents };
+}
+
+function readSubagents(dirs = clientDirs(), options = {}) {
+  const result = { codex: { roots: [], subagents: [] }, agy: { roots: [], subagents: [] } };
+  try { result.codex = subagentsCodex(dirs.codex, options); } catch {}
+  try { result.agy = subagentsAgy(dirs.agy, options); } catch {}
+  return result;
+}
+
+function trimBlock(text, limit = 900) {
+  const normalized = String(text || "").replace(/\r\n/g, "\n").trim();
+  if (!normalized) return "";
+  return normalized.length > limit ? normalized.slice(0, limit).trimEnd() + "…" : normalized;
+}
+
+function formatTime(iso) {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms), two = n => String(n).padStart(2, "0");
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+function readCodexLog(dir, id) {
+  const file = latestCodexStateFile(dir);
+  if (!file) return { ok: false, status: "unknown", text: "" };
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(path.join(dir, file), { readOnly: true });
+  let row;
+  try {
+    const fields = new Set(db.prepare("PRAGMA table_info(threads)").all().map(r => r.name));
+    const col = name => fields.has(name) ? name : `NULL AS ${name}`;
+    row = db.prepare(`SELECT ${col("rollout_path")}, ${col("agent_nickname")}, ${col("agent_role")}, ${col("agent_path")}, ${col("name")} FROM threads WHERE id = ?`).get(id);
+  } finally {
+    db.close();
+  }
+  if (!row?.rollout_path || !fs.existsSync(row.rollout_path)) {
+    return { ok: false, status: "unknown", text: "" };
+  }
+  const status = codexRolloutStatus(row.rollout_path);
+  const raw = readTailText(row.rollout_path, 262144);
+  const entries = [];
+  for (const line of raw.split("\n")) {
+    let item;
+    try { item = JSON.parse(line); } catch { continue; }
+    const ts = formatTime(item.timestamp);
+    const stamp = ts ? `[${ts}] ` : "";
+    if (item.type === "response_item") {
+      const p = item.payload || {};
+      if (p.type === "agent_message") {
+        const text = (p.content || []).map(c => c?.text || "").filter(Boolean).join("\n");
+        const body = trimBlock(text, 1200);
+        if (body) entries.push(`${stamp}TASK (${p.author || "parent"} → ${p.recipient || "agent"}):\n${body}`);
+      } else if (p.type === "message" && p.role === "assistant") {
+        const text = (p.content || []).map(c => c?.text || "").filter(Boolean).join("\n");
+        const body = trimBlock(text, 1400);
+        if (body) entries.push(`${stamp}AGENT:\n${body}`);
+      } else if (p.type === "custom_tool_call" || p.type === "function_call") {
+        const name = p.namespace ? `${p.namespace}.${p.name}` : (p.name || "tool");
+        const argPreview = trimBlock(typeof p.input === "string" ? p.input : typeof p.arguments === "string" ? p.arguments : "", 260);
+        entries.push(`${stamp}TOOL ${name}${argPreview ? `: ${argPreview.replace(/\n+/g, " ")}` : ""}`);
+      }
+    } else if (item.type === "event_msg") {
+      const pt = item.payload?.type;
+      if (pt === "task_complete") entries.push(`${stamp}STATUS: task_complete`);
+      else if (pt === "turn_aborted") entries.push(`${stamp}STATUS: turn_aborted`);
+    }
+  }
+  return { ok: true, status, text: entries.slice(-80).join("\n\n") };
+}
+
+function readAgyLog(dir, id) {
+  let status = "unknown";
+  const index = path.join(dir, "conversation_summaries.db");
+  if (fs.existsSync(index)) {
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(index, { readOnly: true });
+    try {
+      const fields = new Set(db.prepare("PRAGMA table_info(conversation_summaries)").all().map(r => r.name));
+      const col = (name, fb = "0") => fields.has(name) ? name : `${fb} AS ${name}`;
+      const row = db.prepare(`SELECT ${col("status", "''")} AS status, ${col("not_fully_idle")} AS not_fully_idle, ${col("has_waiting_steps")} AS has_waiting_steps, ${col("killed")} AS killed FROM conversation_summaries WHERE conversation_id = ?`).get(id);
+      if (row) status = row.killed ? "idle" : agyStatus(row);
+    } catch {} finally { db.close(); }
+  }
+  const transcript = path.join(dir, "brain", id, ".system_generated", "logs", "transcript.jsonl");
+  if (!fs.existsSync(transcript)) return { ok: status !== "unknown", status, text: "" };
+  const raw = readTailText(transcript, 262144);
+  const entries = [];
+  for (const line of raw.split("\n")) {
+    let step;
+    try { step = JSON.parse(line); } catch { continue; }
+    const ts = formatTime(step.created_at);
+    const stamp = ts ? `[${ts}] ` : "";
+    if (step.source === "USER" || (step.step_index === 0 && step.source === "SYSTEM")) {
+      const body = trimBlock(step.content, 1200);
+      if (body) entries.push(`${stamp}TASK:\n${body}`);
+    } else if (step.source === "MODEL" && step.type === "PLANNER_RESPONSE") {
+      const content = trimBlock(step.content, 1400);
+      const calls = Array.isArray(step.tool_calls)
+        ? step.tool_calls.map(c => c?.name || c?.function?.name).filter(Boolean).join(", ")
+        : "";
+      if (content) entries.push(`${stamp}AGENT:\n${content}`);
+      else if (calls) entries.push(`${stamp}TOOLS: ${calls}`);
+      else if (step.thinking) entries.push(`${stamp}THINKING:\n${trimBlock(step.thinking, 400)}`);
+    } else if (step.source === "MODEL" && step.type && step.type !== "PLANNER_RESPONSE") {
+      const body = trimBlock(step.content, 300);
+      if (body) entries.push(`${stamp}${step.type}${step.exit_code != null ? ` (exit ${step.exit_code})` : ""}:\n${body}`);
+    }
+  }
+  return { ok: true, status, text: entries.slice(-80).join("\n\n") };
+}
+
+function readSubagentLog(clientName, id, dirs = clientDirs()) {
+  if (!uuid.test(id || "")) return { ok: false, status: "unknown", text: "" };
+  try {
+    if (clientName === "codex") return readCodexLog(dirs.codex, id);
+    if (clientName === "agy") return readAgyLog(dirs.agy, id);
+  } catch {}
+  return { ok: false, status: "unknown", text: "" };
+}
+
 // --- Fast directory listing (NUL-framed, avoids PowerShell startup on Windows) ---
 function listDirs(folders) {
   let out = "";
@@ -462,14 +941,20 @@ function listDirs(folders) {
   process.stdout.write(out);
 }
 
-module.exports = { readHistory, tally };
+module.exports = { parseDeepSeekModels, readHistory, readSubagentLog, readSubagents, tally };
 
 if (require.main === module) {
   const [mode, ...rest] = process.argv.slice(2);
   if (mode === "quota") {
     runQuota(rest);
+  } else if (mode === "models") {
+    runModels(rest);
   } else if (mode === "history") {
     readHistory().then(result => process.stdout.write(JSON.stringify(result)));
+  } else if (mode === "subagents") {
+    process.stdout.write(JSON.stringify(readSubagents()));
+  } else if (mode === "subagent-log") {
+    process.stdout.write(JSON.stringify(readSubagentLog(rest[0], rest[1])));
   } else if (mode === "tally") {
     try {
       console.log(JSON.stringify(tally(...rest)));
@@ -480,7 +965,7 @@ if (require.main === module) {
   } else if (mode === "list") {
     listDirs(rest);
   } else {
-    console.error("Usage: node-helper.cjs <quota|history|tally|list> [...]");
+    console.error("Usage: node-helper.cjs <quota|models|history|subagents|subagent-log|tally|list> [...]");
     process.exitCode = 1;
   }
 }

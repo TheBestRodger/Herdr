@@ -3,6 +3,7 @@
 import { shared, setShared } from "herdr";
 import { tr } from "./language.js";
 import { codexContextWindow, codexModels } from "./codex-models.js";
+import { deepSeekModels } from "./deepseek-models.js";
 import { agentPresets } from "./projects.js";
 
 export function agentLaunchId(agent) {
@@ -73,12 +74,8 @@ export const AGENT_SCHEMAS = {
   },
   deepseek: {
     name: "DeepSeek",
-    models: [
-      { id: "deepseek-flash[1m]", label: "Flash 1M" },
-      { id: "deepseek-flash", label: "Flash" },
-      { id: "deepseek-chat", label: "Chat" },
-      { id: "deepseek-reasoner", label: "Reasoner" },
-    ],
+    defaults: { model: "deepseek-flash[1m]" },
+    get models() { return deepSeekModels(); },
     efforts: [
       { id: "default", label: "Default" },
       { id: "low", label: "Low" },
@@ -219,7 +216,7 @@ export function describeAgentOptions(agentId, opts = getAgentOptions(agentId), {
     const m = schema.models.find(x => x.id === opts.model);
     if (m) parts.push(tr(m.label));
   }
-  if (includeDefaults || opts.effort !== def.effort) {
+  if ((includeDefaults && opts.effort !== "default") || opts.effort !== def.effort) {
     const e = schema.efforts.find(x => x.id === opts.effort);
     if (e) parts.push(tr(e.label));
   }

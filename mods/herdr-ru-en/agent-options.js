@@ -8,13 +8,14 @@ import { startAgent } from "./launchers.js";
 import { contextProject, selectedFiles } from "./context-files.js";
 import { openContextDialog } from "./context-panel.js";
 import { codexWindowLabel, loadCodexModels, withCodexModels } from "./codex-models.js";
+import { deepSeekModelSummary, loadDeepSeekModels, withDeepSeekModels } from "./deepseek-models.js";
 import {
   AGENT_SCHEMAS, CONFIGURABLE_AGENTS, agentEffortsForModel, buildAgentArgs,
   defaultAgentOptions, getAgentOptions, hasCustomOptions, setAgentOptions,
 } from "./agent-settings.js";
 
 export * from "./agent-settings.js";
-export { loadCodexModels };
+export { loadCodexModels, loadDeepSeekModels };
 
 export default class AgentOptionsPopup {
   init(options, cx) {
@@ -41,7 +42,7 @@ export default class AgentOptionsPopup {
   }
 
   render() {
-    return withCodexModels(() => this.optionsView());
+    return withCodexModels(() => withDeepSeekModels(() => this.optionsView()));
   }
 
   optionsView() {
@@ -60,7 +61,9 @@ export default class AgentOptionsPopup {
       .child(h_flex().items_center().justify_between()
         .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(tr(title)))
         .when(field === "model" && this.agentId === "codex" && !activeSpace()?.machine,
-          row => row.child(chip("opt-codex-load", "Load CLI models", false, false, (_e, cx) => loadCodexModels(cx)))))
+          row => row.child(chip("opt-codex-load", "Load CLI models", false, false, (_e, cx) => loadCodexModels(cx))))
+        .when(field === "model" && this.agentId === "deepseek" && !activeSpace()?.machine,
+          row => row.child(chip("opt-deepseek-load", "Load API models", false, false, (_e, cx) => loadDeepSeekModels(cx)))))
       .child(h_flex().flex_wrap().gap(5)
         .children(items.map(item =>
           chip(
@@ -111,6 +114,11 @@ export default class AgentOptionsPopup {
           h_flex().items_center().justify_between().text_size(12)
             .child(div().text_color(t.muted).child(tr("Max context window")))
             .child(div().font_semibold().text_color(t.accent).child(codexWindowLabel(opts.model)))))
+        .when(this.agentId === "deepseek", el => el.child(
+          h_flex().items_center().justify_between().gap(8).text_size(12)
+            .child(div().flex_none().text_color(t.muted).child(tr("API model")))
+            .child(div().min_w(0).truncate().font_semibold().text_color(t.accent)
+              .tooltip(deepSeekModelSummary(opts.model)).child(deepSeekModelSummary(opts.model)))))
         .child(div().w_full().truncate().text_ellipsis_middle().font_family("Cascadia Mono").text_size(11).text_color(t.dim).tooltip(preview).child(preview))
         .child(h_flex().gap(8).justify_end()
           .child(Button.new("opt-done").tab_index(0).h(28).px(12).flex().items_center().rounded(6).border_1().border_color(t.border)
